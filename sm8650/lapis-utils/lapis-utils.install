@@ -18,17 +18,17 @@ post_upgrade() {
   rm -f /usr/lib/systemd/system-sleep/lapis-wakeup \
     /usr/lib/systemd/system/lapis-wakeup.service \
     /usr/lib/systemd/system/multi-user.target.wants/lapis-wakeup.service
-  # Auto-brightness moved to a user session service.
-  if systemctl is-enabled --quiet lapis-autobright.service 2>/dev/null; then
-    systemctl disable --now lapis-autobright.service 2>/dev/null || true
-  fi
-  rm -f /usr/lib/systemd/system/lapis-autobright.service \
-    /usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service
+  # Auto-brightness is the system unit again (Android lux curve via sysfs).
+  # Drop the short-lived user-session unit from the review-fixes packaging.
+  rm -f /usr/lib/systemd/user/lapis-autobright.service \
+    /usr/lib/systemd/user/graphical-session.target.wants/lapis-autobright.service
   systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
 }
 
 post_install() {
   systemctl daemon-reload 2>/dev/null || true
+  systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
 }

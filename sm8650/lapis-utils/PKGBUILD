@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=16
+pkgrel=17
 pkgdesc='Slot, charge, flashlight, factory MAC, Android auto-brightness, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -73,7 +73,7 @@ package() {
   install -Dm644 lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/lapis-charge.service"
   install -Dm644 lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/user/lapis-autobright.service"
+    "$pkgdir/usr/lib/systemd/system/lapis-autobright.service"
   install -Dm644 lapis-clock-restore.service \
     "$pkgdir/usr/lib/systemd/system/lapis-clock-restore.service"
   install -Dm644 lapis-clock-save.service \
@@ -100,9 +100,8 @@ package() {
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service"
   ln -s ../lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service"
-  install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
   ln -s ../lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-autobright.service"
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service"
   ln -s ../mark-boot-successful.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service"
   ln -s ../lapis-clock-restore.service \
