@@ -24,10 +24,19 @@ def squash_mdt(mdt_path: pathlib.Path, out_path: pathlib.Path) -> None:
         e_phoff, _, _, _, e_phentsize, e_phnum = struct.unpack_from("<IIIHHH", mdt, 28)
         ph_fmt = "<IIIIIIII"  # p_type, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_flags, p_align
     elif ei_class == 2:  # ELF64
-        e_phoff, _, _, _, e_phentsize, e_phnum = struct.unpack_from("<QQQIHH", mdt, 32)
+        # e_phoff, e_shoff, e_flags, e_ehsize, e_phentsize, e_phnum. The 8-byte
+        # fields end at e_flags; e_ehsize follows it before e_phentsize.
+        e_phoff, _, _, _, e_phentsize, e_phnum = struct.unpack_from("<QQIHHH", mdt, 32)
         ph_fmt = "<IIQQQQQQ"  # p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align
     else:
         raise ValueError(f"Unsupported ELF class {ei_class}")
+
+    if e_phentsize < struct.calcsize(ph_fmt):
+        raise ValueError(
+            f"{mdt_path}: program header entry size {e_phentsize} is smaller than {ph_fmt}"
+        )
+    if e_phnum == 0:
+        raise ValueError(f"{mdt_path}: no program headers")
 
     stem = mdt_path.with_suffix("")
     b00_path = pathlib.Path(f"{stem}.b00")

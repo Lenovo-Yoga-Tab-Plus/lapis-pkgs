@@ -1,26 +1,35 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=9
-pkgdesc='Slot, charge, flashlight, factory MAC, tablet-mode, Android auto-brightness, and clock tools for the Lenovo Yoga Tab Plus'
-arch=('any')
+pkgrel=16
+pkgdesc='Slot, charge, flashlight, factory MAC, Android auto-brightness, and clock tools for the Lenovo Yoga Tab Plus'
+arch=('aarch64')
 license=('GPL-2.0-only')
-depends=('python' 'python-gobject' 'libgpiod' 'iproute2' 'bluez-utils')
+depends=(
+  'python'
+  'python-gobject'
+  'iproute2'
+  'bluez-utils'
+  'util-linux'
+  'systemd'
+  'glib2'
+  'networkmanager'
+  'lapis-sensor-proxy'
+)
 # qbootctl -s moves the active flag without the partition type GUIDs and leaves
 # this tablet stuck in fastboot. lapis-slot marks the slot itself, so an
 # upgrade takes qbootctl off the system.
 conflicts=('qbootctl')
 replaces=('qbootctl')
+install=lapis-utils.install
 source=(
   'lapis-hardware-mac'
   'lapis-slot'
   'lapis-charge'
   'lapis-flashlight'
-  'lapis-tablet-mode'
   'lapis-flash.conf'
   'mnt-persist.mount'
   'lapis-hardware-mac.service'
   'lapis-charge.service'
-  'lapis-tablet-mode.service'
   'lapis-autobright'
   'lapis-autobright.service'
   'lapis-clock'
@@ -31,16 +40,21 @@ source=(
   'org.lapis.flashlight.policy'
   'torch-extension.js'
   'torch-metadata.json'
-  'lapis-privacy-led'
-  'lapis-privacy-led.service'
-  'lapis-privacy-led.conf'
-  'lapis-wakeup'
-  'lapis-wakeup.service'
+  'mark-boot-successful.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
-  gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so lapis-gsd-brightness.c -ldl
+  # Built on the x86 workstation for the aarch64 tablet. A native gcc
+  # produces an x86 .so that LD_PRELOAD silently ignores on the device,
+  # so gsd-power keeps fighting lapis-autobright.
+  local cc=gcc
+  case "$(uname -m)" in
+    aarch64|arm64) ;;
+    *) cc=aarch64-linux-gnu-gcc ;;
+  esac
+  "$cc" -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
+    lapis-gsd-brightness.c -ldl
 }
 
 package() {
@@ -48,7 +62,6 @@ package() {
   install -Dm755 lapis-slot "$pkgdir/usr/bin/lapis-slot"
   install -Dm755 lapis-charge "$pkgdir/usr/bin/lapis-charge"
   install -Dm755 lapis-flashlight "$pkgdir/usr/bin/lapis-flashlight"
-  install -Dm755 lapis-tablet-mode "$pkgdir/usr/bin/lapis-tablet-mode"
   install -Dm755 lapis-autobright "$pkgdir/usr/bin/lapis-autobright"
   install -Dm755 lapis-clock "$pkgdir/usr/bin/lapis-clock"
   install -Dm644 lapis-flash.conf \
@@ -59,14 +72,14 @@ package() {
     "$pkgdir/usr/lib/systemd/system/lapis-hardware-mac.service"
   install -Dm644 lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/lapis-charge.service"
-  install -Dm644 lapis-tablet-mode.service \
-    "$pkgdir/usr/lib/systemd/system/lapis-tablet-mode.service"
   install -Dm644 lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/system/lapis-autobright.service"
+    "$pkgdir/usr/lib/systemd/user/lapis-autobright.service"
   install -Dm644 lapis-clock-restore.service \
     "$pkgdir/usr/lib/systemd/system/lapis-clock-restore.service"
   install -Dm644 lapis-clock-save.service \
     "$pkgdir/usr/lib/systemd/system/lapis-clock-save.service"
+  install -Dm644 mark-boot-successful.service \
+    "$pkgdir/usr/lib/systemd/system/mark-boot-successful.service"
   install -Dm755 liblapis-gsd-brightness.so \
     "$pkgdir/usr/lib/lapis/liblapis-gsd-brightness.so"
   install -Dm644 lapis-gsd-brightness.conf \
@@ -77,15 +90,6 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/torch@lapis/extension.js"
   install -Dm644 torch-metadata.json \
     "$pkgdir/usr/share/gnome-shell/extensions/torch@lapis/metadata.json"
-  install -Dm755 lapis-privacy-led "$pkgdir/usr/bin/lapis-privacy-led"
-  install -Dm644 lapis-privacy-led.service \
-    "$pkgdir/usr/lib/systemd/system/lapis-privacy-led.service"
-  install -Dm644 lapis-privacy-led.conf \
-    "$pkgdir/usr/lib/modules-load.d/lapis-privacy-led.conf"
-  install -Dm755 lapis-wakeup \
-    "$pkgdir/usr/lib/systemd/system-sleep/lapis-wakeup"
-  install -Dm644 lapis-wakeup.service \
-    "$pkgdir/usr/lib/systemd/system/lapis-wakeup.service"
   install -d "$pkgdir/usr/lib/systemd/system/local-fs.target.wants" \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" \
     "$pkgdir/usr/lib/systemd/system/sysinit.target.wants" \
@@ -96,14 +100,11 @@ package() {
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service"
   ln -s ../lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service"
-  ln -s ../lapis-tablet-mode.service \
-    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-tablet-mode.service"
+  install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
   ln -s ../lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service"
-  ln -s ../lapis-privacy-led.service \
-    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-privacy-led.service"
-  ln -s ../lapis-wakeup.service \
-    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-wakeup.service"
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-autobright.service"
+  ln -s ../mark-boot-successful.service \
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service"
   ln -s ../lapis-clock-restore.service \
     "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service"
   ln -s ../lapis-clock-save.service \

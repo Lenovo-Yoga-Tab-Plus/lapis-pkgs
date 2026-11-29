@@ -6,11 +6,30 @@ GRUB_CFG="$BOOT_DIR/grub2/grub.cfg"
 DTB_REL=dtbs/qcom/sm8650-lenovo-tb520fu.dtb
 KERNEL_REL=Image
 INITRAMFS_REL=initramfs.img
-DEFAULT_CMDLINE='root=LABEL=eos-lapis rw rootwait console=tty0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused quiet splash plymouth.force-scale=1'
 
 log() {
     printf 'lapis-grub-config: %s\n' "$*" >&2
 }
+
+root_spec() {
+    local source label uuid
+    source="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
+    if [ -n "$source" ]; then
+        label="$(lsblk -n -o LABEL "$source" 2>/dev/null | head -n1 || true)"
+        if [ -n "$label" ]; then
+            printf 'LABEL=%s' "$label"
+            return 0
+        fi
+    fi
+    uuid="$(findmnt -n -o UUID / 2>/dev/null || true)"
+    if [ -n "$uuid" ]; then
+        printf 'UUID=%s' "$uuid"
+        return 0
+    fi
+    printf 'LABEL=eos-lapis'
+}
+
+DEFAULT_CMDLINE="root=$(root_spec) rw rootwait console=tty0 quiet splash plymouth.force-scale=1"
 
 if ! mountpoint -q "$BOOT_DIR"; then
     log "$BOOT_DIR is not a separate mount; refusing to write GRUB config"
@@ -55,14 +74,10 @@ read_cmdline() {
 cmdline=
 if [ -f /etc/cmdline ]; then
     cmdline="$(read_cmdline /etc/cmdline)"
+elif [ -f "$BOOT_DIR/cmdline.txt" ]; then
+    cmdline="$(read_cmdline "$BOOT_DIR/cmdline.txt")"
 fi
-# An old /etc/cmdline still says ignore_loglevel. That covers the splash.
-if [ -z "$cmdline" ] || printf '%s' "$cmdline" | grep -q 'ignore_loglevel'; then
-    if [ -f "$BOOT_DIR/cmdline.txt" ]; then
-        cmdline="$(read_cmdline "$BOOT_DIR/cmdline.txt")"
-    fi
-fi
-if [ -z "$cmdline" ] || printf '%s' "$cmdline" | grep -q 'ignore_loglevel'; then
+if [ -z "$cmdline" ]; then
     cmdline="$DEFAULT_CMDLINE"
 fi
 
@@ -79,7 +94,8 @@ for candidate in "$BOOT_DIR"/Image.*; do
     if [ "$(stat -c '%s' "$candidate")" -lt 8000000 ]; then
         continue
     fi
-    if cmp -s "$candidate" "$BOOT_DIR/$KERNEL_REL"; then
+    if [ "$(sha256sum < "$candidate" | awk '{print $1}')" = \
+         "$(sha256sum < "$BOOT_DIR/$KERNEL_REL" | awk '{print $1}')" ]; then
         continue
     fi
     previous="${candidate#"$BOOT_DIR"/}"

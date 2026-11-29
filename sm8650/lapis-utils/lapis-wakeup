@@ -1,20 +1,12 @@
 #!/bin/sh
-# Deep suspend calls PSCI SYSTEM_SUSPEND, and this firmware returns from
-# that call immediately, so the screen comes back on. s2idle freezes
-# userspace, suspends devices, and holds. Only the power key may wake it.
+# Firmware PSCI SYSTEM_SUSPEND returns immediately, so "deep" never holds.
+# Prefer s2idle; wake sources are owned by their drivers (pwrkey, pogo wake
+# IRQ, lid). Do not blanket-disable /sys/.../power/wakeup here.
 case "$1" in
 pre|boot) ;;
 *) exit 0 ;;
 esac
 
 if [ -w /sys/power/mem_sleep ]; then
-    printf s2idle > /sys/power/mem_sleep 2>/dev/null || true
+	printf s2idle > /sys/power/mem_sleep 2>/dev/null || true
 fi
-
-find /sys/devices -path '*/power/wakeup' -type f 2>/dev/null |
-while read -r node; do
-    case "$node" in
-        *pwrkey*) continue ;;
-    esac
-    printf disabled > "$node" 2>/dev/null || true
-done

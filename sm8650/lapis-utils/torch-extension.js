@@ -6,7 +6,12 @@ import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
-const LED = '/sys/class/leds/white:flash/brightness';
+// The torch driver registers the rear pair (flash channels 0 and 3) as
+// white:torch; white:flash only exists if the stock flash node is present.
+const LEDS = [
+    '/sys/class/leds/white:torch/brightness',
+    '/sys/class/leds/white:flash/brightness',
+];
 const FLASHLIGHT = '/usr/bin/lapis-flashlight';
 
 const TorchIndicator = GObject.registerClass(
@@ -37,12 +42,15 @@ class TorchIndicator extends QuickSettings.SystemIndicator {
     }
 
     _brightness() {
-        try {
-            const [, bytes] = Gio.File.new_for_path(LED).load_contents(null);
-            return parseInt(new TextDecoder().decode(bytes).trim(), 10) || 0;
-        } catch (e) {
-            return 0;
+        for (const path of LEDS) {
+            try {
+                const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
+                return parseInt(new TextDecoder().decode(bytes).trim(), 10) || 0;
+            } catch (e) {
+                continue;
+            }
         }
+        return 0;
     }
 
     _sync() {

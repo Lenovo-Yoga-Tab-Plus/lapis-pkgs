@@ -1,5 +1,26 @@
+migrate_cmdline() {
+  # One-shot: replace a stale ignore_loglevel cmdline with the current default.
+  if [ -f /etc/cmdline ] && grep -q 'ignore_loglevel' /etc/cmdline; then
+    local root_spec
+    root_spec="$(findmnt -n -o LABEL / 2>/dev/null | awk '{print "LABEL="$1; exit}')"
+    if [ -z "$root_spec" ]; then
+      root_spec="$(findmnt -n -o UUID / 2>/dev/null | awk '{print "UUID="$1; exit}')"
+    fi
+    root_spec="${root_spec:-LABEL=eos-lapis}"
+    printf '%s\n' \
+      "root=${root_spec} rw rootwait console=tty0 quiet splash plymouth.force-scale=1" \
+      > /etc/cmdline
+  fi
+  # Drop the old /usr/local path if the package used to install there.
+  if [ -e /usr/local/bin/lapis-refresh-grub-config ] && \
+     [ ! -L /usr/local/bin/lapis-refresh-grub-config ]; then
+    rm -f /usr/local/bin/lapis-refresh-grub-config
+  fi
+}
+
 post_install() {
-  /usr/local/bin/lapis-refresh-grub-config >/dev/null 2>&1 || true
+  migrate_cmdline
+  /usr/bin/lapis-refresh-grub-config >/dev/null 2>&1 || true
 }
 
 post_upgrade() {

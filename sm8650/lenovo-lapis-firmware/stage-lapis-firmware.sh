@@ -74,7 +74,9 @@ done
 echo "[OK] Staged WCN7850 board calibration files into ${ATH12K_DST}"
 
 if [[ -n "${BT_DIR}" && -d "${BT_DIR}" ]]; then
-  cp -a "${BT_DIR}/"* "${QCA_DST}/"
+  # "." copies dotfiles and still succeeds when the directory is empty, which
+  # a "dir/*" glob does not do under set -e.
+  cp -a "${BT_DIR}/." "${QCA_DST}/"
   echo "[OK] Staged WCN7850 Bluetooth firmware into ${QCA_DST}"
 fi
 

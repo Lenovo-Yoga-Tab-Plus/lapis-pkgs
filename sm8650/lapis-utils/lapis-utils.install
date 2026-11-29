@@ -1,0 +1,34 @@
+post_upgrade() {
+  # The privacy-LED daemon modprobed a removed module and spun forever.
+  # Kernel v4l2 privacy-LED handles the indicator; stop the leftover unit.
+  if systemctl is-enabled --quiet lapis-privacy-led.service 2>/dev/null; then
+    systemctl disable --now lapis-privacy-led.service 2>/dev/null || true
+  fi
+  # SW_TABLET_MODE comes from the pogo driver now.
+  if systemctl is-enabled --quiet lapis-tablet-mode.service 2>/dev/null; then
+    systemctl disable --now lapis-tablet-mode.service 2>/dev/null || true
+  fi
+  rm -f /usr/bin/lapis-tablet-mode \
+    /usr/lib/systemd/system/lapis-tablet-mode.service \
+    /usr/lib/systemd/system/multi-user.target.wants/lapis-tablet-mode.service
+  # s2idle is selected by sleep.conf alone.
+  if systemctl is-enabled --quiet lapis-wakeup.service 2>/dev/null; then
+    systemctl disable --now lapis-wakeup.service 2>/dev/null || true
+  fi
+  rm -f /usr/lib/systemd/system-sleep/lapis-wakeup \
+    /usr/lib/systemd/system/lapis-wakeup.service \
+    /usr/lib/systemd/system/multi-user.target.wants/lapis-wakeup.service
+  # Auto-brightness moved to a user session service.
+  if systemctl is-enabled --quiet lapis-autobright.service 2>/dev/null; then
+    systemctl disable --now lapis-autobright.service 2>/dev/null || true
+  fi
+  rm -f /usr/lib/systemd/system/lapis-autobright.service \
+    /usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable mark-boot-successful.service 2>/dev/null || true
+}
+
+post_install() {
+  systemctl daemon-reload 2>/dev/null || true
+  systemctl enable mark-boot-successful.service 2>/dev/null || true
+}
