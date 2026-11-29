@@ -1,13 +1,12 @@
 [Unit]
-Description=Yoga Tab Plus auto-brightness (Android curve via gnome-shell)
-PartOf=graphical-session.target
-After=graphical-session.target
+Description=TB520FU auto-brightness from the Android lux curve
+After=iio-sensor-proxy.service
+Wants=iio-sensor-proxy.service
 
 [Service]
-Type=simple
 ExecStart=/usr/bin/lapis-autobright
 Restart=on-failure
 RestartSec=2
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=multi-user.target
