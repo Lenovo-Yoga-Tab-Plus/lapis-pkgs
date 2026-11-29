@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=12
+pkgrel=15
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -21,13 +21,10 @@ source=(
   'machine-info'
   '99-lapis-sensors.gschema.override'
   'lenovo-yoga-tab-plus.tablet'
-  'print-renderer'
-  'wrap-gpu-name'
-  'lapis-gpu-name.hook'
-  'lapis-bt-suspend'
   'sleep.conf'
+  '50-lapis-libcamera-only.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -57,16 +54,10 @@ package() {
     "$pkgdir/usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override"
   install -Dm644 lenovo-yoga-tab-plus.tablet \
     "$pkgdir/usr/share/libwacom/lenovo-yoga-tab-plus.tablet"
-  install -Dm755 print-renderer \
-    "$pkgdir/usr/lib/lapis/print-renderer"
-  install -Dm755 wrap-gpu-name \
-    "$pkgdir/usr/lib/lapis/wrap-gpu-name"
-  install -Dm644 lapis-gpu-name.hook \
-    "$pkgdir/usr/share/libalpm/hooks/lapis-gpu-name.hook"
-  install -Dm755 lapis-bt-suspend \
-    "$pkgdir/usr/lib/systemd/system-sleep/lapis-bt-suspend"
   install -Dm644 sleep.conf \
     "$pkgdir/usr/lib/systemd/sleep.conf.d/10-lapis.conf"
+  install -Dm644 50-lapis-libcamera-only.conf \
+    "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf"
 
   install -d "$pkgdir/etc/systemd/system/getty.target.wants"
   ln -s /usr/lib/systemd/system/serial-getty@.service \

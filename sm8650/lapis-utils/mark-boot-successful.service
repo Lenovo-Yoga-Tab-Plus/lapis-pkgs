@@ -1,0 +1,12 @@
+[Unit]
+Description=Mark the booted A/B slot successful
+After=local-fs.target
+ConditionPathExists=/usr/bin/lapis-slot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lapis-slot mark-successful
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

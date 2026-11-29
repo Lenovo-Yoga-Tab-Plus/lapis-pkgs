@@ -1,8 +1,19 @@
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas
-  if [ -x /usr/lib/lapis/wrap-gpu-name ]; then
-    /usr/lib/lapis/wrap-gpu-name
+  # Undo the old print-renderer binary rename if a previous package left it.
+  if [ -x /usr/lib/gnome-control-center-print-renderer.real ] &&
+     [ ! -e /usr/lib/gnome-control-center-print-renderer ]; then
+    mv /usr/lib/gnome-control-center-print-renderer.real \
+      /usr/lib/gnome-control-center-print-renderer
+  elif [ -x /usr/lib/gnome-control-center-print-renderer.real ] &&
+       [ -x /usr/lib/lapis/print-renderer ] &&
+       cmp -s /usr/lib/gnome-control-center-print-renderer /usr/lib/lapis/print-renderer 2>/dev/null; then
+    mv -f /usr/lib/gnome-control-center-print-renderer.real \
+      /usr/lib/gnome-control-center-print-renderer
   fi
+  rm -f /usr/lib/lapis/print-renderer /usr/lib/lapis/wrap-gpu-name \
+    /usr/share/libalpm/hooks/lapis-gpu-name.hook \
+    /usr/lib/systemd/system-sleep/lapis-bt-suspend
 }
 
 post_upgrade() {
@@ -10,5 +21,5 @@ post_upgrade() {
 }
 
 post_remove() {
-  post_install
+  glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 }
