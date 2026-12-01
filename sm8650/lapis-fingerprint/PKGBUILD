@@ -1,0 +1,134 @@
+pkgname=lapis-fingerprint
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Goodix TEE fingerprint driver and fprintd/GNOME integration for the Lenovo Yoga Tab Plus (TB520FU)'
+arch=('aarch64')
+license=('LGPL-2.1-or-later' 'BSD-3-Clause' 'BSD-3-Clause-Clear' 'LicenseRef-Goodix-Firmware')
+depends=(
+  'libfprint'
+  'fprintd'
+  'glib2'
+  'glibc'
+  'libgusb'
+  'libgudev'
+  'pixman'
+  'openssl'
+  'procps-ng'
+  'gawk'
+  'coreutils'
+  'systemd'
+)
+makedepends=(
+  'meson'
+  'ninja'
+  'gcc'
+  'pkgconf'
+  'glib2-devel'
+  'gobject-introspection'
+)
+options=('!strip' '!debug')
+install=lapis-fingerprint.install
+source=(
+  'libfprint-v1.94.100.tar.gz'
+  'libfprint-1.94.100.patch'
+  'lapis.c'
+  'runtime.tar.gz'
+  'gf_probe.c'
+  'lapis-fp-init.sh'
+  'lapis-fp-enroll.sh'
+  'lapis-fp-verify.sh'
+  'lapis-fp-list.sh'
+  'lapis-fp-delete.sh'
+  'lapis-qtee.service'
+  '90-lapis-fingerprint.conf'
+  'lapis-fingerprint.modprobe'
+  'lapis-fingerprint.modules-load'
+  'lapis-fingerprint.tmpfiles'
+  'README.md'
+)
+sha256sums=(
+  'edc90e02f330a7595ceaf37f2c6ec32ed43541347fe936d3273b0bb2524fd19c'
+  '342331a086e07c88d08c3aeafa44af07969fbec7d4725b0eec366399224eca1e'
+  '2c6af8e613c73610c5a9fa225d4c3df87a3f173b7f7c467d0ad916a23b34a90d'
+  '1ef994119889fa9603e1d0317efb4da525850b50cf27417de9e69381b336e90d'
+  '5402dae69bacce7b7b7308ece4a4603a0f50d545fbdbd12356b84e38b032794d'
+  'fc0eab543465e6a17ad0a2f5997f5e8ee67197a65ca63248beab27d5ea4a0ea9'
+  '9a5a1ee4f15d1f8752ada6de027b4d8736bbf156bb5c20c6afdc4b60e9d2e74a'
+  '7a4c017af89e0b13289c8cdc3ae3f011d859be96b740fcff9269c081e4d06fd4'
+  '6c7e6df11384b78f09469f44fcedea8f67aa7930374ddd2b560c207dfd50c7db'
+  '4fae28b8a8b5736e910fe64d9872a2cc5fed50fa1ce949519074301ff3148742'
+  '82c4700c80e0a76711a70cfbda0ceeb5d6a62a3541a779071e69c3a4fa411ee5'
+  '6efef31e1b21fd286d3bc92012edebacb547921ae4ddc818fb3a384caa755d98'
+  '3a79ba63ef51cfdaf91c439ac36e5ede4cecb4b6d1126064525cc2e78dc3d8c4'
+  '025340428982c87175b882c08223daa63945f91ff0648eee4f8f22a454cfe683'
+  '4820dec46490ee0973c63006e12beadaad3dcabae61b65d381451b53cd47973e'
+  'e481b15936f53049d8d635f7cf4ffa664bd456ed717b23a04f34096f37339c72'
+)
+
+prepare() {
+  cd libfprint-v1.94.100
+  patch -p1 < "$srcdir/libfprint-1.94.100.patch"
+  cp "$srcdir/lapis.c" libfprint/drivers/
+}
+
+build() {
+  local cross=()
+  [[ -z ${LAPIS_CROSS_FILE:-} ]] || cross=(--cross-file "$LAPIS_CROSS_FILE")
+  rm -rf build
+  meson setup build libfprint-v1.94.100 "${cross[@]}" -Ddoc=false \
+    -Dintrospection=true -Dinstalled-tests=false -Dudev_rules_dir=/usr/lib/udev/rules.d \
+    -Dudev_hwdb_dir=/usr/lib/udev/hwdb.d --buildtype=debugoptimized
+  ninja -j"$(nproc)" -C build libfprint/libfprint-2.so.2.0.0
+
+  local cc="${LAPIS_CC:-cc}"
+  case "$(uname -m)" in
+    aarch64|arm64) ;;
+    *) [[ -n ${LAPIS_CC:-} ]] || cc=aarch64-linux-gnu-gcc ;;
+  esac
+  "$cc" -Wall -Wextra -Werror -O2 -Iruntime/include \
+    gf_probe.c -o gf_probe -Lruntime/lib \
+    -Wl,-rpath,/usr/lib/lapis-fingerprint/lib -Wl,-rpath-link,runtime/lib \
+    -l:libminkadaptor.so.1 runtime/lib/libqcbor.a -lm
+}
+
+package() {
+  local base="$pkgdir/usr/lib/lapis-fingerprint"
+  local licenses="$pkgdir/usr/share/licenses/$pkgname"
+  install -d "$base"/{bin,lib,share} "$licenses"
+
+  cp -a runtime/bin/* "$base/bin/"
+  cp -a runtime/lib/*.so* "$base/lib/"
+  cp -a runtime/share/* "$base/share/"
+
+  install -m755 gf_probe "$base/bin/gf_probe"
+  ln -sf gf_probe "$base/bin/gf_probe_model"
+  install -m755 build/libfprint/libfprint-2.so.2.0.0 "$base/lib/libfprint-2.so.2"
+
+  sed -e 's@/opt/minkipc@/usr/lib/lapis-fingerprint@g' \
+      -e 's@/lib/firmware/goodixfp64.mbn@"$root/share/goodixfp64.mbn"@' \
+      lapis-fp-init.sh > "$base/bin/lapis-fp-init"
+  chmod 755 "$base/bin/lapis-fp-init"
+  install -m755 lapis-fp-enroll.sh "$base/bin/lapis-fp-enroll"
+  install -m755 lapis-fp-verify.sh "$base/bin/lapis-fp-verify"
+  install -m755 lapis-fp-list.sh "$base/bin/lapis-fp-list"
+  install -m755 lapis-fp-delete.sh "$base/bin/lapis-fp-delete"
+
+  install -Dm644 lapis-qtee.service \
+    "$pkgdir/usr/lib/systemd/system/lapis-qtee.service"
+  install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../lapis-qtee.service \
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-qtee.service"
+
+  install -Dm644 90-lapis-fingerprint.conf \
+    "$pkgdir/usr/lib/systemd/system/fprintd.service.d/90-lapis-fingerprint.conf"
+  install -Dm644 lapis-fingerprint.modprobe \
+    "$pkgdir/usr/lib/modprobe.d/lapis-fingerprint.conf"
+  install -Dm644 lapis-fingerprint.modules-load \
+    "$pkgdir/usr/lib/modules-load.d/lapis-fingerprint.conf"
+  install -Dm644 lapis-fingerprint.tmpfiles \
+    "$pkgdir/usr/lib/tmpfiles.d/lapis-fingerprint.conf"
+
+  cp runtime/licenses/* "$licenses/"
+  install -m644 libfprint-v1.94.100/COPYING "$licenses/libfprint"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/driver.md"
+}

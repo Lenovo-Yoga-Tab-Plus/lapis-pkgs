@@ -1,0 +1,4 @@
+# Keep the in-kernel AppLoader debug probe off so failed probe loads never
+# dirty QTEE loader state, and use qcomtee (/dev/tee0) rather than qseecomtee.
+blacklist qseecomtee
+options qcomtee probe_disable=1

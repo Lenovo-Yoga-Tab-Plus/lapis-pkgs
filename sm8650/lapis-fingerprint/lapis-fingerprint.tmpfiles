@@ -1,0 +1,3 @@
+d /var/lib/lapis-fingerprint 0700 root root -
+d /var/lib/qtee_supplicant/vendor/tzstorage 0700 root root -
+d /var/lib/tee/qtee_supplicant 0700 root root -
