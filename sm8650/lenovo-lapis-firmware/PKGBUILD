@@ -1,6 +1,6 @@
 pkgname=lenovo-lapis-firmware
 pkgver=1.0
-pkgrel=3
+pkgrel=4
 pkgdesc='Firmware staging helper for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')

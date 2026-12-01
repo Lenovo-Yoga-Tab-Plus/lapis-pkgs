@@ -1,0 +1,17 @@
+# QSEECOM/QTEE supplicant for the TB520FU Goodix TEE fingerprint path.
+# Provides the RPMB (Gatekeeper/hardware-auth-token) and SFS/GPFS listeners
+# that keymaster64 and the goodixfp64 TA use. Runs outside fprintd's sandbox
+# so it has access to /dev/bsg/* (RPMB).
+[Unit]
+Description=QTEE supplicant (RPMB/SFS listeners)
+After=local-fs.target systemd-tmpfiles-setup.service
+
+[Service]
+Type=exec
+Environment=LD_LIBRARY_PATH=/usr/lib/lapis-fingerprint/lib
+ExecStartPre=-/usr/bin/pkill -x qtee_supplicant
+ExecStart=/usr/lib/lapis-fingerprint/bin/qtee_supplicant
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+--- a/meson.build
++++ b/meson.build
+@@ -152,1 +152,2 @@
+     'elanspi': { 'spi': true, 'helper': ['udev'], 'optional': not have_spi },
++    'lapis': { 'helper': ['udev'], 'optional': not have_spi },
+--- a/libfprint/meson.build
++++ b/libfprint/meson.build
+@@ -124,1 +124,2 @@
+     'elanspi' : files('drivers/elanspi.c'),
++    'lapis' : files('drivers/lapis.c'),
+--- a/libfprint/fpi-device.h
++++ b/libfprint/fpi-device.h
+@@ -36,1 +36,2 @@
+   FPI_DEVICE_UDEV_SUBTYPE_HIDRAW = 1 << 1,
++  FPI_DEVICE_UDEV_SUBTYPE_GOODIX_TEE = 1 << 2,
+--- a/libfprint/fp-context.c
++++ b/libfprint/fp-context.c
+@@ -496,2 +496,19 @@
+ 
++            if (entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_GOODIX_TEE)
++              {
++                g_autoptr(GUdevDevice) node =
++                  g_udev_client_query_by_subsystem_and_name (udev_client, "misc", "goodix_fp");
++                g_autoptr(GUdevDevice) parent = node ?
++                  g_udev_device_get_parent_with_subsystem (node, "platform", NULL) : NULL;
++                if (!parent ||
++                    g_strcmp0 (g_udev_device_get_device_file (node), "/dev/goodix_fp") ||
++                    g_strcmp0 (g_udev_device_get_driver (parent), "goodix_fp") ||
++                    g_strcmp0 (g_udev_device_get_sysfs_attr (parent, "firmware_name"), "goodixfp64"))
++                  continue;
++                if (!g_file_test ("/usr/lib/lapis-fingerprint/bin/lapis-fp-init", G_FILE_TEST_IS_EXECUTABLE) &&
++                    !g_file_test ("/opt/minkipc/bin/lapis-fp-init", G_FILE_TEST_IS_EXECUTABLE))
++                  continue;
++              }
++
++
+             if (entry->udev_types & FPI_DEVICE_UDEV_SUBTYPE_SPIDEV)

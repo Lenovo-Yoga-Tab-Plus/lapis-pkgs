@@ -11,4 +11,5 @@ lapis-hotspot
 lapis-adbd
 lapis-dracut
 lapis-grub-config
+lapis-fingerprint
 lapis-metapkg
