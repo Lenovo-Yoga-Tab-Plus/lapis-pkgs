@@ -1,11 +1,13 @@
 Name:           lenovo-lapis-firmware
 Version:        1.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        Firmware staging helper for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 BuildArch:      noarch
 
+BuildRequires:  tar
+BuildRequires:  zstd
 Requires:       linux-firmware
 Requires:       qcom-firmware
 Requires:       atheros-firmware
@@ -19,7 +21,8 @@ AutoReqProv:    no
 
 %description
 Device firmware for the Lenovo Yoga Tab Plus (TB520FU), plus the helper
-that stages a newer dump. Bluetooth, SQE, and GMU files that Fedora's
+that stages a newer dump, and the FastRPC file root hexagonrpcd needs
+for the SSC sensors. Bluetooth, SQE, and GMU files that Fedora's
 qcom-firmware and atheros-firmware already install are left out.
 
 %prep
@@ -32,6 +35,8 @@ install -Dm755 %{lapis_sourcedir}/stage-lapis-firmware.sh \
     %{buildroot}/usr/lib/lapis/stage-lapis-firmware.sh
 install -Dm755 %{lapis_sourcedir}/pil_squash.py \
     %{buildroot}/usr/lib/lapis/pil_squash.py
+install -d %{buildroot}/var/lib/lapis-ssc/root
+tar -C %{buildroot}/var/lib/lapis-ssc/root -xf %{lapis_sourcedir}/ssc-root.tar.zst
 
 firmware_root="${LAPIS_FIRMWARE_ROOT:-%{lapis_sourcedir}/firmware}"
 if [ ! -d "$firmware_root/usr/lib/firmware" ] && [ ! -d "$firmware_root/qcom" ]; then
