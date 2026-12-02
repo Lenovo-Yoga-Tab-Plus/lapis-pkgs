@@ -1,6 +1,6 @@
 Name:           lenovo-lapis-firmware
 Version:        1.0
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Firmware staging helper for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -36,7 +36,10 @@ install -Dm755 %{lapis_sourcedir}/stage-lapis-firmware.sh \
 install -Dm755 %{lapis_sourcedir}/pil_squash.py \
     %{buildroot}/usr/lib/lapis/pil_squash.py
 install -d %{buildroot}/var/lib/lapis-ssc/root
-tar -C %{buildroot}/var/lib/lapis-ssc/root -xf %{lapis_sourcedir}/ssc-root.tar.zst
+# CI tar is linked against an older libzstd than the image. The
+# standalone zstd binary accepts 1.6 frames; tar -xf .zst does not.
+zstd -d -c %{lapis_sourcedir}/ssc-root.tar.zst |
+    tar -C %{buildroot}/var/lib/lapis-ssc/root -xf -
 
 firmware_root="${LAPIS_FIRMWARE_ROOT:-%{lapis_sourcedir}/firmware}"
 if [ ! -d "$firmware_root/usr/lib/firmware" ] && [ ! -d "$firmware_root/qcom" ]; then
