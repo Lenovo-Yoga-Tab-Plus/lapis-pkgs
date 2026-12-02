@@ -1,6 +1,6 @@
 Name:           lapis-sensor-proxy
 Version:        3.9
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
 License:        GPL-3.0-or-later
 URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
@@ -15,6 +15,7 @@ BuildRequires:  pkgconfig(gudev-1.0)
 BuildRequires:  pkgconfig(polkit-gobject-1)
 BuildRequires:  pkgconfig(qmi-glib)
 BuildRequires:  protobuf-c
+BuildRequires:  patchelf
 Requires:       iio-sensor-proxy
 Requires:       glib2
 Requires:       libgudev
@@ -59,6 +60,8 @@ meson compile -C build
 %install
 install -Dm755 build/src/iio-sensor-proxy \
     %{buildroot}/usr/lib/lapis/iio-sensor-proxy
+# Meson records the build-tree -L as RUNPATH. libssc.so.2 is in /usr/lib64.
+patchelf --remove-rpath %{buildroot}/usr/lib/lapis/iio-sensor-proxy
 install -Dm755 %{lapis_sourcedir}/libssc/libssc.so.2 \
     %{buildroot}/usr/lib64/libssc.so.2
 ln -s libssc.so.2 %{buildroot}/usr/lib64/libssc.so
@@ -72,5 +75,7 @@ install -Dm644 %{lapis_sourcedir}/lapis-sensor-proxy.conf \
 /usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-sensor-proxy.conf
 
 %changelog
+* Wed Dec 02 2026 Lapis <lapis@users.noreply.github.com> - 3.9-2
+- Drop the build-tree runpath so rpmbuild accepts the binary.
 * Wed Dec 02 2026 Lapis <lapis@users.noreply.github.com> - 3.9-1
 - Ship the sensor-core proxy so rotation works on a fresh Fedora install.
