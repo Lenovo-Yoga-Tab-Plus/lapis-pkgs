@@ -1,6 +1,6 @@
 pkgname=lenovo-lapis-firmware
 pkgver=1.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Firmware staging helper for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')
@@ -17,7 +17,8 @@ package() {
   # FastRPC file root for hexagonrpcd -R. Without this the ADSP has no
   # sensor JSON or DSP libraries and iio-sensor-proxy reports no sensors.
   install -d "$pkgdir/var/lib/lapis-ssc/root"
-  tar -C "$pkgdir/var/lib/lapis-ssc/root" -xf "$srcdir/ssc-root.tar.zst"
+  zstd -d -c "$srcdir/ssc-root.tar.zst" |
+    tar -C "$pkgdir/var/lib/lapis-ssc/root" -xf -
 
   # The device blobs ship in firmware/ next to this PKGBUILD.
   # LAPIS_FIRMWARE_ROOT replaces that tree when a build has a newer dump.
