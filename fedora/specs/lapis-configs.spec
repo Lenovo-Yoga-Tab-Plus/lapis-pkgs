@@ -1,0 +1,86 @@
+Name:           lapis-configs
+Version:        1.1
+Release:        15%{?dist}
+Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
+License:        MIT AND CC0-1.0
+URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
+BuildArch:      noarch
+
+Requires:       glib2
+Requires:       systemd
+
+%description
+USB gadget address, Wi-Fi MAC policy, camera rules, logind, and the
+sleep configuration for the Lenovo Yoga Tab Plus (TB520FU).
+
+%prep
+
+%build
+
+%install
+install -Dm644 %{lapis_sourcedir}/lapis.conf \
+    %{buildroot}/usr/lib/modules-load.d/lapis.conf
+install -Dm644 %{lapis_sourcedir}/waydroid.conf \
+    %{buildroot}/usr/lib/modules-load.d/waydroid.conf
+install -Dm644 %{lapis_sourcedir}/lapis-camera.conf \
+    %{buildroot}/usr/lib/modules-load.d/lapis-camera.conf
+install -Dm644 %{lapis_sourcedir}/logind.conf \
+    %{buildroot}/usr/lib/systemd/logind.conf.d/lapis.conf
+install -Dm644 %{lapis_sourcedir}/10-usb0.network \
+    %{buildroot}/usr/lib/systemd/network/10-usb0.network
+install -Dm644 %{lapis_sourcedir}/20-wlan.network \
+    %{buildroot}/usr/lib/systemd/network/20-wlan.network
+install -Dm644 %{lapis_sourcedir}/10-wlan.link \
+    %{buildroot}/usr/lib/systemd/network/10-wlan.link
+install -Dm644 %{lapis_sourcedir}/70-lapis-camera.rules \
+    %{buildroot}/usr/lib/udev/rules.d/70-lapis-camera.rules
+install -Dm644 %{lapis_sourcedir}/72-lapis-pogo.rules \
+    %{buildroot}/usr/lib/udev/rules.d/72-lapis-pogo.rules
+install -Dm644 %{lapis_sourcedir}/gc13a0.yaml \
+    %{buildroot}/usr/share/libcamera/ipa/simple/gc13a0.yaml
+install -Dm644 %{lapis_sourcedir}/gc13a0.yaml \
+    %{buildroot}/usr/share/libcamera/ipa/simple/gc13a2.yaml
+install -Dm644 %{lapis_sourcedir}/machine-info %{buildroot}/etc/machine-info
+install -Dm644 %{lapis_sourcedir}/99-lapis-sensors.gschema.override \
+    %{buildroot}/usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override
+install -Dm644 %{lapis_sourcedir}/lenovo-yoga-tab-plus.tablet \
+    %{buildroot}/usr/share/libwacom/lenovo-yoga-tab-plus.tablet
+install -Dm644 %{lapis_sourcedir}/sleep.conf \
+    %{buildroot}/usr/lib/systemd/sleep.conf.d/10-lapis.conf
+install -Dm644 %{lapis_sourcedir}/50-lapis-libcamera-only.conf \
+    %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
+
+mkdir -p %{buildroot}/etc/systemd/system/getty.target.wants
+ln -s /usr/lib/systemd/system/serial-getty@.service \
+    %{buildroot}/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
+for target in hibernate hybrid-sleep suspend-then-hibernate; do
+    ln -s /dev/null %{buildroot}/etc/systemd/system/${target}.target
+done
+
+%post
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+
+%postun
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+
+%files
+%config(noreplace) /etc/machine-info
+/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
+/etc/systemd/system/hibernate.target
+/etc/systemd/system/hybrid-sleep.target
+/etc/systemd/system/suspend-then-hibernate.target
+/usr/lib/modules-load.d/lapis.conf
+/usr/lib/modules-load.d/waydroid.conf
+/usr/lib/modules-load.d/lapis-camera.conf
+/usr/lib/systemd/logind.conf.d/lapis.conf
+/usr/lib/systemd/network/10-usb0.network
+/usr/lib/systemd/network/20-wlan.network
+/usr/lib/systemd/network/10-wlan.link
+/usr/lib/udev/rules.d/70-lapis-camera.rules
+/usr/lib/udev/rules.d/72-lapis-pogo.rules
+/usr/share/libcamera/ipa/simple/gc13a0.yaml
+/usr/share/libcamera/ipa/simple/gc13a2.yaml
+/usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override
+/usr/share/libwacom/lenovo-yoga-tab-plus.tablet
+/usr/lib/systemd/sleep.conf.d/10-lapis.conf
+/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf

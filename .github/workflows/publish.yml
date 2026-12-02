@@ -118,9 +118,97 @@ jobs:
           path: repo/repo/
           retention-days: 1
 
+  fedora:
+    name: Build Fedora packages
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Checkout kernel
+        uses: actions/checkout@v4
+        with:
+          repository: Lenovo-Yoga-Tab-Plus/linux-lapis
+          ref: main
+          path: kernel
+          fetch-depth: 1
+
+      - name: Compute cache key
+        id: cache-key
+        run: |
+          set -euo pipefail
+          {
+            printf '%s\0' \
+              fedora/Dockerfile \
+              config/packages.fedora.txt \
+              config/repo.env \
+              scripts/build-fedora-packages.sh \
+              scripts/compose-fedora-repo.sh
+            find fedora common sm8650 -type f \
+              ! -path '*/src/*' \
+              ! -path '*/pkg/*' \
+              -print0
+            if [ -d firmware ]; then
+              find firmware -type f -print0
+            fi
+          } | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/cache-inputs.txt"
+          git -C kernel rev-parse HEAD >> "$RUNNER_TEMP/cache-inputs.txt"
+          sha256sum "$RUNNER_TEMP/cache-inputs.txt" \
+            | awk '{print "hash="$1}' >> "$GITHUB_OUTPUT"
+
+      - name: Restore build cache
+        id: cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            repo/.fedora-cache
+            repo/ultramarine/*.rpm
+          key: fedora-${{ runner.arch }}-${{ github.ref_name }}-${{ steps.cache-key.outputs.hash }}
+          restore-keys: fedora-${{ runner.arch }}-${{ github.ref_name }}-
+
+      - name: Build builder image
+        run: docker build -f fedora/Dockerfile -t lapis-pkgs-fedora .
+
+      - name: Build Fedora packages
+        run: |
+          mkdir -p repo/ultramarine repo/.fedora-cache
+          firmware_args=()
+          if [ -d firmware/usr/lib/firmware ] || [ -d firmware/qcom ]; then
+            firmware_args=(-e LAPIS_FIRMWARE_ROOT=/firmware -v "$PWD/firmware:/firmware:ro")
+          fi
+          docker run --rm \
+            -e KERNEL_SRC=/kernel \
+            -v "$PWD:/work" \
+            -v "$PWD/kernel:/kernel:ro" \
+            "${firmware_args[@]}" \
+            lapis-pkgs-fedora /usr/local/bin/build-fedora-packages.sh
+
+      - name: Compose dnf repository
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            lapis-pkgs-fedora /usr/local/bin/compose-fedora-repo.sh
+
+      - name: Fix ownership
+        run: sudo chown -R "$USER:$USER" repo
+
+      - name: Save build cache
+        if: steps.cache-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            repo/.fedora-cache
+            repo/ultramarine/*.rpm
+          key: ${{ steps.cache-restore.outputs.cache-primary-key }}
+
+      - name: Upload Fedora repo
+        uses: actions/upload-artifact@v4
+        with:
+          name: fedora-repo
+          path: repo/ultramarine/
+          retention-days: 1
+
   pages:
     name: Stage Pages
-    needs: [pacman]
+    needs: [pacman, fedora]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -134,6 +222,12 @@ jobs:
         with:
           name: pacman-repo
           path: repo/repo/
+
+      - name: Download Fedora repo
+        uses: actions/download-artifact@v4
+        with:
+          name: fedora-repo
+          path: repo/ultramarine/
 
       - uses: actions/configure-pages@v5
 

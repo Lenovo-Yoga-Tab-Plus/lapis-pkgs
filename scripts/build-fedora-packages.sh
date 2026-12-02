@@ -1,0 +1,207 @@
+#!/bin/bash
+# Build the Fedora packages the Ultramarine image installs.
+# qbootctl is not built. Slot changes stay on fastboot set_active.
+set -euo pipefail
+
+if [ -f /work/config/packages.fedora.txt ] && [ ! -d "$(dirname "${BASH_SOURCE[0]}")/../fedora/specs" ]; then
+    ROOT_DIR=/work
+else
+    ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+fi
+
+CONFIG_DIR="${CONFIG_DIR:-$ROOT_DIR/config}"
+if [ ! -f "$CONFIG_DIR/packages.fedora.txt" ] && [ -f /config/packages.fedora.txt ]; then
+    CONFIG_DIR=/config
+fi
+
+BUILDER_ROOT="$ROOT_DIR"
+if [ -d /work/sm8650 ] && [ -d /work/fedora/specs ]; then
+    BUILDER_ROOT=/work
+fi
+
+REPO_DIR="${OUTPUT_ROOT:-$ROOT_DIR/repo}/ultramarine"
+CACHE_DIR="$ROOT_DIR/repo/.fedora-cache"
+SPECS_DIR="$BUILDER_ROOT/fedora/specs"
+PACKAGES_FILE="${PACKAGES_FILE:-$CONFIG_DIR/packages.fedora.txt}"
+
+if [ ! -f "$PACKAGES_FILE" ]; then
+    echo "Missing Fedora package list: $PACKAGES_FILE" >&2
+    exit 1
+fi
+if [ ! -d "$SPECS_DIR" ]; then
+    echo "Missing spec directory: $SPECS_DIR" >&2
+    exit 1
+fi
+
+mkdir -p "$REPO_DIR" "$CACHE_DIR"
+
+source_dir_for() {
+    local name="$1"
+    case "$name" in
+        kernel-lapis)
+            printf '%s\n' "$BUILDER_ROOT/sm8650/linux-lapis"
+            ;;
+        *)
+            if [ -d "$BUILDER_ROOT/sm8650/$name" ]; then
+                printf '%s\n' "$BUILDER_ROOT/sm8650/$name"
+            elif [ -d "$BUILDER_ROOT/common/$name" ]; then
+                printf '%s\n' "$BUILDER_ROOT/common/$name"
+            else
+                return 1
+            fi
+            ;;
+    esac
+}
+
+compute_hash() {
+    local pkg_dir="$1"
+    local spec="$2"
+    python3 - "$pkg_dir" "$spec" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+spec = pathlib.Path(sys.argv[2])
+ignore_dirs = {"src", "pkg", ".git"}
+ignore_suffixes = (
+    ".pkg.tar",
+    ".pkg.tar.gz",
+    ".pkg.tar.xz",
+    ".pkg.tar.zst",
+    ".src.tar",
+    ".src.tar.gz",
+    ".rpm",
+)
+
+digest = hashlib.sha256()
+digest.update(spec.read_bytes())
+digest.update(b"\0")
+
+for path in sorted(root.rglob("*")):
+    rel = path.relative_to(root)
+    if any(part in ignore_dirs for part in rel.parts):
+        continue
+    if path.is_dir():
+        continue
+    if any(path.name.endswith(suffix) for suffix in ignore_suffixes):
+        continue
+    digest.update(str(rel).encode())
+    digest.update(b"\0")
+    digest.update(path.read_bytes())
+    digest.update(b"\0")
+
+print(digest.hexdigest())
+PY
+}
+
+mapfile -t PKGS < <(grep -vE '^[[:space:]]*(#|$)' "$PACKAGES_FILE")
+
+for pkg in "${PKGS[@]}"; do
+    if [ -n "${FEDORA_ONLY:-}" ]; then
+        case ",${FEDORA_ONLY}," in
+            *",${pkg},"*) ;;
+            *) continue ;;
+        esac
+    fi
+
+    spec="$SPECS_DIR/$pkg.spec"
+    if [ ! -f "$spec" ]; then
+        echo "Missing spec for $pkg: $spec" >&2
+        exit 1
+    fi
+    if ! src_dir="$(source_dir_for "$pkg")"; then
+        echo "Missing source directory for $pkg" >&2
+        exit 1
+    fi
+
+    pkg_hash="$(compute_hash "$src_dir" "$spec")"
+    if [ "$pkg" = "kernel-lapis" ] && [ -d "${KERNEL_SRC:-}/.git" ]; then
+        pkg_hash="$(printf '%s %s\n' "$pkg_hash" "$(git -C "$KERNEL_SRC" rev-parse HEAD)" | sha256sum | awk '{print $1}')"
+    fi
+    if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "${LAPIS_FIRMWARE_ROOT}" ]; then
+        firmware_hash="$(
+            find "$LAPIS_FIRMWARE_ROOT" -type f -print0 |
+                sort -z |
+                xargs -0 sha256sum |
+                sha256sum |
+                awk '{print $1}'
+        )"
+        pkg_hash="$(printf '%s %s\n' "$pkg_hash" "$firmware_hash" | sha256sum | awk '{print $1}')"
+    fi
+
+    cache_file="$CACHE_DIR/$pkg"
+    built=()
+    if [ -f "$cache_file" ]; then
+        mapfile -t cache_lines < "$cache_file"
+        if [ "${#cache_lines[@]}" -gt 1 ] && [ "${cache_lines[0]}" = "$pkg_hash" ]; then
+            cache_hit=1
+            for package_name in "${cache_lines[@]:1}"; do
+                if [ -f "$REPO_DIR/$package_name" ]; then
+                    built+=("$REPO_DIR/$package_name")
+                else
+                    cache_hit=0
+                    built=()
+                    break
+                fi
+            done
+            if [ "$cache_hit" -eq 1 ]; then
+                echo "### Reusing cached build for $pkg"
+                continue
+            fi
+        fi
+    fi
+
+    echo "### Building $pkg"
+    topdir="$(mktemp -d)"
+    mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+
+    rpm_defines=(
+        --define "_topdir $topdir"
+        --define "lapis_sourcedir $src_dir"
+        --define "debug_package %{nil}"
+        --define "_enable_debug_packages 0"
+    )
+    if [ -n "${KERNEL_SRC:-}" ]; then
+        rpm_defines+=(--define "kernel_src ${KERNEL_SRC}")
+    fi
+
+    rpmbuild -bb "${rpm_defines[@]}" "$spec"
+
+    shopt -s nullglob
+    rpms=("$topdir"/RPMS/*/*.rpm)
+    shopt -u nullglob
+    if [ ${#rpms[@]} -eq 0 ]; then
+        echo "No RPMs produced for $pkg" >&2
+        exit 1
+    fi
+
+    if [ -f "$cache_file" ]; then
+        mapfile -t old_lines < "$cache_file"
+        for old_name in "${old_lines[@]:1}"; do
+            rm -f "$REPO_DIR/$old_name"
+        done
+    fi
+
+    names=()
+    for rpm in "${rpms[@]}"; do
+        case "$(basename "$rpm")" in
+            *.src.rpm) continue ;;
+        esac
+        cp -f "$rpm" "$REPO_DIR/"
+        names+=("$(basename "$rpm")")
+    done
+    if [ ${#names[@]} -eq 0 ]; then
+        echo "No binary RPMs produced for $pkg" >&2
+        exit 1
+    fi
+
+    {
+        printf '%s\n' "$pkg_hash"
+        printf '%s\n' "${names[@]}"
+    } > "$cache_file"
+
+    rm -rf "$topdir"
+done
+
+echo "RPMs are in $REPO_DIR"
