@@ -1,6 +1,6 @@
 Name:           lapis-dracut
 Version:        1.0
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Dracut modules for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs

@@ -8,7 +8,7 @@ migrate_cmdline() {
     fi
     root_spec="${root_spec:-LABEL=eos-lapis}"
     printf '%s\n' \
-      "root=${root_spec} rw rootwait console=tty0 quiet splash plymouth.force-scale=1" \
+      "root=${root_spec} rw rootwait console=tty0 quiet splash plymouth.force-scale=1 mem_sleep_default=s2idle" \
       > /etc/cmdline
   fi
   # Drop the old /usr/local path if the package used to install there.

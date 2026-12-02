@@ -11,6 +11,11 @@ log() {
     printf 'lapis-grub-config: %s\n' "$*" >&2
 }
 
+if [ -f /etc/os-release ] && grep -q '^ID=fedora' /etc/os-release; then
+    log "Fedora keeps the image GRUB menu; not rewriting $GRUB_CFG"
+    exit 0
+fi
+
 root_spec() {
     local source label uuid
     source="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
@@ -29,7 +34,7 @@ root_spec() {
     printf 'LABEL=eos-lapis'
 }
 
-DEFAULT_CMDLINE="root=$(root_spec) rw rootwait console=tty0 quiet splash plymouth.force-scale=1"
+DEFAULT_CMDLINE="root=$(root_spec) rw rootwait console=tty0 quiet splash plymouth.force-scale=1 mem_sleep_default=s2idle"
 
 if ! mountpoint -q "$BOOT_DIR"; then
     log "$BOOT_DIR is not a separate mount; refusing to write GRUB config"

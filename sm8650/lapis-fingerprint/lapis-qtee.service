@@ -11,6 +11,7 @@ Type=exec
 Environment=LD_LIBRARY_PATH=/usr/lib/lapis-fingerprint/lib
 # UEFI leaves listener 0x2000 registered in TZ. QTEE then rejects our RPMB
 # listener as busy, and Gatekeeper refuses the token a new finger needs.
+# The ko matches 7.3.0-lapis. Newer kernels drop the listener in qcom_scm.
 ExecStartPre=-/sbin/insmod /usr/lib/lapis-fingerprint/qsee_listener_dereg.ko
 ExecStartPre=-/sbin/rmmod qsee_listener_dereg
 ExecStartPre=-/usr/bin/pkill -x qtee_supplicant

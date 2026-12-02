@@ -3,7 +3,7 @@
 Name:           hexagonrpc
 Epoch:          1
 Version:        0.4.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        FastRPC file server for the TB520FU ADSP sensor process
 License:        GPL-3.0-only
 URL:            https://github.com/linux-msm/hexagonrpc
@@ -43,6 +43,9 @@ install -Dm644 %{lapis_sourcedir}/hexagonrpcd-sleep.conf \
     %{buildroot}/usr/lib/systemd/system/hexagonrpcd-adsp-sensorspd.service.d/sleep.conf
 install -Dm644 %{lapis_sourcedir}/lapis-ssc-resume.service \
     %{buildroot}/usr/lib/systemd/system/lapis-ssc-resume.service
+mkdir -p %{buildroot}/usr/lib/systemd/system/sleep.target.wants
+ln -s ../lapis-ssc-resume.service \
+    %{buildroot}/usr/lib/systemd/system/sleep.target.wants/lapis-ssc-resume.service
 install -Dm644 %{lapis_sourcedir}/iio-sensor-proxy-ssc.conf \
     %{buildroot}/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-ssc.conf
 install -Dm644 %{lapis_sourcedir}/90-lapis-ssc.rules \
