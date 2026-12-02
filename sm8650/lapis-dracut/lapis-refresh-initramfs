@@ -5,6 +5,10 @@ log() {
     printf 'lapis-refresh-initramfs: %s\n' "$*" >&2
 }
 
+is_fedora() {
+    [ -f /etc/os-release ] && grep -q '^ID=fedora' /etc/os-release
+}
+
 ensure_tmpdir() {
     local tmpdir="${TMPDIR:-/tmp}"
 
@@ -44,8 +48,16 @@ publish_boot_copies() {
         return 0
     fi
 
-    cp -f "$initramfs" /boot/initramfs.img
     cp -f "$initramfs" "/boot/initramfs-${kernver}.img"
+    if is_fedora; then
+        # linuxboot is shared with EndeavourOS. /boot/initramfs.img is the
+        # EOS image; Fedora GRUB loads initramfs-linux-lapis.img.
+        cp -f "$initramfs" /boot/initramfs-linux-lapis.img
+        log "published /boot/initramfs-linux-lapis.img"
+    else
+        cp -f "$initramfs" /boot/initramfs.img
+        log "published /boot/initramfs.img"
+    fi
 }
 
 main() {
@@ -74,7 +86,11 @@ main() {
         --kver "$kernver" "$initramfs"
 
     publish_boot_copies "$kernver" "$initramfs"
-    log "published /boot/initramfs.img"
+
+    if is_fedora; then
+        log "Fedora GRUB is written at image build; not rewriting it"
+        return 0
+    fi
 
     if [ -x /usr/local/bin/lapis-refresh-grub-config ] && mountpoint -q /boot; then
         log "refreshing GRUB menu"

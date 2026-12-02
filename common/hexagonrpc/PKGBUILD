@@ -1,6 +1,6 @@
 pkgname=hexagonrpc
 pkgver=0.4.0
-pkgrel=3
+pkgrel=4
 _commit=40e50412812adce9dddc2be9a4510ebce05eef89
 pkgdesc='FastRPC file server for the TB520FU ADSP sensor process'
 arch=('aarch64')
@@ -31,6 +31,9 @@ package() {
     "$pkgdir/usr/lib/systemd/system/hexagonrpcd-adsp-sensorspd.service.d/sleep.conf"
   install -Dm644 ../lapis-ssc-resume.service \
     "$pkgdir/usr/lib/systemd/system/lapis-ssc-resume.service"
+  mkdir -p "$pkgdir/usr/lib/systemd/system/sleep.target.wants"
+  ln -s ../lapis-ssc-resume.service \
+    "$pkgdir/usr/lib/systemd/system/sleep.target.wants/lapis-ssc-resume.service"
   install -Dm644 ../iio-sensor-proxy-ssc.conf \
     "$pkgdir/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-ssc.conf"
   install -Dm644 ../90-lapis-ssc.rules \

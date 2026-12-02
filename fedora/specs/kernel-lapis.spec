@@ -1,4 +1,4 @@
-%global lapis_rel 13
+%global lapis_rel 14
 %global karch arm64
 
 Name:           kernel-lapis
@@ -186,8 +186,9 @@ ln -sr "$builddir" %{buildroot}/usr/src/linux
 
 %posttrans
 if [ -x /usr/local/bin/lapis-refresh-initramfs ]; then
-    /usr/local/bin/lapis-refresh-initramfs || :
-    exit 0
+    if /usr/local/bin/lapis-refresh-initramfs; then
+        exit 0
+    fi
 fi
 release_file=/usr/share/kernel/lenovo-lapis/kernel.release
 if [ -f "$release_file" ]; then
@@ -202,7 +203,9 @@ if [ -n "$kernver" ] && [ -d "/usr/lib/modules/$kernver" ]; then
         --omit "firmware kernel-modules kernel-modules-extra kernel-network-modules bluetooth crypt systemd-cryptsetup dm lvm mdraid multipath nfs nbd iscsi fcoe fips cifs qemu qemu-net hwdb resume qcom-adsp devicetree-firmware" \
         --kver "$kernver" "$initramfs" || :
     if [ -d /boot ] && [ -f "$initramfs" ]; then
-        cp -f "$initramfs" /boot/initramfs.img || :
+        # Do not write /boot/initramfs.img. That name is EndeavourOS on the
+        # shared linuxboot partition. Fedora GRUB loads this file.
+        cp -f "$initramfs" /boot/initramfs-linux-lapis.img || :
         cp -f "$initramfs" "/boot/initramfs-${kernver}.img" || :
     fi
 fi

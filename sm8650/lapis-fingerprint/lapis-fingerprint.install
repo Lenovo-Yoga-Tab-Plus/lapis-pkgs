@@ -15,8 +15,8 @@ post_upgrade() {
 }
 
 pre_remove() {
-  systemctl stop fprintd.service lapis-qtee.service 2>/dev/null || true
-  systemctl disable lapis-qtee.service 2>/dev/null || true
+  systemctl stop fprintd.service lapis-qtee.service lapis-gk-state.service 2>/dev/null || true
+  systemctl disable lapis-qtee.service lapis-gk-state.service 2>/dev/null || true
 }
 
 post_remove() {
