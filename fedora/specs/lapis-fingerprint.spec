@@ -25,7 +25,6 @@ BuildRequires:  ninja-build
 BuildRequires:  gcc
 BuildRequires:  pkgconf
 BuildRequires:  glib2-devel
-BuildRequires:  gobject-introspection
 BuildRequires:  libgusb-devel
 BuildRequires:  libgudev-devel
 BuildRequires:  pixman-devel
@@ -57,7 +56,7 @@ cp ../lapis.c libfprint/drivers/
 %build
 cd %{_builddir}/lapis-fingerprint
 meson setup build libfprint-v1.94.100 -Ddoc=false \
-    -Dintrospection=true -Dinstalled-tests=false \
+    -Dintrospection=false -Dinstalled-tests=false \
     -Dudev_rules_dir=/usr/lib/udev/rules.d \
     -Dudev_hwdb_dir=/usr/lib/udev/hwdb.d \
     --buildtype=debugoptimized
