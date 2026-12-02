@@ -34,8 +34,9 @@ curl -fsSL -O https://deb.debian.org/debian/pool/main/a/android-platform-externa
 curl -fsSL -O https://deb.debian.org/debian/pool/main/p/protobuf/libprotobuf32t64_3.21.12-11+deb13u1_arm64.deb
 rm -rf extract
 mkdir extract
+set -o pipefail
 for deb in *.deb; do
-    bsdtar -xOf "$deb" data.tar.xz | tar -xJf - -C extract
+    ar p "$deb" data.tar.xz | tar -xJf - -C extract
 done
 
 %build

@@ -11,7 +11,7 @@ RUN dnf -y install \
       meson ninja-build pkgconf systemd-devel \
       glib2-devel gobject-introspection \
       libgusb-devel libgudev-devel pixman-devel nss-devel \
-      libarchive \
+      binutils \
     && dnf clean all
 
 COPY scripts/build-fedora-packages.sh /usr/local/bin/build-fedora-packages.sh
