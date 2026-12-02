@@ -52,7 +52,7 @@ tar -xzf runtime.tar.gz
 cd libfprint-v1.94.100
 patch -p1 < ../libfprint-1.94.100.patch
 cp ../lapis.c libfprint/drivers/
-# Fedora 44's Meson rejects a one-variable foreach over a dict. This loop
+# Fedora's Meson rejects a one-variable foreach over a dict. This loop
 # only registers skipped tests when introspection is disabled.
 sed -i 's/foreach driver_test: drivers_tests/foreach driver_test, _driver_args: drivers_tests/' \
     tests/meson.build
