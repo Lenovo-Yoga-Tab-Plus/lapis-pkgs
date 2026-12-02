@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=17
+pkgrel=18
 pkgdesc='Slot, charge, flashlight, factory MAC, Android auto-brightness, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -28,6 +28,7 @@ source=(
   'lapis-flashlight'
   'lapis-flash.conf'
   'mnt-persist.mount'
+  'rmtfs-no-modem.conf'
   'lapis-hardware-mac.service'
   'lapis-charge.service'
   'lapis-autobright'
@@ -42,7 +43,7 @@ source=(
   'torch-metadata.json'
   'mark-boot-successful.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -68,6 +69,8 @@ package() {
     "$pkgdir/usr/lib/modules-load.d/lapis-flash.conf"
   install -Dm644 mnt-persist.mount \
     "$pkgdir/usr/lib/systemd/system/mnt-persist.mount"
+  install -Dm644 rmtfs-no-modem.conf \
+    "$pkgdir/usr/lib/systemd/system/rmtfs.service.d/no-modem.conf"
   install -Dm644 lapis-hardware-mac.service \
     "$pkgdir/usr/lib/systemd/system/lapis-hardware-mac.service"
   install -Dm644 lapis-charge.service \

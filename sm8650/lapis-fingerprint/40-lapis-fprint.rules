@@ -1,0 +1,26 @@
+// GNOME runs the shell and Settings as user services, outside the logind
+// session scope. Polkit then treats them as inactive, and fprintd's
+// allow_active policy hides the fingerprint section.
+polkit.addRule(function(action, subject) {
+    if (action.id != "net.reactivated.fprint.device.verify" &&
+        action.id != "net.reactivated.fprint.device.enroll")
+        return;
+
+    if (subject.active)
+        return;
+
+    var state = "";
+    try {
+        state = polkit.spawn(["loginctl", "show-user", subject.user,
+                              "-p", "State", "--value"]);
+    } catch (e) {
+        return;
+    }
+    if (state.trim() != "active")
+        return;
+
+    if (action.id == "net.reactivated.fprint.device.verify")
+        return polkit.Result.YES;
+    if (action.id == "net.reactivated.fprint.device.enroll")
+        return polkit.Result.AUTH_SELF_KEEP;
+});

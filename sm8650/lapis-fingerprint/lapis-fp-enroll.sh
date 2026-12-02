@@ -50,11 +50,22 @@ else
     set -- --gk-state "$gk_state" --gk-auto "$@"
 fi
 
+if [ -x "$root/bin/lapis-gk-state" ]; then
+    "$root/bin/lapis-gk-state" || true
+fi
+
 if ! pgrep -x qtee_supplicant >/dev/null; then
     "$root/bin/qtee_supplicant" 3>&- >/dev/null 2>&1 &
     sleep 1
 fi
 
-exec "$root/bin/gf_probe" goodixfp64 \
+set +e
+"$root/bin/gf_probe" goodixfp64 \
     "$fw" --km-key --mem-size 0x401000 \
     --gid "$gid" "$@" --irq "$seconds" --auto-save
+rc=$?
+set -e
+if [ -x "$root/bin/lapis-gk-state" ]; then
+    "$root/bin/lapis-gk-state" || true
+fi
+exit "$rc"

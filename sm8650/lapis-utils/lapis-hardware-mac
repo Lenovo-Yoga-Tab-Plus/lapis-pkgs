@@ -64,16 +64,39 @@ read_bluetooth_mac()
 	return 1
 }
 
+resolve_wifi_interface()
+{
+	local phy interface
+	for phy in /sys/class/net/*/phy80211; do
+		[[ -e $phy ]] || continue
+		interface=${phy%/phy80211}
+		printf '%s\n' "${interface##*/}"
+		return 0
+	done
+	return 1
+}
+
 find_wifi_interface()
 {
-	local attempts=300 phy interface
+	local attempts=300 interface previous=""
 	while (( attempts > 0 )); do
-		for phy in /sys/class/net/*/phy80211; do
-			[[ -e $phy ]] || continue
-			interface=${phy%/phy80211}
-			printf '%s\n' "${interface##*/}"
-			return 0
-		done
+		if ! interface=$(resolve_wifi_interface); then
+			previous=""
+			sleep 0.1
+			((attempts--))
+			continue
+		fi
+		# udev renames wlan0 to wlp1s0 just after the phy appears. Wait
+		# until the name is unchanged across one settle, then use that.
+		if [[ $interface == "$previous" ]]; then
+			udevadm settle || true
+			if interface=$(resolve_wifi_interface) &&
+				[[ -d /sys/class/net/$interface ]]; then
+				printf '%s\n' "$interface"
+				return 0
+			fi
+		fi
+		previous=$interface
 		sleep 0.1
 		((attempts--))
 	done
@@ -203,17 +226,35 @@ if ! wifi_interface=$(find_wifi_interface); then
 	exit 1
 fi
 
-current_wlan=$(cat "/sys/class/net/$wifi_interface/address")
-if [[ ${current_wlan,,} != "${wlan_mac,,}" ]]; then
+address_applied=0
+for _attempt in 1 2 3 4 5; do
+	if ! wifi_interface=$(find_wifi_interface); then
+		sleep 0.2
+		continue
+	fi
+	current_wlan=$(cat "/sys/class/net/$wifi_interface/address")
+	if [[ ${current_wlan,,} == "${wlan_mac,,}" ]]; then
+		address_applied=1
+		break
+	fi
 	was_up=0
 	if ip link show dev "$wifi_interface" | grep -q '<[^>]*UP[,>]'; then
 		was_up=1
-		ip link set dev "$wifi_interface" down
+		ip link set dev "$wifi_interface" down || continue
 	fi
-	ip link set dev "$wifi_interface" address "$wlan_mac"
+	if ! ip link set dev "$wifi_interface" address "$wlan_mac"; then
+		sleep 0.2
+		continue
+	fi
 	if (( was_up )); then
-		ip link set dev "$wifi_interface" up
+		ip link set dev "$wifi_interface" up || true
 	fi
+	address_applied=1
+	break
+done
+if (( ! address_applied )); then
+	echo "could not set the factory WLAN address" >&2
+	exit 1
 fi
 
 normalize_network_profiles "$wifi_interface"

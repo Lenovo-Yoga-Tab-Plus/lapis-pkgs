@@ -1,6 +1,6 @@
 # Fedora package names, in build order. qbootctl is not in this list.
-# kernel-lapis is the linux-lapis sources. lapis-sensor-proxy stays on
-# pacman: it needs libssc, and the Ultramarine image uses iio-sensor-proxy.
+# kernel-lapis is the linux-lapis sources. lapis-sensor-proxy carries
+# libssc and replaces the daemon Fedora's iio-sensor-proxy runs.
 lenovo-lapis-firmware
 alsa-ucm-conf-sm8650
 lapis-sound-conf
@@ -13,5 +13,6 @@ lapis-adbd
 lapis-fingerprint
 qrtr
 hexagonrpc
+lapis-sensor-proxy
 kernel-lapis
 lapis-metapkg

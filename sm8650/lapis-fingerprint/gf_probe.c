@@ -1755,7 +1755,7 @@ int main(int argc, char *argv[])
 
 				printf("gf_probe: enumerate count=%u\n", cnt);
 				for (ei = 0; ei < cnt && ei < 10; ei++)
-					printf("gf_probe:   [%u] gid=%u fid=%u\n",
+					printf("gf_probe: [%u] gid=%u fid=%u\n",
 					       ei, get_u32(p + 100 + ei * 4),
 					       get_u32(p + 140 + ei * 4));
 				if (wait_auth && cnt == 0) {

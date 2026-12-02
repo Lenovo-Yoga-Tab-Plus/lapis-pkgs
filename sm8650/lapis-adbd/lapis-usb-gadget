@@ -1,0 +1,53 @@
+#!/bin/bash
+# Create the NCM gadget adbd attaches to. The Fedora image never started g1.
+set -euo pipefail
+
+modprobe libcomposite 2>/dev/null || true
+modprobe usb_f_ncm 2>/dev/null || true
+modprobe usb_f_fs 2>/dev/null || true
+modprobe usb_f_acm 2>/dev/null || true
+
+if [[ ! -d /sys/kernel/config/usb_gadget ]]; then
+	mkdir -p /sys/kernel/config
+	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+fi
+
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p "$G"
+printf '%s\n' 0x17ef >"$G/idVendor"
+printf '%s\n' 0x7ed9 >"$G/idProduct"
+printf '%s\n' 0x0100 >"$G/bcdDevice"
+printf '%s\n' 0x0200 >"$G/bcdUSB"
+mkdir -p "$G/strings/0x409"
+serial=
+if [[ -r /proc/cmdline ]]; then
+	cmdline=$(</proc/cmdline)
+	if [[ $cmdline =~ (^|[[:space:]])androidboot.serialno=([^[:space:]]+) ]]; then
+		serial=${BASH_REMATCH[2]}
+	fi
+fi
+[[ -n $serial ]] || exit 1
+printf '%s\n' "$serial" >"$G/strings/0x409/serialnumber"
+printf '%s\n' Lenovo >"$G/strings/0x409/manufacturer"
+printf '%s\n' TB520FU >"$G/strings/0x409/product"
+mkdir -p "$G/configs/c.1/strings/0x409"
+printf '%s\n' NCM >"$G/configs/c.1/strings/0x409/configuration"
+printf '%s\n' 500 >"$G/configs/c.1/MaxPower"
+
+mkdir -p "$G/functions/ncm.usb0"
+printf '%s\n' 02:17:ef:52:0f:01 >"$G/functions/ncm.usb0/dev_addr" || true
+printf '%s\n' 02:17:ef:52:0f:02 >"$G/functions/ncm.usb0/host_addr" || true
+ln -sfn "$G/functions/ncm.usb0" "$G/configs/c.1/ncm.usb0"
+
+if mkdir -p "$G/functions/acm.gs0" 2>/dev/null; then
+	ln -sfn "$G/functions/acm.gs0" "$G/configs/c.1/acm.gs0"
+fi
+
+if [[ ! -s $G/UDC ]]; then
+	udc=$(find /sys/class/udc -mindepth 1 -maxdepth 1 -printf '%f\n' | head -n 1)
+	[[ -n $udc ]] || {
+		echo "no USB device controller" >&2
+		exit 1
+	}
+	printf '%s\n' "$udc" >"$G/UDC"
+fi

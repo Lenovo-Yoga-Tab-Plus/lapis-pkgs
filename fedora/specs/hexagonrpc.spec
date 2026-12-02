@@ -1,8 +1,9 @@
 %global commit 40e50412812adce9dddc2be9a4510ebce05eef89
 
 Name:           hexagonrpc
+Epoch:          1
 Version:        0.4.0
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        FastRPC file server for the TB520FU ADSP sensor process
 License:        GPL-3.0-only
 URL:            https://github.com/linux-msm/hexagonrpc

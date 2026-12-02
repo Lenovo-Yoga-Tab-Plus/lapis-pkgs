@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        17%{?dist}
+Release:        18%{?dist}
 Summary:        Slot, charge, flashlight, MAC, auto-brightness, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -44,6 +44,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-flash.conf \
     %{buildroot}/usr/lib/modules-load.d/lapis-flash.conf
 install -Dm644 %{lapis_sourcedir}/mnt-persist.mount \
     %{buildroot}/usr/lib/systemd/system/mnt-persist.mount
+install -Dm644 %{lapis_sourcedir}/rmtfs-no-modem.conf \
+    %{buildroot}/usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
 install -Dm644 %{lapis_sourcedir}/lapis-hardware-mac.service \
     %{buildroot}/usr/lib/systemd/system/lapis-hardware-mac.service
 install -Dm644 %{lapis_sourcedir}/lapis-charge.service \
@@ -114,6 +116,7 @@ systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 /usr/bin/lapis-clock
 /usr/lib/modules-load.d/lapis-flash.conf
 /usr/lib/systemd/system/mnt-persist.mount
+/usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
 /usr/lib/systemd/system/lapis-hardware-mac.service
 /usr/lib/systemd/system/lapis-charge.service
 /usr/lib/systemd/system/lapis-autobright.service

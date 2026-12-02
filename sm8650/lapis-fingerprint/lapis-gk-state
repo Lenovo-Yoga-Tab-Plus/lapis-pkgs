@@ -1,0 +1,43 @@
+#!/bin/bash
+# A rootfs flash drops the Gatekeeper secret and the enrolled finger.
+# The boot partition keeps both, so the next Fedora install still has them.
+set -euo pipefail
+
+var=/var/lib/lapis-fingerprint/gk-state
+boot=/boot/lapis/gk-state
+var_fp=/var/lib/qtee_supplicant/vendor/tzstorage/data/vendor_de/0/fpdata
+boot_fp=/boot/lapis/fpdata
+var_prints=/var/lib/fprint
+boot_prints=/boot/lapis/fprint
+
+mkdir -p -m 0700 /var/lib/lapis-fingerprint
+if [[ -d /boot ]]; then
+	mkdir -p -m 0700 /boot/lapis
+fi
+
+if [[ -f $var && -d /boot/lapis && ! -f $boot ]]; then
+	install -m 0600 "$var" "$boot"
+elif [[ -f $boot && ! -f $var ]]; then
+	install -m 0600 "$boot" "$var"
+fi
+
+sync_missing() {
+	local src_root=$1 dst_root=$2 newer=$3
+	local src rel dst
+
+	[[ -d $src_root ]] || return 0
+	mkdir -p -m 0700 "$dst_root"
+	while IFS= read -r -d '' src; do
+		rel=${src#"$src_root"/}
+		dst=$dst_root/$rel
+		mkdir -p -m 0700 "${dst%/*}"
+		if [[ ! -f $dst ]] || { [[ $newer == 1 ]] && [[ $src -nt $dst ]]; }; then
+			install -m 0600 "$src" "$dst"
+		fi
+	done < <(find "$src_root" -type f -print0)
+}
+
+sync_missing "$var_fp" "$boot_fp" 1
+sync_missing "$boot_fp" "$var_fp" 0
+sync_missing "$var_prints" "$boot_prints" 1
+sync_missing "$boot_prints" "$var_prints" 0
