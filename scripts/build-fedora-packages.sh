@@ -167,6 +167,18 @@ for pkg in "${PKGS[@]}"; do
         rpm_defines+=(--define "kernel_src ${KERNEL_SRC}")
     fi
 
+    # rpmbuild does not download Source URLs. qrtr and hexagonrpc need that.
+    while read -r source_url; do
+        case "$source_url" in
+            http://*|https://*) ;;
+            *) continue ;;
+        esac
+        source_name="${source_url%%\?*}"
+        source_name="${source_name##*/}"
+        echo "Fetching $source_url"
+        curl -fsSL --retry 3 -o "$topdir/SOURCES/$source_name" "$source_url"
+    done < <(rpmspec -P "${rpm_defines[@]}" "$spec" | awk '/^Source[0-9]*:/ { print $2 }')
+
     rpmbuild -bb "${rpm_defines[@]}" "$spec"
 
     shopt -s nullglob
