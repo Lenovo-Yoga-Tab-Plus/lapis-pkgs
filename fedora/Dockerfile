@@ -9,7 +9,7 @@ RUN dnf -y install \
       python3 openssl-devel elfutils-libelf-devel zstd \
       hostname diffutils findutils gawk patch \
       meson ninja-build pkgconf systemd-devel \
-      glib2-devel \
+      glib2-devel polkit-devel libqmi-devel protobuf-c \
       libgusb-devel libgudev-devel pixman-devel nss-devel \
       binutils \
     && dnf clean all

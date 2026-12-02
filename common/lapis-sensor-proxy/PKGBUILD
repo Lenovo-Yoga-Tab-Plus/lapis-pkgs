@@ -6,8 +6,8 @@ arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy'
 license=('GPL-3.0-only')
 # The stock package keeps the D-Bus policy, polkit action, udev rules,
-# unit, and monitor-sensor. This one only replaces the daemon it runs.
-depends=('iio-sensor-proxy' 'libssc' 'glib2' 'libgudev' 'polkit')
+# unit, and monitor-sensor. This one replaces the daemon and ships libssc.
+depends=('iio-sensor-proxy' 'glib2' 'libgudev' 'polkit' 'libqmi' 'libqrtr-glib' 'protobuf-c')
 makedepends=('meson' 'ninja' 'gcc' 'pkgconf' 'patch')
 source=("https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${pkgver}/iio-sensor-proxy-${pkgver}.tar.gz"
         'claim-before-open.patch'
@@ -19,10 +19,25 @@ sha256sums=('af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4'
 prepare() {
   cd "iio-sensor-proxy-${pkgver}"
   patch -p1 < ../claim-before-open.patch
+  # 3.9 still calls meson.source_root(), which current Meson removed.
+  sed -i 's/meson\.source_root()/meson.project_source_root()/' data/meson.build
 }
 
 build() {
   cd "iio-sensor-proxy-${pkgver}"
+  cat > libssc.pc <<EOF
+prefix=/usr
+libdir=${startdir}/libssc
+includedir=${startdir}/libssc/include
+
+Name: libssc
+Description: Qualcomm Sensor Core sensors
+Version: 0.4.4
+Requires: glib-2.0, gobject-2.0, gio-2.0, qmi-glib
+Libs: -L\${libdir} -lssc
+Cflags: -I\${includedir}/libssc
+EOF
+  export PKG_CONFIG_PATH="$PWD${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
   meson setup build --prefix=/usr --libexecdir=lib --buildtype=plain \
     -Dssc-support=enabled \
     -Dsystemdsystemunitdir=/usr/lib/systemd/system \
@@ -34,6 +49,9 @@ package() {
   cd "iio-sensor-proxy-${pkgver}"
   install -Dm755 build/src/iio-sensor-proxy \
     "$pkgdir/usr/lib/lapis/iio-sensor-proxy"
+  install -Dm755 "${startdir}/libssc/libssc.so.2" \
+    "$pkgdir/usr/lib/libssc.so.2"
+  ln -s libssc.so.2 "$pkgdir/usr/lib/libssc.so"
   install -Dm644 ../lapis-sensor-proxy.conf \
     "$pkgdir/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-sensor-proxy.conf"
 }
