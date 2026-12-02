@@ -161,6 +161,7 @@ for pkg in "${PKGS[@]}"; do
         --define "lapis_sourcedir $src_dir"
         --define "debug_package %{nil}"
         --define "_enable_debug_packages 0"
+        --define "source_date_epoch_from_changelog 0"
     )
     if [ -n "${KERNEL_SRC:-}" ]; then
         rpm_defines+=(--define "kernel_src ${KERNEL_SRC}")
