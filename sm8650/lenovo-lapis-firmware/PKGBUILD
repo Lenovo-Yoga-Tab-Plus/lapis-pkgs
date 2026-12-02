@@ -1,12 +1,14 @@
 pkgname=lenovo-lapis-firmware
 pkgver=1.0
-pkgrel=6
+pkgrel=7
 pkgdesc='Firmware staging helper for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')
 depends=('linux-firmware-qcom' 'linux-firmware-atheros')
-source=('stage-lapis-firmware.sh' 'pil_squash.py' 'ssc-root.tar.zst')
+source=('stage-lapis-firmware.sh' 'pil_squash.py' 'ssc-root.tar.gz')
 sha256sums=('SKIP' 'SKIP' 'SKIP')
+# makepkg would unpack the gzip and leave a symlink; extract in package().
+noextract=('ssc-root.tar.gz')
 
 package() {
   install -Dm755 stage-lapis-firmware.sh \
@@ -17,8 +19,7 @@ package() {
   # FastRPC file root for hexagonrpcd -R. Without this the ADSP has no
   # sensor JSON or DSP libraries and iio-sensor-proxy reports no sensors.
   install -d "$pkgdir/var/lib/lapis-ssc/root"
-  zstd -d -c "$srcdir/ssc-root.tar.zst" |
-    tar -C "$pkgdir/var/lib/lapis-ssc/root" -xf -
+  tar -C "$pkgdir/var/lib/lapis-ssc/root" -xzf "$srcdir/ssc-root.tar.gz"
 
   # The device blobs ship in firmware/ next to this PKGBUILD.
   # LAPIS_FIRMWARE_ROOT replaces that tree when a build has a newer dump.
