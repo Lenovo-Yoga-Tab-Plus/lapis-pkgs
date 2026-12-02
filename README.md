@@ -12,7 +12,7 @@ Pacman repository for the Lenovo Yoga Tab Plus (TB520FU, codename lapis, SM8650P
 
 `config/packages.local.txt` is the package list `scripts/build-local-packages.sh` builds. `config/packages.upstream.txt` is empty. This port does not mirror another tablet repo. `config/repo.env` holds the repo name, the architecture, and the kernel version.
 
-`scripts/` builds the pacman repo, writes the database, and stages a Pages site. `.github/workflows/publish.yml` runs that build on an ARM runner.
+`scripts/` builds the pacman repo and the Fedora RPM repo, writes both databases, and stages a Pages site. `.github/workflows/publish.yml` runs both builds on an ARM runner. The site goes out when both succeed.
 
 The kernel source is [linux-lapis](https://github.com/Lenovo-Yoga-Tab-Plus/linux-lapis). The local checkout stays at `linux-tb520fu`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
 
@@ -46,3 +46,30 @@ One package on the host:
 cd sm8650/alsa-ucm-conf-sm8650
 makepkg -s
 ```
+
+## Fedora
+
+Ultramarine installs the same device stack from the dnf repository at `repo/ultramarine/`. `config/packages.fedora.txt` is the package list. The specs are in `fedora/specs/`. Package names follow the image: `kernel-lapis` and `kernel-lapis-modules` are the `linux-lapis` sources, and `lapis-metapkg` pulls the rest.
+
+`qbootctl` is not built. `lapis-utils` obsoletes it. `lapis-slot` reads the slot and marks the booted slot successful.
+
+`lapis-sensor-proxy` stays a pacman package. It needs `libssc`, and the Ultramarine image uses Fedora's `iio-sensor-proxy`.
+
+On an aarch64 host, from this directory:
+
+```bash
+docker build -f fedora/Dockerfile -t lapis-pkgs-fedora .
+mkdir -p repo/ultramarine
+
+docker run --rm \
+  -e KERNEL_SRC=/kernel \
+  -v "$PWD:/work" \
+  -v "$PWD/../linux-tb520fu:/kernel:ro" \
+  lapis-pkgs-fedora /usr/local/bin/build-fedora-packages.sh
+
+docker run --rm -v "$PWD:/work" -w /work \
+  lapis-pkgs-fedora /usr/local/bin/compose-fedora-repo.sh
+```
+
+`FEDORA_ONLY=lapis-configs,lapis-dracut` builds those packages and leaves the others. The kernel still needs the `linux-tb520fu` checkout mounted at `/kernel`.
+
