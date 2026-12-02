@@ -1,6 +1,6 @@
 Name:           lapis-adbd
 Version:        34.0.5
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        ADB gadget on the Lenovo Yoga Tab Plus USB NCM interface
 License:        Apache-2.0 AND BSD-3-Clause
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -26,6 +26,8 @@ cd %{_builddir}/lapis-adbd
 cp -a %{lapis_sourcedir}/lapis-adbd-gadget .
 cp -a %{lapis_sourcedir}/lapis-adbd-run .
 cp -a %{lapis_sourcedir}/lapis-adbd.service .
+cp -a %{lapis_sourcedir}/lapis-usb-gadget .
+cp -a %{lapis_sourcedir}/lapis-usb-gadget.service .
 curl -fsSL -O https://deb.debian.org/debian/pool/main/a/android-platform-tools/adbd_%{version}-13_arm64.deb
 curl -fsSL -O https://deb.debian.org/debian/pool/main/a/android-platform-tools/android-libbase_%{version}-13_arm64.deb
 curl -fsSL -O https://deb.debian.org/debian/pool/main/a/android-platform-tools/android-libcutils_%{version}-13_arm64.deb
@@ -46,6 +48,8 @@ cd %{_builddir}/lapis-adbd
 install -Dm755 lapis-adbd-gadget %{buildroot}/usr/bin/lapis-adbd-gadget
 install -Dm755 lapis-adbd-run %{buildroot}/usr/bin/lapis-adbd-run
 install -Dm644 lapis-adbd.service %{buildroot}/usr/lib/systemd/system/lapis-adbd.service
+install -Dm755 lapis-usb-gadget %{buildroot}/usr/bin/lapis-usb-gadget
+install -Dm644 lapis-usb-gadget.service %{buildroot}/usr/lib/systemd/system/lapis-usb-gadget.service
 install -Dm755 extract/usr/lib/android-sdk/platform-tools/adbd %{buildroot}/usr/bin/adbd
 install -d %{buildroot}/usr/lib/lapis-adbd
 for lib in \
@@ -63,6 +67,8 @@ ln -s libprotobuf.so.32.0.12 %{buildroot}/usr/lib/lapis-adbd/libprotobuf.so.32
 %files
 /usr/bin/lapis-adbd-gadget
 /usr/bin/lapis-adbd-run
+/usr/bin/lapis-usb-gadget
 /usr/bin/adbd
 /usr/lib/systemd/system/lapis-adbd.service
+/usr/lib/systemd/system/lapis-usb-gadget.service
 /usr/lib/lapis-adbd

@@ -200,7 +200,10 @@ lapis_handle_line (FpiDeviceLapis *self, const gchar *line)
     }
   else if (action == FPI_DEVICE_ACTION_LIST && self->list_prints)
     {
-      if (sscanf (line, "gf_probe: [%u] gid=%u fid=%u", &idx, &gid, &fid) == 3 &&
+      const char *bracket = strchr (line, '[');
+
+      if (bracket &&
+          sscanf (bracket, "[%u] gid=%u fid=%u", &idx, &gid, &fid) == 3 &&
           fid != 0)
         {
           FpPrint *print = fp_print_new (device);

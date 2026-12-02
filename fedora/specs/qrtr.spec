@@ -1,8 +1,9 @@
 %global commit 8f9b2bc3b60f59ecc9e6193764fa885cdef7f0ce
 
 Name:           qrtr
+Epoch:          1
 Version:        1.1
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Qualcomm IPC Router userspace tools
 License:        BSD-3-Clause
 URL:            https://github.com/linux-msm/qrtr

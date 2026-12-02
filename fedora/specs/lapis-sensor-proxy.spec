@@ -1,0 +1,72 @@
+Name:           lapis-sensor-proxy
+Version:        3.9
+Release:        1%{?dist}
+Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
+License:        GPL-3.0-or-later
+URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
+ExclusiveArch:  aarch64
+Source0:        https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/%{version}/iio-sensor-proxy-%{version}.tar.gz
+
+BuildRequires:  meson
+BuildRequires:  ninja-build
+BuildRequires:  gcc
+BuildRequires:  pkgconfig(glib-2.0)
+BuildRequires:  pkgconfig(gudev-1.0)
+BuildRequires:  pkgconfig(polkit-gobject-1)
+BuildRequires:  pkgconfig(qmi-glib)
+Requires:       iio-sensor-proxy
+Requires:       glib2
+Requires:       libgudev
+Requires:       polkit
+Requires:       libqmi
+Requires:       libqrtr-glib
+Requires:       protobuf-c
+
+%description
+Fedora's iio-sensor-proxy is built without the Qualcomm sensor core,
+so the tablet reports no accelerometer and automatic rotation stays
+off. This package installs libssc and a proxy that opens the sensor
+core, including a sensor claimed while the proxy is still starting.
+
+%prep
+%autosetup -n iio-sensor-proxy-%{version} -p1
+patch -p1 < %{lapis_sourcedir}/claim-before-open.patch
+
+%build
+cat > libssc.pc <<EOF
+prefix=/usr
+libdir=%{lapis_sourcedir}/libssc
+includedir=%{lapis_sourcedir}/libssc/include
+
+Name: libssc
+Description: Qualcomm Sensor Core sensors
+Version: 0.4.4
+Requires: glib-2.0, gobject-2.0, gio-2.0, qmi-glib
+Libs: -L\${libdir} -lssc
+Cflags: -I\${includedir}/libssc
+EOF
+export PKG_CONFIG_PATH="$PWD${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+meson setup build --prefix=/usr --libexecdir=lib --buildtype=plain \
+    -Dssc-support=enabled \
+    -Dsystemdsystemunitdir=/usr/lib/systemd/system \
+    -Dudevrulesdir=/usr/lib/udev/rules.d
+meson compile -C build
+
+%install
+install -Dm755 build/src/iio-sensor-proxy \
+    %{buildroot}/usr/lib/lapis/iio-sensor-proxy
+install -Dm755 %{lapis_sourcedir}/libssc/libssc.so.2 \
+    %{buildroot}/usr/lib64/libssc.so.2
+ln -s libssc.so.2 %{buildroot}/usr/lib64/libssc.so
+install -Dm644 %{lapis_sourcedir}/lapis-sensor-proxy.conf \
+    %{buildroot}/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-sensor-proxy.conf
+
+%files
+/usr/lib/lapis/iio-sensor-proxy
+/usr/lib64/libssc.so.2
+/usr/lib64/libssc.so
+/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-sensor-proxy.conf
+
+%changelog
+* Wed Dec 02 2026 Ayman <ayman@lapis.local> - 3.9-1
+- Ship the sensor-core proxy so rotation works on a fresh Fedora install.

@@ -53,7 +53,7 @@ The Fedora 45 image installs the same device stack from the dnf repository at `r
 
 `qbootctl` is not built. `lapis-utils` obsoletes it. `lapis-slot` reads the slot and marks the booted slot successful.
 
-`lapis-sensor-proxy` stays a pacman package. It needs `libssc`, and the Fedora image uses Fedora's `iio-sensor-proxy`.
+`lapis-sensor-proxy` is also a Fedora package. It carries `libssc` and replaces the daemon that Fedora's `iio-sensor-proxy` runs, so rotation works on a fresh image.
 
 On an aarch64 host, from this directory:
 

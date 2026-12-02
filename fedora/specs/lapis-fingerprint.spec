@@ -1,6 +1,6 @@
 Name:           lapis-fingerprint
 Version:        0.2.0
-Release:        1%{?dist}
+Release:        3%{?dist}
 Summary:        Goodix TEE fingerprint support for the Lenovo Yoga Tab Plus
 License:        LGPL-2.1-or-later AND BSD-3-Clause AND BSD-3-Clause-Clear AND LicenseRef-Goodix-Firmware
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -78,6 +78,7 @@ install -d "$base"/{bin,lib,share} "$licenses"
 cp -a runtime/bin/* "$base/bin/"
 cp -a runtime/lib/*.so* "$base/lib/"
 cp -a runtime/share/* "$base/share/"
+install -m644 qsee_listener_dereg.ko "$base/qsee_listener_dereg.ko"
 install -m755 gf_probe "$base/bin/gf_probe"
 ln -sf gf_probe "$base/bin/gf_probe_model"
 install -m755 build/libfprint/libfprint-2.so.2.0.0 "$base/lib/libfprint-2.so.2"
@@ -89,6 +90,12 @@ install -m755 lapis-fp-enroll.sh "$base/bin/lapis-fp-enroll"
 install -m755 lapis-fp-verify.sh "$base/bin/lapis-fp-verify"
 install -m755 lapis-fp-list.sh "$base/bin/lapis-fp-list"
 install -m755 lapis-fp-delete.sh "$base/bin/lapis-fp-delete"
+install -m755 lapis-gk-state "$base/bin/lapis-gk-state"
+install -Dm644 lapis-gk-state.service \
+    %{buildroot}/usr/lib/systemd/system/lapis-gk-state.service
+mkdir -p %{buildroot}/usr/lib/systemd/system/multi-user.target.wants
+ln -s ../lapis-gk-state.service \
+    %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-gk-state.service
 install -Dm644 lapis-qtee.service \
     %{buildroot}/usr/lib/systemd/system/lapis-qtee.service
 mkdir -p %{buildroot}/usr/lib/systemd/system/multi-user.target.wants
@@ -102,6 +109,8 @@ install -Dm644 lapis-fingerprint.modules-load \
     %{buildroot}/usr/lib/modules-load.d/lapis-fingerprint.conf
 install -Dm644 lapis-fingerprint.tmpfiles \
     %{buildroot}/usr/lib/tmpfiles.d/lapis-fingerprint.conf
+install -Dm644 40-lapis-fprint.rules \
+    %{buildroot}/usr/share/polkit-1/rules.d/40-lapis-fprint.rules
 cp runtime/licenses/* "$licenses/"
 install -m644 libfprint-v1.94.100/COPYING "$licenses/libfprint"
 install -Dm644 README.md %{buildroot}/usr/share/doc/%{name}/driver.md
@@ -110,6 +119,7 @@ install -Dm644 README.md %{buildroot}/usr/share/doc/%{name}/driver.md
 systemd-tmpfiles --create lapis-fingerprint.conf >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl enable --now lapis-qtee.service >/dev/null 2>&1 || :
+systemctl enable --now lapis-gk-state.service >/dev/null 2>&1 || :
 if [ "$1" -ge 2 ]; then
     rm -f /etc/systemd/system/fprintd.service.d/60-lapis.conf
     systemctl try-restart lapis-qtee.service fprintd.service >/dev/null 2>&1 || :
@@ -128,9 +138,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/lib/lapis-fingerprint
 /usr/lib/systemd/system/lapis-qtee.service
 /usr/lib/systemd/system/multi-user.target.wants/lapis-qtee.service
+/usr/lib/systemd/system/lapis-gk-state.service
+/usr/lib/systemd/system/multi-user.target.wants/lapis-gk-state.service
 /usr/lib/systemd/system/fprintd.service.d/90-lapis-fingerprint.conf
 /usr/lib/modprobe.d/lapis-fingerprint.conf
 /usr/lib/modules-load.d/lapis-fingerprint.conf
 /usr/lib/tmpfiles.d/lapis-fingerprint.conf
+/usr/share/polkit-1/rules.d/40-lapis-fprint.rules
 /usr/share/licenses/%{name}
 /usr/share/doc/%{name}

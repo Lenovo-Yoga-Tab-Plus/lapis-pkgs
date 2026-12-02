@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore the TB520FU Gatekeeper secret
+After=local-fs.target
+Before=fprintd.service
+ConditionPathIsMountPoint=/boot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/lapis-fingerprint/bin/lapis-gk-state
+
+[Install]
+WantedBy=multi-user.target
