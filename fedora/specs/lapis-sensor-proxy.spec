@@ -14,6 +14,7 @@ BuildRequires:  pkgconfig(glib-2.0)
 BuildRequires:  pkgconfig(gudev-1.0)
 BuildRequires:  pkgconfig(polkit-gobject-1)
 BuildRequires:  pkgconfig(qmi-glib)
+BuildRequires:  protobuf-c
 Requires:       iio-sensor-proxy
 Requires:       glib2
 Requires:       libgudev
@@ -31,6 +32,9 @@ core, including a sensor claimed while the proxy is still starting.
 %prep
 %autosetup -n iio-sensor-proxy-%{version} -p1
 patch -p1 < %{lapis_sourcedir}/claim-before-open.patch
+# 3.9 still calls meson.source_root(), which current Meson removed.
+# Meson only reaches that line when xmllint is installed.
+sed -i 's/meson\.source_root()/meson.project_source_root()/' data/meson.build
 
 %build
 cat > libssc.pc <<EOF
