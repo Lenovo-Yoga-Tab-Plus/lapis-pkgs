@@ -1,5 +1,17 @@
+_lapis_plymouth_scale() {
+  # plymouth owns this file. Only patch DeviceScale so the packages do not collide.
+  local conf=/etc/plymouth/plymouthd.conf
+  [ -f "$conf" ] || return 0
+  if grep -q '^DeviceScale=' "$conf"; then
+    sed -i 's/^DeviceScale=.*/DeviceScale=2/' "$conf"
+  else
+    printf 'DeviceScale=2\n' >> "$conf"
+  fi
+}
+
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas
+  _lapis_plymouth_scale
   # Undo the old print-renderer binary rename if a previous package left it.
   if [ -x /usr/lib/gnome-control-center-print-renderer.real ] &&
      [ ! -e /usr/lib/gnome-control-center-print-renderer ]; then

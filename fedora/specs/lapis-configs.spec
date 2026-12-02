@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        16%{?dist}
+Release:        17%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -47,8 +47,6 @@ install -Dm644 %{lapis_sourcedir}/lenovo-yoga-tab-plus.tablet \
     %{buildroot}/usr/share/libwacom/lenovo-yoga-tab-plus.tablet
 install -Dm644 %{lapis_sourcedir}/sleep.conf \
     %{buildroot}/usr/lib/systemd/sleep.conf.d/10-lapis.conf
-install -Dm644 %{lapis_sourcedir}/plymouthd.conf \
-    %{buildroot}/etc/plymouth/plymouthd.conf
 install -Dm644 %{lapis_sourcedir}/50-lapis-libcamera-only.conf \
     %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 
@@ -65,9 +63,20 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 %postun
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 
+# plymouth owns /etc/plymouth/plymouthd.conf. Patch DeviceScale after the
+# transaction so this package does not collide with plymouth at install.
+%posttrans
+conf=/etc/plymouth/plymouthd.conf
+if [ -f "$conf" ]; then
+    if grep -q '^DeviceScale=' "$conf"; then
+        sed -i 's/^DeviceScale=.*/DeviceScale=2/' "$conf"
+    else
+        printf 'DeviceScale=2\n' >> "$conf"
+    fi
+fi
+
 %files
 %config(noreplace) /etc/machine-info
-%config(noreplace) /etc/plymouth/plymouthd.conf
 /etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
 /etc/systemd/system/hibernate.target
 /etc/systemd/system/hybrid-sleep.target

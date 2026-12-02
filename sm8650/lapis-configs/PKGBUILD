@@ -1,11 +1,11 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=16
+pkgrel=17
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
 depends=('glib2')
-backup=('etc/machine-info' 'etc/plymouth/plymouthd.conf')
+backup=('etc/machine-info')
 install=lapis-configs.install
 source=(
   'lapis.conf'
@@ -22,10 +22,9 @@ source=(
   '99-lapis-sensors.gschema.override'
   'lenovo-yoga-tab-plus.tablet'
   'sleep.conf'
-  'plymouthd.conf'
   '50-lapis-libcamera-only.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -57,8 +56,6 @@ package() {
     "$pkgdir/usr/share/libwacom/lenovo-yoga-tab-plus.tablet"
   install -Dm644 sleep.conf \
     "$pkgdir/usr/lib/systemd/sleep.conf.d/10-lapis.conf"
-  install -Dm644 plymouthd.conf \
-    "$pkgdir/etc/plymouth/plymouthd.conf"
   install -Dm644 50-lapis-libcamera-only.conf \
     "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf"
 
