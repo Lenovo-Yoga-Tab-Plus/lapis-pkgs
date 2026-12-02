@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=17
+pkgrel=18
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -23,8 +23,9 @@ source=(
   'lenovo-yoga-tab-plus.tablet'
   'sleep.conf'
   '50-lapis-libcamera-only.conf'
+  '99-lapis-wifi-mac.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -58,6 +59,8 @@ package() {
     "$pkgdir/usr/lib/systemd/sleep.conf.d/10-lapis.conf"
   install -Dm644 50-lapis-libcamera-only.conf \
     "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf"
+  install -Dm644 99-lapis-wifi-mac.conf \
+    "$pkgdir/usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf"
 
   install -d "$pkgdir/etc/systemd/system/getty.target.wants"
   ln -s /usr/lib/systemd/system/serial-getty@.service \
