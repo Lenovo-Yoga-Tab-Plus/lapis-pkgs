@@ -1,4 +1,4 @@
-FROM fedora:44
+FROM fedora:45
 
 # Native aarch64 image. The kernel, qrtr, hexagonrpc, fingerprint, and
 # lapis-utils packages are built for the tablet, not cross-compiled.

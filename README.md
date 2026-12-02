@@ -49,11 +49,11 @@ makepkg -s
 
 ## Fedora
 
-Ultramarine installs the same device stack from the dnf repository at `repo/ultramarine/`. `config/packages.fedora.txt` is the package list. The specs are in `fedora/specs/`. Package names follow the image: `kernel-lapis` and `kernel-lapis-modules` are the `linux-lapis` sources, and `lapis-metapkg` pulls the rest.
+The Fedora 45 image installs the same device stack from the dnf repository at `repo/ultramarine/`. `config/packages.fedora.txt` is the package list. The specs are in `fedora/specs/`. Package names follow the image: `kernel-lapis` and `kernel-lapis-modules` are the `linux-lapis` sources, and `lapis-metapkg` pulls the rest.
 
 `qbootctl` is not built. `lapis-utils` obsoletes it. `lapis-slot` reads the slot and marks the booted slot successful.
 
-`lapis-sensor-proxy` stays a pacman package. It needs `libssc`, and the Ultramarine image uses Fedora's `iio-sensor-proxy`.
+`lapis-sensor-proxy` stays a pacman package. It needs `libssc`, and the Fedora image uses Fedora's `iio-sensor-proxy`.
 
 On an aarch64 host, from this directory:
 

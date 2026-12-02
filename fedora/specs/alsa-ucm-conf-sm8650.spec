@@ -1,12 +1,12 @@
 Name:           alsa-ucm-conf-sm8650
 Version:        1.0
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        ALSA Use Case Manager configuration for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 BuildArch:      noarch
 
-Requires:       alsa-ucm-conf
+Requires:       alsa-ucm
 
 %description
 ALSA UCM profiles for the Lenovo Yoga Tab Plus (TB520FU). The card name
