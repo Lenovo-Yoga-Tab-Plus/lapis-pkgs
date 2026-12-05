@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Dolby
+Comment=Speaker and headphone processing for the Yoga Tab Plus
+Exec=lapis-dolby-settings
+Icon=audio-speakers
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Settings;
+Keywords=Dolby;Equalizer;Bass;Audio;
+StartupNotify=true
+StartupWMClass=page.lapis.Dolby
+SingleMainWindow=true

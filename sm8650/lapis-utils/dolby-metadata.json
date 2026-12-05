@@ -1,0 +1,7 @@
+{
+  "uuid": "dolby@lapis",
+  "name": "Dolby",
+  "description": "Turn the tablet Dolby speaker and headphone processing on and off.",
+  "shell-version": ["51"],
+  "session-modes": ["user"]
+}

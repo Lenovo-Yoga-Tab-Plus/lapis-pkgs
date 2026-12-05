@@ -1,0 +1,570 @@
+#!/usr/bin/env python3
+"""Dolby settings for the Yoga Tab Plus.
+
+This window only drives /usr/bin/lapis-dolby. Profiles, Lunaris graphic-EQ
+presets, and the bass, mid, and treble levels are the CLI's. The filter
+itself stays in that program.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+DOLBY = "/usr/bin/lapis-dolby"
+STATE = Path.home() / ".config/lapis/dolby.json"
+
+PROFILES = [
+    ("dynamic", "Dynamic"),
+    ("movie", "Movie"),
+    ("music", "Music"),
+    ("game", "Game"),
+    ("voice", "Voice"),
+]
+PRESETS = [
+    ("flat", "Flat"),
+    ("rock", "Rock"),
+    ("jazz", "Jazz"),
+    ("pop", "Pop"),
+    ("classical", "Classical"),
+    ("hiphop", "Hip-Hop"),
+    ("blues", "Blues"),
+    ("electronic", "Electronic"),
+    ("metal", "Metal"),
+    ("acoustic", "Acoustic"),
+    ("bass", "Bass"),
+    ("beats", "Beats"),
+    ("clear", "Clear"),
+    ("deep", "Deep"),
+    ("dubstep", "Dubstep"),
+    ("hardstyle", "Hardstyle"),
+    ("movie", "Movie"),
+    ("rb", "R&B"),
+    ("vocal", "Vocal"),
+]
+PROFILE_LABELS = dict(PROFILES)
+PRESET_INDEX = {key: index for index, (key, _label) in enumerate(PRESETS)}
+LEVELS = ("bass_level", "mid_level", "treble_level")
+TONE_BANDS = ("bass", "mid", "treble")
+ENDPOINTS = {
+    "speaker": "Speakers",
+    "headphone": "Headphones",
+    "other": "Other output",
+}
+
+# Profile, on/off, graphic-EQ preset and tone all update the running
+# filter. The CLI does not reload PipeWire for any of them.
+COMMAND_ORDER = [
+    "enabled",
+    "profile",
+    "preset",
+    "tone:bass",
+    "tone:mid",
+    "tone:treble",
+]
+
+
+def parse_status(text):
+    """Parse `lapis-dolby status`. Unknown lines are ignored."""
+    state = {
+        "enabled": False,
+        "profile": "dynamic",
+        "endpoint": "speaker",
+        "preset": "flat",
+        "bass_level": 0,
+        "mid_level": 0,
+        "treble_level": 0,
+        "node": "",
+        "default": "",
+        "playback": "",
+        "mix": "",
+        "bass": "",
+        "volmax": "",
+    }
+    seen = set()
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines:
+        state["enabled"] = lines[0] == "on"
+        seen.add("enabled")
+    for line in lines[1:]:
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key not in state:
+            continue
+        state[key] = value
+        seen.add(key)
+    for key in LEVELS:
+        if key not in seen:
+            continue
+        try:
+            state[key] = max(0, min(100, int(state[key])))
+        except (TypeError, ValueError):
+            state[key] = 0
+    if any(key not in seen for key in LEVELS):
+        for key, value in levels_from_disk().items():
+            if key not in seen:
+                state[key] = value
+                seen.add(key)
+    state["_seen"] = seen
+    return state
+
+
+def levels_from_disk():
+    """Tone levels live in the same state file lapis-dolby writes."""
+    try:
+        data = json.loads(STATE.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    found = {}
+    for key in LEVELS:
+        if key not in data:
+            continue
+        try:
+            found[key] = max(0, min(100, int(data[key])))
+        except (TypeError, ValueError):
+            continue
+    return found
+
+
+def _float_or_none(value):
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _boost_text(value):
+    number = _float_or_none(value)
+    if number is None:
+        return ""
+    if abs(number - round(number)) < 0.05:
+        shown = str(int(round(number)))
+    else:
+        shown = f"{number:.1f}"
+    return f"({shown} dB boost)."
+
+
+def routing_text(state):
+    """Current route, from the status fields lapis-dolby already prints."""
+    where = ENDPOINTS.get(state.get("endpoint"), "Output")
+    linked = bool(state.get("node")) and bool(state.get("playback"))
+    mix = _float_or_none(state.get("mix"))
+    enabled = bool(state.get("enabled"))
+    if not state.get("node"):
+        path = "The Dolby filter is not loaded."
+    elif not linked:
+        path = "The Dolby filter is not linked to an output."
+    elif mix is None:
+        path = (
+            "Audio is going through the filter."
+            if enabled
+            else "The filter is linked, and the effect is off."
+        )
+    elif enabled and mix < 0.85:
+        path = "Turning the effect on. Audio is going through the filter."
+    elif not enabled and mix > 0.15:
+        path = "Turning the effect off."
+    elif enabled:
+        path = "Audio is going through the filter."
+    else:
+        path = "The filter is linked, and the effect is bypassed."
+    boost = _boost_text(state.get("volmax")) if state.get("node") else ""
+    if boost:
+        return f"{where}. {path} {boost}"
+    return f"{where}. {path}"
+
+
+def profile_label(key):
+    return PROFILE_LABELS.get(key, key.title() if key else "Unknown")
+
+
+def main():
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, GLib, Gio, Gtk
+
+    class DolbyApp(Adw.Application):
+        def __init__(self):
+            super().__init__(application_id="page.lapis.Dolby")
+            self._suppress = True
+            self._ready = False
+            self._proc = None
+            self._pending = {}
+            self._status = parse_status("")
+            self._tone_want = {}
+            self._tone_source = None
+            self._editing = False
+            self._poll_id = None
+
+        def do_startup(self):
+            Adw.Application.do_startup(self)
+            self._add_action("set-profile", "s", self.on_action_profile)
+            self._add_action("set-preset", "s", self.on_action_preset)
+            self._add_action("set-enabled", "b", self.on_action_enabled)
+            self._add_action("set-tone", "(si)", self.on_action_tone)
+            quit_action = Gio.SimpleAction.new("quit", None)
+            quit_action.connect("activate", lambda *_args: self.quit())
+            self.add_action(quit_action)
+
+        def _add_action(self, name, variant_type, handler):
+            action = Gio.SimpleAction.new(name, GLib.VariantType.new(variant_type))
+            action.connect("activate", handler)
+            self.add_action(action)
+
+        def do_activate(self):
+            if self.get_active_window() is not None:
+                self.get_active_window().present()
+                return
+            self._build()
+            self.window.present()
+            self.refresh_status()
+            if self._poll_id is None:
+                self._poll_id = GLib.timeout_add_seconds(2, self.poll)
+
+        def _build(self):
+            css = Gtk.CssProvider()
+            css.load_from_string(
+                """
+                row { min-height: 56px; }
+                scale {
+                  min-height: 52px;
+                  padding-left: 8px;
+                  padding-right: 8px;
+                }
+                scale trough {
+                  min-height: 10px;
+                }
+                scale slider {
+                  min-width: 32px;
+                  min-height: 32px;
+                }
+                """
+            )
+            self.window = Adw.PreferencesWindow(application=self, title="Dolby")
+            self.window.set_default_size(700, 760)
+            Gtk.StyleContext.add_provider_for_display(
+                self.window.get_display(),
+                css,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+            self.window.connect("map", self.on_mapped)
+
+            page = Adw.PreferencesPage(title="Dolby", icon_name="audio-speakers-symbolic")
+            self.page = page
+
+            effect = Adw.PreferencesGroup(
+                title="Effect",
+                description="On and off crossfade the filter. The audio graph stays up.",
+            )
+            self.switch = Adw.SwitchRow(title="Dolby", subtitle="Reading the current state…")
+            self.switch.connect("notify::active", self.on_switch)
+            effect.add(self.switch)
+            self.status_row = Adw.ActionRow(title="Dynamic", subtitle="Checking the audio path…")
+            effect.add(self.status_row)
+            page.add(effect)
+
+            profiles = Adw.PreferencesGroup(
+                title="Profile",
+                description="Dynamic, Movie, Music, Game, and Voice.",
+            )
+            self._radios = {}
+            first = None
+            for key, label in PROFILES:
+                row = Adw.ActionRow(title=label)
+                radio = Gtk.CheckButton()
+                if first is not None:
+                    radio.set_group(first)
+                else:
+                    first = radio
+                radio.connect("toggled", self.on_profile_toggled, key)
+                row.add_prefix(radio)
+                row.set_activatable_widget(radio)
+                self._radios[key] = radio
+                profiles.add(row)
+            page.add(profiles)
+
+            equalizer = Adw.PreferencesGroup(
+                title="Graphic equalizer",
+                description="Lunaris presets. Choosing one reloads the filter.",
+            )
+            self.preset_row = Adw.ComboRow(title="Preset")
+            self.preset_row.set_model(Gtk.StringList.new([label for _key, label in PRESETS]))
+            self.preset_row.set_enable_search(True)
+            self.preset_row.connect("notify::selected", self.on_preset)
+            equalizer.add(self.preset_row)
+            page.add(equalizer)
+
+            tone = Adw.PreferencesGroup(
+                title="Tone",
+                description="Bass, mid, and treble, from 0 to 100. A change reloads the filter.",
+            )
+            self._scales = {}
+            self._tone_rows = {}
+            for band, title in (("bass", "Bass"), ("mid", "Mid"), ("treble", "Treble")):
+                row, scale = self._tone_row(title, band)
+                self._tone_rows[band] = row
+                self._scales[band] = scale
+                tone.add(row)
+            page.add(tone)
+
+            self.window.add(page)
+            page.set_sensitive(False)
+
+        def _tone_row(self, title, band):
+            row = Adw.ActionRow(title=title, subtitle="0")
+            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            scale.set_draw_value(False)
+            scale.set_hexpand(True)
+            scale.set_round_digits(0)
+            scale.set_size_request(240, 48)
+            scale.add_mark(0, Gtk.PositionType.BOTTOM, "0")
+            scale.add_mark(50, Gtk.PositionType.BOTTOM, "50")
+            scale.add_mark(100, Gtk.PositionType.BOTTOM, "100")
+            scale.connect("value-changed", self.on_tone, band)
+            click = Gtk.GestureClick()
+            click.connect("pressed", self.on_tone_pressed)
+            click.connect("released", self.on_tone_released)
+            scale.add_controller(click)
+            row.add_suffix(scale)
+            return row, scale
+
+        def on_mapped(self, _window):
+            print("window-mapped", flush=True)
+
+        def on_switch(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            self.submit("enabled", ["on"] if row.get_active() else ["off"])
+
+        def on_profile_toggled(self, radio, key):
+            if self._suppress or not self._ready or not radio.get_active():
+                return
+            self.request_profile(key)
+
+        def on_preset(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or index >= len(PRESETS) or int(index) < 0:
+                return
+            self.request_preset(PRESETS[int(index)][0])
+
+        def on_tone_pressed(self, _gesture, _n, _x, _y):
+            self._editing = True
+
+        def on_tone_released(self, _gesture, _n, _x, _y):
+            self._editing = False
+
+        def on_tone(self, scale, band):
+            value = int(round(scale.get_value()))
+            self._tone_rows[band].set_subtitle(str(value))
+            if self._suppress or not self._ready:
+                return
+            self._editing = True
+            self._tone_want[band] = value
+            if self._tone_source is not None:
+                GLib.source_remove(self._tone_source)
+            self._tone_source = GLib.timeout_add(500, self.flush_tones)
+
+        def flush_tones(self):
+            self._tone_source = None
+            self._editing = False
+            for band, value in list(self._tone_want.items()):
+                if self._status.get(f"{band}_level") == value and f"tone:{band}" not in self._pending:
+                    continue
+                self.submit(f"tone:{band}", ["tone", band, str(value)])
+            self._tone_want.clear()
+            return False
+
+        def on_action_profile(self, _action, param):
+            name = param.get_string()
+            if name not in self._radios:
+                return
+            radio = self._radios[name]
+            if not radio.get_active():
+                self._suppress = True
+                radio.set_active(True)
+                self._suppress = False
+            self.request_profile(name)
+
+        def on_action_preset(self, _action, param):
+            name = param.get_string()
+            if name not in PRESET_INDEX:
+                return
+            self._suppress = True
+            self.preset_row.set_selected(PRESET_INDEX[name])
+            self._suppress = False
+            self.request_preset(name)
+
+        def on_action_enabled(self, _action, param):
+            enabled = bool(param.get_boolean())
+            self._suppress = True
+            self.switch.set_active(enabled)
+            self._suppress = False
+            self.submit("enabled", ["on"] if enabled else ["off"])
+
+        def on_action_tone(self, _action, param):
+            band, value = param.unpack()
+            value = int(value)
+            if band not in self._scales or not 0 <= value <= 100:
+                return
+            self._suppress = True
+            self._scales[band].set_value(value)
+            self._suppress = False
+            self._tone_rows[band].set_subtitle(str(value))
+            self.submit(f"tone:{band}", ["tone", band, str(value)])
+
+        def request_profile(self, name):
+            self.status_row.set_title(profile_label(name))
+            self.status_row.set_subtitle("Updating…")
+            self.submit("profile", ["profile", name])
+
+        def request_preset(self, name):
+            self.status_row.set_subtitle("Updating…")
+            self.submit("preset", ["geq", name])
+
+        def submit(self, key, args):
+            self._pending[key] = [DOLBY, *args]
+            self._pump()
+
+        def _pump(self):
+            if self._proc is not None:
+                return
+            key = next((name for name in COMMAND_ORDER if name in self._pending), None)
+            if key is None:
+                return
+            args = self._pending.pop(key)
+            if key.startswith("tone") or key == "preset":
+                self.status_row.set_subtitle("Updating…")
+            try:
+                proc = Gio.Subprocess.new(
+                    args,
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
+                )
+            except GLib.Error as exc:
+                self._show_error(str(exc))
+                self._pump()
+                return
+            self._proc = proc
+            proc.communicate_utf8_async(None, None, self._command_done)
+
+        def _command_done(self, proc, result):
+            self._proc = None
+            error = ""
+            try:
+                _ok, _stdout, stderr = proc.communicate_utf8_finish(result)
+                if not proc.get_successful():
+                    error = (stderr or "lapis-dolby failed").strip()
+            except GLib.Error as exc:
+                error = str(exc)
+            if error:
+                self._show_error(error)
+            if self._pending:
+                self._pump()
+                return
+            self.refresh_status()
+
+        def refresh_status(self):
+            if self._proc is not None:
+                return
+            try:
+                proc = Gio.Subprocess.new(
+                    [DOLBY, "status"],
+                    Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
+                )
+            except GLib.Error as exc:
+                self._show_error(str(exc))
+                self._finish_ready()
+                return
+            self._proc = proc
+            proc.communicate_utf8_async(None, None, self._status_done)
+
+        def _status_done(self, proc, result):
+            self._proc = None
+            try:
+                _ok, stdout, stderr = proc.communicate_utf8_finish(result)
+            except GLib.Error as exc:
+                self._show_error(str(exc))
+                self._finish_ready()
+                self._pump()
+                return
+            if not proc.get_successful():
+                self._show_error((stderr or "Could not read Dolby status.").strip())
+                self._finish_ready()
+                self._pump()
+                return
+            if self._pending:
+                self._pump()
+                return
+            self.apply_status(parse_status(stdout or ""))
+
+        def apply_status(self, state):
+            self._status = state
+            self._suppress = True
+            try:
+                self.switch.set_active(bool(state["enabled"]))
+                self.switch.set_subtitle("On" if state["enabled"] else "Off")
+                radio = self._radios.get(state["profile"])
+                if radio is not None and not radio.get_active():
+                    radio.set_active(True)
+                preset_index = PRESET_INDEX.get(state["preset"])
+                if preset_index is not None and self.preset_row.get_selected() != preset_index:
+                    self.preset_row.set_selected(preset_index)
+                if not self._editing and not self._tone_want:
+                    for band in TONE_BANDS:
+                        if f"tone:{band}" in self._pending:
+                            continue
+                        value = state[f"{band}_level"]
+                        scale = self._scales[band]
+                        if int(round(scale.get_value())) != value:
+                            scale.set_value(value)
+                        self._tone_rows[band].set_subtitle(str(value))
+            finally:
+                self._suppress = False
+            self.status_row.set_title(profile_label(state["profile"]))
+            self.status_row.set_subtitle(routing_text(state))
+            self._finish_ready()
+
+        def _finish_ready(self):
+            self._ready = True
+            self.page.set_sensitive(True)
+
+        def _show_error(self, text):
+            line = " ".join(text.split())
+            if len(line) > 180:
+                line = line[:177] + "…"
+            self.status_row.set_subtitle(line or "lapis-dolby failed")
+
+        def poll(self):
+            if not self._ready or self._proc is not None or self._pending or self._editing or self._tone_want:
+                return True
+            self.refresh_status()
+            return True
+
+        def do_shutdown(self):
+            if self._poll_id is not None:
+                GLib.source_remove(self._poll_id)
+                self._poll_id = None
+            if self._tone_source is not None:
+                GLib.source_remove(self._tone_source)
+                self._tone_source = None
+            pending = dict(self._tone_want)
+            self._tone_want.clear()
+            if pending:
+                import subprocess
+
+                for band, value in pending.items():
+                    if self._status.get(f"{band}_level") == value:
+                        continue
+                    subprocess.run([DOLBY, "tone", band, str(value)], check=False)
+            Adw.Application.do_shutdown(self)
+
+    raise SystemExit(DolbyApp().run(sys.argv))
+
+
+if __name__ == "__main__":
+    main()
