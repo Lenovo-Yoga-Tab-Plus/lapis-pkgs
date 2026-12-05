@@ -1,0 +1,12 @@
+[Unit]
+Description=NT36532 linear gamma ramp
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lapis-qdcm
+RemainAfterExit=yes
+
+[Install]
+WantedBy=graphical-session.target

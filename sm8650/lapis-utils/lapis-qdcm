@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Keep a linear gamma ramp on the NT36532.
+
+The factory native post-blend curve sits above identity. Android runs an
+inverse gamma before it. GNOME pixels are already gamma-encoded, so that
+curve alone lifts shadows and the desktop goes white. This restores the
+linear ramp and leaves the calibration files on disk for a later port that
+has both directions. The HDR profile is not applied.
+"""
+
+import binascii
+import json
+import subprocess
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+QDCM = {
+    "tianma": "/usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json",
+    "boe": "/usr/share/qdcm/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json",
+}
+
+
+def unswap(hex_text):
+    raw = binascii.unhexlify(hex_text)
+    out = bytearray(len(raw))
+    for i in range(0, len(raw) - 1, 2):
+        out[i] = raw[i + 1]
+        out[i + 1] = raw[i]
+    if len(raw) % 2:
+        out[-1] = raw[-1]
+    return out.decode()
+
+
+def panel_name():
+    log = subprocess.check_output(["dmesg"], text=True, errors="replace")
+    if "DISP_ID_DET=0" in log or "(BOE" in log:
+        return "boe"
+    return "tianma"
+
+
+def native_ramps(path):
+    doc = json.loads(open(path).read())
+    panel = next(key for key in doc if key.startswith("nt36532_"))
+    native = json.loads(unswap(doc[panel]["Lnative"]["PostBlendGC"]))
+    if not native.get("enable", False):
+        raise SystemExit(f"{path}: native gamma is disabled")
+    curves = json.loads(unswap(doc["Common"]["PostBlendGC"]))["Custom"]
+    lut = curves[str(native["Custom"])]
+    ramps = []
+    for channel in ("lutR", "lutG", "lutB"):
+        values = [int(item) for item in lut[channel].split(",") if item != ""]
+        if len(values) != 1024 or any(value < 0 or value > 1023 for value in values):
+            raise SystemExit(f"{channel}: expected 1024 10-bit entries, got {len(values)}")
+        ramps.append([value << 6 for value in values])
+    return ramps
+
+
+def mutter():
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    return Gio.DBusProxy.new_sync(
+        bus,
+        Gio.DBusProxyFlags.NONE,
+        None,
+        "org.gnome.Mutter.DisplayConfig",
+        "/org/gnome/Mutter/DisplayConfig",
+        "org.gnome.Mutter.DisplayConfig",
+        None,
+    )
+
+
+def connect():
+    last = None
+    for _ in range(20):
+        try:
+            return mutter()
+        except GLib.Error as exc:
+            last = exc
+            time.sleep(0.5)
+    raise SystemExit(f"mutter gamma: {last}")
+
+
+def set_gamma(proxy, red, green, blue):
+    resources = proxy.call_sync("GetResources", None, Gio.DBusCallFlags.NONE, 3000, None)
+    serial = resources.unpack()[0]
+    current = proxy.call_sync(
+        "GetCrtcGamma",
+        GLib.Variant("(uu)", (serial, 0)),
+        Gio.DBusCallFlags.NONE,
+        3000,
+        None,
+    ).unpack()
+    if len(current[0]) != 1024:
+        raise SystemExit(f"CRTC gamma is {len(current[0])} entries, not 1024")
+    if list(current[0][:4]) == list(red[:4]) and list(current[2][:4]) == list(blue[:4]):
+        return False
+    proxy.call_sync(
+        "SetCrtcGamma",
+        GLib.Variant("(uuaqaqaq)", (serial, 0, red, green, blue)),
+        Gio.DBusCallFlags.NONE,
+        3000,
+        None,
+    )
+    return True
+
+
+def apply(red, green, blue):
+    """Keep the curve in place while the greeter registers the display.
+
+    That registration programs the linear ramp after the first call, which
+    is the washed-out login screen. The logged-in shell is already past
+    that point, so one later call is enough there.
+    """
+    proxy = connect()
+    wrote = 0
+    deadline = time.monotonic() + 4
+    while True:
+        try:
+            if set_gamma(proxy, red, green, blue):
+                wrote += 1
+        except GLib.Error:
+            proxy = connect()
+            continue
+        if time.monotonic() >= deadline:
+            return wrote
+        time.sleep(0.4)
+
+
+def main():
+    ramp = [value << 6 for value in range(1024)]
+    wrote = apply(ramp, ramp, ramp)
+    print(f"linear gamma, 1024 entries, writes {wrote}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
