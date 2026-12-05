@@ -1,0 +1,664 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Tab Pen Pro button, palm rejection, and writing haptics.
+
+PenService.apk assigns the Bluetooth tail button (single and double click),
+turns touch off while the pen is in range, and ticks the tablet motor on
+pen-down. The kernel maps that HID consumer collection to KEY_UNKNOWN (240).
+The node is root:input, so this process reads it and asks pen@lapis to run
+the action chosen in lapis-pen-settings.
+
+The digitizer barrel buttons are not watched. Handwriting recognition and
+the pen firmware update stay in the closed MyScript and DFU libraries.
+"""
+
+import fcntl
+import glob
+import json
+import os
+import pwd
+import select
+import signal
+import struct
+import subprocess
+import time
+
+EV_KEY = 0x01
+EV_FF = 0x15
+KEY_UNKNOWN = 240
+BTN_TOOL_PEN = 320
+BTN_TOUCH = 330
+FF_CONSTANT = 0x52
+EVIOCSFF = 0x40304580
+# EVIOCGKEY(96): key bitmap covering BTN_TOOL_PEN and BTN_TOUCH.
+EVIOCGKEY = 0x80604518
+EVENT_SIZE = struct.calcsize("qqHHi")
+DOUBLE_SEC = 0.40
+HAPTIC_GAP = 0.05
+CONSUMER = "Lenovo Tab Pen Pro Consumer Control"
+DIGITIZER = "Novatek NT36532E Pen"
+TOUCH = "Novatek NT36532E Touchscreen"
+# libinput drops touches on the first touchscreen it sees while this pen is
+# vertical, and that pairing ignores the palm-rejection switch. An idle
+# touchscreen in the pen's device group takes the drop instead.
+ANCHOR = "Lapis Pen Touch Anchor"
+HAPTICS = "qcom-hv-haptics"
+PEN_NAME = "Lenovo Tab Pen Pro"
+ACTIONS = ("toolbox", "screenshot", "note", "easyjot", "magnifier", "app", "none")
+# Short constant-force ticks. 0 is off. The stock slider is 1..3.
+HAPTIC_LEVEL = {1: (0x1800, 12), 2: (0x3000, 18), 3: (0x5000, 28)}
+
+DEFAULTS = {
+    "click": "toolbox",
+    "double": "none",
+    "app": "",
+    "double_app": "",
+    "palm": False,
+    "haptic": 0,
+    "lost_alert": True,
+    "low_battery": 20,
+}
+
+
+def session_user():
+    """The graphical login. There is no alarm user on this image."""
+    try:
+        out = subprocess.check_output(
+            ["loginctl", "list-sessions", "--no-legend"],
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 3 or not parts[1].isdigit():
+            continue
+        if parts[2] in ("root", "gdm", "gdm-greeter", "sddm", "lightdm") or "greeter" in parts[2]:
+            continue
+        return parts[2], parts[1]
+    return None
+
+
+def config_path():
+    session = session_user()
+    if session is None:
+        return None
+    try:
+        home = pwd.getpwnam(session[0]).pw_dir
+    except KeyError:
+        return None
+    return os.path.join(home, ".config", "lapis", "pen.json")
+
+
+def load_config():
+    path = config_path()
+    cfg = dict(DEFAULTS)
+    if not path:
+        return cfg, None, 0
+    try:
+        stamp = os.stat(path).st_mtime_ns
+    except OSError:
+        return cfg, path, 0
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"pen-button: config {exc}", flush=True)
+        return cfg, path, stamp
+    if not isinstance(raw, dict):
+        return cfg, path, stamp
+    for key in ("click", "double"):
+        if raw.get(key) in ACTIONS:
+            cfg[key] = raw[key]
+    for key in ("app", "double_app"):
+        if isinstance(raw.get(key), str):
+            cfg[key] = raw[key]
+    cfg["palm"] = bool(raw.get("palm", cfg["palm"]))
+    try:
+        cfg["haptic"] = max(0, min(3, int(raw.get("haptic", 0))))
+    except (TypeError, ValueError):
+        pass
+    cfg["lost_alert"] = bool(raw.get("lost_alert", cfg["lost_alert"]))
+    try:
+        cfg["low_battery"] = max(0, min(100, int(raw.get("low_battery", 20))))
+    except (TypeError, ValueError):
+        pass
+    return cfg, path, stamp
+
+
+def events_named(name):
+    found = []
+    for name_path in glob.glob("/sys/class/input/event*/device/name"):
+        try:
+            with open(name_path, encoding="ascii") as fh:
+                current = fh.read().strip()
+        except OSError:
+            continue
+        if current == name:
+            event = name_path.split("/")[4]
+            found.append(f"/dev/input/{event}")
+    return found
+
+
+def inhibit_path():
+    for name_path in glob.glob("/sys/class/input/event*/device/name"):
+        try:
+            with open(name_path, encoding="ascii") as fh:
+                if fh.read().strip() != TOUCH:
+                    continue
+        except OSError:
+            continue
+        return os.path.join(os.path.dirname(name_path), "inhibited")
+    return None
+
+
+def _iow(nr, size):
+    return (1 << 30) | (size << 16) | (ord("U") << 8) | nr
+
+
+def pen_group():
+    for dev in events_named(DIGITIZER):
+        syspath = f"/sys/class/input/{os.path.basename(dev)}"
+        result = subprocess.run(
+            ["/usr/lib/udev/libinput-device-group", syspath],
+            check=False, text=True, capture_output=True,
+        )
+        for line in result.stdout.splitlines():
+            if line.startswith("LIBINPUT_DEVICE_GROUP="):
+                return line.split("=", 1)[1]
+    return None
+
+
+def install_anchor_rule(group):
+    path = "/run/udev/rules.d/99-lapis-pen-touch.rules"
+    rule = (
+        'ACTION!="remove", KERNEL=="event*", '
+        f'ATTRS{{name}}=="{DIGITIZER}", '
+        f'ENV{{LIBINPUT_DEVICE_GROUP}}:="{group}"\n'
+        'ACTION!="remove", KERNEL=="event*", '
+        f'ATTRS{{name}}=="{ANCHOR}", '
+        f'ENV{{LIBINPUT_DEVICE_GROUP}}:="{group}"\n'
+    )
+    os.makedirs("/run/udev/rules.d", exist_ok=True)
+    current = ""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            current = fh.read()
+    except OSError:
+        pass
+    if current == rule:
+        return
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(rule)
+    subprocess.run(["udevadm", "control", "--reload"], check=False)
+
+
+class TouchAnchor:
+    """Spare touchscreen that libinput arbitrates instead of the panel."""
+
+    def __init__(self):
+        self.fd = None
+
+    def open(self):
+        group = pen_group()
+        if not group:
+            print("pen-button: no pen group for touch anchor", flush=True)
+            return
+        install_anchor_rule(group)
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as exc:
+            print(f"pen-button: uinput {exc}", flush=True)
+            return
+        try:
+            self._setup(fd)
+        except OSError as exc:
+            os.close(fd)
+            print(f"pen-button: touch anchor {exc}", flush=True)
+            return
+        self.fd = fd
+        subprocess.run(["udevadm", "settle", "-t", "2"], check=False)
+        owned = ""
+        seen = ""
+        found = events_named(ANCHOR)
+        if found:
+            owned = found[0]
+            syspath = f"/sys/class/input/{os.path.basename(owned)}"
+            info = subprocess.run(
+                ["udevadm", "info", "-q", "property", syspath],
+                check=False, text=True, capture_output=True,
+            )
+            for line in info.stdout.splitlines():
+                if line.startswith("LIBINPUT_DEVICE_GROUP="):
+                    seen = line.split("=", 1)[1]
+                    break
+        print(
+            f"pen-button: touch anchor {owned or 'pending'} group {seen or 'unset'}",
+            flush=True,
+        )
+
+    def _setup(self, fd):
+        def set_bit(nr, bit):
+            # The kernel reads the bit number from the ioctl argument itself.
+            fcntl.ioctl(fd, _iow(nr, 4), bit)
+
+        set_bit(100, 0x01)  # EV_KEY
+        set_bit(100, 0x03)  # EV_ABS
+        set_bit(101, 0x14A)  # BTN_TOUCH
+        set_bit(110, 0x01)  # INPUT_PROP_DIRECT
+
+        def axis(code, maximum, resolution):
+            data = bytearray(struct.pack("H2x6i", code, 0, 0, maximum, 0, 0, resolution))
+            fcntl.ioctl(fd, _iow(4, len(data)), data)
+
+        axis(0x00, 2750, 10)  # ABS_X
+        axis(0x01, 1700, 10)  # ABS_Y
+        axis(0x35, 2750, 10)  # ABS_MT_POSITION_X
+        axis(0x36, 1700, 10)  # ABS_MT_POSITION_Y
+        axis(0x2F, 1, 0)  # ABS_MT_SLOT
+        axis(0x39, 2, 0)  # ABS_MT_TRACKING_ID
+        # Same id as the Novatek pen so the default group string matches too.
+        setup = bytearray(struct.pack(
+            "HHHH80sI", 0x0018, 0x0001, 0x0006, 0, ANCHOR.encode(), 0))
+        fcntl.ioctl(fd, _iow(3, len(setup)), setup)
+        fcntl.ioctl(fd, 0x5501)
+
+    def close(self):
+        if self.fd is None:
+            return
+        os.close(self.fd)
+        self.fd = None
+
+
+def set_inhibit(on):
+    path = inhibit_path()
+    if not path:
+        return
+    try:
+        with open(path, "w", encoding="ascii") as fh:
+            fh.write("1\n" if on else "0\n")
+    except OSError as exc:
+        print(f"pen-button: inhibit {exc}", flush=True)
+
+
+def key_down(fd, code):
+    import array
+    import fcntl
+    buf = array.array("B", [0] * 96)
+    try:
+        fcntl.ioctl(fd, EVIOCGKEY, buf)
+    except OSError:
+        return False
+    return bool(buf[code // 8] & (1 << (code % 8)))
+
+
+def session_call(method, arg=None):
+    session = session_user()
+    if session is None:
+        print("pen-button: no session", flush=True)
+        return False
+    user, uid = session
+    cmd = [
+        "runuser", "-u", user, "--",
+        "env", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+        "gdbus", "call", "--session",
+        "--dest", "org.gnome.Shell",
+        "--object-path", "/org/lapis/Pen",
+        "--method", method,
+    ]
+    if arg is not None:
+        cmd.append(arg)
+    result = subprocess.run(cmd, check=False, text=True, capture_output=True)
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
+        print(f"pen-button: {method} failed: {err}", flush=True)
+        return False
+    return True
+
+
+def launch_app(desktop):
+    session = session_user()
+    if session is None or not desktop:
+        print("pen-button: no app to launch", flush=True)
+        return
+    user, uid = session
+    result = subprocess.run(
+        [
+            "runuser", "-u", user, "--",
+            "env",
+            f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+            f"XDG_RUNTIME_DIR=/run/user/{uid}",
+            "gtk-launch", desktop,
+        ],
+        check=False, text=True, capture_output=True,
+    )
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
+        print(f"pen-button: launch {desktop}: {err}", flush=True)
+    else:
+        print(f"pen-button: launch {desktop}", flush=True)
+
+
+def notify(summary, body):
+    session = session_user()
+    if session is None:
+        return
+    user, uid = session
+    subprocess.run(
+        [
+            "runuser", "-u", user, "--",
+            "env", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus",
+            "gdbus", "call", "--session",
+            "--dest", "org.freedesktop.Notifications",
+            "--object-path", "/org/freedesktop/Notifications",
+            "--method", "org.freedesktop.Notifications.Notify",
+            "Pen", "0", "input-tablet", summary, body,
+            "[]", "{}", "5000",
+        ],
+        check=False, text=True, capture_output=True,
+    )
+
+
+def run_action(cfg, which):
+    action = cfg["click"] if which == "click" else cfg["double"]
+    print(f"pen-button: {which} {action}", flush=True)
+    if action == "none":
+        return
+    if action == "toolbox":
+        if session_call("org.lapis.Pen.ShowToolbox"):
+            print("pen-button: toolbox", flush=True)
+        return
+    if action == "app":
+        launch_app(cfg["app"] if which == "click" else cfg["double_app"])
+        return
+    if session_call("org.lapis.Pen.RunAction", action):
+        print(f"pen-button: {action}", flush=True)
+
+
+def bluez_pen():
+    """Connected flag and battery percent for the paired Tab Pen Pro."""
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        reply = bus.call_sync(
+            "org.bluez", "/", "org.freedesktop.DBus.ObjectManager",
+            "GetManagedObjects", None,
+            GLib.VariantType.new("(a{oa{sa{sv}}})"),
+            Gio.DBusCallFlags.NONE, 800, None,
+        )
+    except Exception as exc:
+        print(f"pen-button: bluez {exc}", flush=True)
+        return None
+    objects = reply.unpack()[0]
+    for ifaces in objects.values():
+        dev = ifaces.get("org.bluez.Device1")
+        if not dev or dev.get("Name") != PEN_NAME:
+            continue
+        bat = ifaces.get("org.bluez.Battery1")
+        percent = None
+        if bat and bat.get("Percentage") is not None:
+            percent = int(bat["Percentage"])
+        return bool(dev.get("Connected")), percent
+    return False, None
+
+
+def docked():
+    path = "/sys/class/power_supply/tb520fu-pen/present"
+    try:
+        with open(path, encoding="ascii") as fh:
+            return fh.read().strip() == "1"
+    except OSError:
+        return False
+
+
+class Haptic:
+    def __init__(self):
+        self.fd = None
+        self.ids = {}
+        self.last = 0.0
+
+    def open(self):
+        if self.fd is not None:
+            return
+        paths = events_named(HAPTICS)
+        if not paths:
+            return
+        try:
+            self.fd = os.open(paths[0], os.O_RDWR | os.O_NONBLOCK)
+        except OSError as exc:
+            print(f"pen-button: haptics {exc}", flush=True)
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+            self.ids.clear()
+
+    def _effect(self, level):
+        if level in self.ids or self.fd is None:
+            return self.ids.get(level)
+        strength, duration = HAPTIC_LEVEL[level]
+        buf = bytearray(48)
+        struct.pack_into("<HhHHHH", buf, 0, FF_CONSTANT, -1, 0, 0, 0, duration)
+        struct.pack_into("<h", buf, 16, strength)
+        import fcntl
+        try:
+            fcntl.ioctl(self.fd, EVIOCSFF, buf)
+        except OSError as exc:
+            print(f"pen-button: haptic upload {exc}", flush=True)
+            return None
+        effect = struct.unpack_from("<h", buf, 2)[0]
+        self.ids[level] = effect
+        return effect
+
+    def play(self, level):
+        if level not in HAPTIC_LEVEL:
+            return
+        now = time.monotonic()
+        if now - self.last < HAPTIC_GAP:
+            return
+        self.open()
+        effect = self._effect(level)
+        if effect is None or self.fd is None:
+            return
+        try:
+            os.write(self.fd, struct.pack("qqHHi", 0, 0, EV_FF, effect, 1))
+        except OSError as exc:
+            print(f"pen-button: haptic play {exc}", flush=True)
+            self.close()
+            return
+        self.last = now
+
+
+def consume(fd, pending, codes):
+    """Return key codes whose value became 1, in order. None if the device is gone."""
+    try:
+        chunk = os.read(fd, 1024)
+    except BlockingIOError:
+        return []
+    except OSError:
+        return None
+    if not chunk:
+        return None
+    buf = pending[0] + chunk
+    hit = []
+    while len(buf) >= EVENT_SIZE:
+        _sec, _usec, etype, code, value = struct.unpack("qqHHi", buf[:EVENT_SIZE])
+        buf = buf[EVENT_SIZE:]
+        if etype == EV_KEY and code in codes and value == 1:
+            hit.append(code)
+    pending[0] = buf
+    return hit
+
+
+def main():
+    open_fds = {}
+    pending = {}
+    roles = {}
+    haptic = Haptic()
+    cfg, path, stamp = load_config()
+    click_at = None
+    pen_was = None
+    low_sent = False
+    next_status = 0.0
+    in_range = False
+    reported_range = None
+    next_active = 0.0
+    anchor = TouchAnchor()
+    anchor.open()
+
+    def shutdown(_signum=None, _frame=None):
+        set_inhibit(False)
+        anchor.close()
+        haptic.close()
+        raise SystemExit
+
+    signal.signal(signal.SIGTERM, shutdown)
+    signal.signal(signal.SIGINT, shutdown)
+
+    while True:
+        now = time.monotonic()
+        fresh, path, new_stamp = load_config()
+        if new_stamp != stamp:
+            stamp = new_stamp
+            cfg = fresh
+            print(
+                f"pen-button: config click={cfg['click']} double={cfg['double']} "
+                f"palm={int(cfg['palm'])} haptic={cfg['haptic']}",
+                flush=True,
+            )
+        else:
+            cfg = fresh
+
+        wanted = {}
+        for path_dev in events_named(CONSUMER):
+            wanted[path_dev] = "button"
+        for path_dev in events_named(DIGITIZER):
+            wanted[path_dev] = "pen"
+
+        for dev in list(open_fds):
+            if dev in wanted:
+                continue
+            os.close(open_fds.pop(dev))
+            pending.pop(dev, None)
+            roles.pop(dev, None)
+            print(f"pen-button: closed {dev}", flush=True)
+        for dev, role in sorted(wanted.items()):
+            if dev in open_fds:
+                continue
+            try:
+                fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError as exc:
+                print(f"pen-button: open {dev}: {exc}", flush=True)
+                continue
+            open_fds[dev] = fd
+            pending[dev] = [b""]
+            roles[dev] = role
+            if role == "pen":
+                in_range = key_down(fd, BTN_TOOL_PEN)
+                set_inhibit(cfg["palm"] and in_range)
+            print(f"pen-button: watching {role} {dev}", flush=True)
+
+        if not cfg["palm"]:
+            set_inhibit(False)
+        else:
+            for dev, fd in open_fds.items():
+                if roles.get(dev) == "pen":
+                    in_range = key_down(fd, BTN_TOOL_PEN)
+                    set_inhibit(in_range)
+
+        if click_at is not None and now - click_at >= DOUBLE_SEC:
+            click_at = None
+            if cfg["double"] == "none":
+                pass
+            else:
+                run_action(cfg, "click")
+
+        if now >= next_status:
+            next_status = now + 15
+            state = bluez_pen()
+            if state is not None:
+                connected, percent = state
+                if pen_was is True and not connected and cfg["lost_alert"] and not docked():
+                    notify("Tab Pen Pro", "The pen disconnected.")
+                    print("pen-button: lost", flush=True)
+                pen_was = connected
+                if (
+                    connected and not docked() and percent is not None
+                    and cfg["low_battery"] and percent <= cfg["low_battery"]
+                    and not low_sent
+                ):
+                    notify("Tab Pen Pro", f"Pen battery is at {percent}%.")
+                    low_sent = True
+                    print(f"pen-button: low battery {percent}", flush=True)
+                if percent is None or percent > cfg["low_battery"]:
+                    low_sent = False
+
+        timeout = 2.0
+        if click_at is not None:
+            timeout = min(timeout, max(0.0, DOUBLE_SEC - (now - click_at)))
+        try:
+            ready, _, _ = select.select(list(open_fds.values()), [], [], timeout)
+        except OSError:
+            ready = []
+
+        button = False
+        for dev, fd in list(open_fds.items()):
+            if fd not in ready:
+                continue
+            codes = {KEY_UNKNOWN} if roles[dev] == "button" else {BTN_TOOL_PEN, BTN_TOUCH}
+            result = consume(fd, pending[dev], codes)
+            if result is None:
+                os.close(fd)
+                del open_fds[dev]
+                pending.pop(dev, None)
+                roles.pop(dev, None)
+                print(f"pen-button: lost {dev}", flush=True)
+                continue
+            presses = result.count(KEY_UNKNOWN)
+            if presses >= 2 and cfg["double"] != "none":
+                click_at = None
+                run_action(cfg, "double")
+            elif presses:
+                button = True
+            if BTN_TOUCH in result and cfg["haptic"]:
+                haptic.play(cfg["haptic"])
+
+        # A pen release is a 0 event, which consume() drops. Read the bitmap
+        # every pass, including while palm rejection is off, so the floating
+        # icon can fade once the pen leaves.
+        for dev, fd in open_fds.items():
+            if roles.get(dev) != "pen":
+                continue
+            now_range = key_down(fd, BTN_TOOL_PEN)
+            if now_range == in_range:
+                continue
+            in_range = now_range
+            set_inhibit(cfg["palm"] and in_range)
+            print(f"pen-button: pen range {int(in_range)}", flush=True)
+
+        if reported_range != in_range and now >= next_active:
+            if session_call(
+                "org.lapis.Pen.SetActive", "true" if in_range else "false"
+            ):
+                reported_range = in_range
+            else:
+                next_active = now + 15
+
+        if button:
+            now = time.monotonic()
+            if cfg["double"] == "none":
+                click_at = None
+                run_action(cfg, "click")
+            elif click_at is not None and now - click_at < DOUBLE_SEC:
+                click_at = None
+                run_action(cfg, "double")
+            else:
+                click_at = now
+
+
+if __name__ == "__main__":
+    main()

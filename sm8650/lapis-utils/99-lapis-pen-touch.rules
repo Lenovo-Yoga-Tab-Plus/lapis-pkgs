@@ -1,0 +1,7 @@
+# The pen's phys is empty, so 80-libinput-device-groups.rules never tags it.
+# libinput then drops every touch on the panel while the pen is vertical.
+# Give the pen and the idle anchor one group, and leave the panel ungrouped,
+# so the drop lands on the anchor. lapis-pen-button still inhibits the panel
+# while palm rejection is switched on.
+ACTION!="remove", KERNEL=="event*", ATTRS{name}=="Novatek NT36532E Pen", ENV{LIBINPUT_DEVICE_GROUP}:="18/1/6:"
+ACTION!="remove", KERNEL=="event*", ATTRS{name}=="Lapis Pen Touch Anchor", ENV{LIBINPUT_DEVICE_GROUP}:="18/1/6:"
