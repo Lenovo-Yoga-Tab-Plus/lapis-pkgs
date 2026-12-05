@@ -116,8 +116,15 @@ for pkg in "${PKGS[@]}"; do
     fi
 
     pkg_hash="$(compute_hash "$src_dir" "$spec")"
-    if [ "$pkg" = "kernel-lapis" ] && [ -d "${KERNEL_SRC:-}/.git" ]; then
-        pkg_hash="$(printf '%s %s\n' "$pkg_hash" "$(git -C "$KERNEL_SRC" rev-parse HEAD)" | sha256sum | awk '{print $1}')"
+    # The kernel spec copies KERNEL_SRC. The tree is mounted from the runner
+    # and owned by another user, so git refuses it unless safe.directory is
+    # set. A failed rev-parse must not reuse the previous RPM.
+    if [ "$pkg" = "kernel-lapis" ] && [ -e "${KERNEL_SRC:-}/.git" ]; then
+        if ! kernel_rev="$(git -c safe.directory="$KERNEL_SRC" -C "$KERNEL_SRC" rev-parse HEAD)"; then
+            echo "Cannot read the kernel revision in $KERNEL_SRC" >&2
+            exit 1
+        fi
+        pkg_hash="$(printf '%s %s\n' "$pkg_hash" "$kernel_rev" | sha256sum | awk '{print $1}')"
     fi
     if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "${LAPIS_FIRMWARE_ROOT}" ]; then
         firmware_hash="$(

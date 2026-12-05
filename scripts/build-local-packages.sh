@@ -119,8 +119,15 @@ for pkg in "${PKGS[@]}"; do
     pkg_source_hash="$(compute_pkg_source_hash "$pkg_dir")"
     # The kernel package copies KERNEL_SRC during prepare(), so a new kernel
     # commit has to miss this cache even when the PKGBUILD is unchanged.
-    if [ "$pkg" = "linux-lapis" ] && [ -d "${KERNEL_SRC:-}/.git" ]; then
-        pkg_source_hash="$(printf '%s %s\n' "$pkg_source_hash" "$(git -C "$KERNEL_SRC" rev-parse HEAD)" | sha256sum | awk '{print $1}')"
+    # The tree is mounted from the runner and owned by another user. Without
+    # safe.directory, git refuses it and the empty revision used to match the
+    # previous package.
+    if [ "$pkg" = "linux-lapis" ] && [ -e "${KERNEL_SRC:-}/.git" ]; then
+        if ! kernel_rev="$(git -c safe.directory="$KERNEL_SRC" -C "$KERNEL_SRC" rev-parse HEAD)"; then
+            echo "Cannot read the kernel revision in $KERNEL_SRC" >&2
+            exit 1
+        fi
+        pkg_source_hash="$(printf '%s %s\n' "$pkg_source_hash" "$kernel_rev" | sha256sum | awk '{print $1}')"
     fi
     # lenovo-lapis-firmware copies LAPIS_FIRMWARE_ROOT, which lives outside
     # the package directory. A new blob has to miss this cache.
