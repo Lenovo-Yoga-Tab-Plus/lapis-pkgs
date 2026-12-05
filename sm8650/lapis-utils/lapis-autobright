@@ -6,11 +6,11 @@ Lux comes from the Lapis framework overlay (product slot):
   config_autoBrightnessDisplayValuesNits
 A monotone spline, the same kind AutomaticBrightnessController builds, turns
 lux into nits. The vendor display config then turns nits into the 0..1
-backlight fraction with its linear screenBrightnessMap. A rise has to hold for 20 seconds before the backlight follows it. The
-light sensor swings between about 5 and 50 lux every few seconds, and a
-2 second debounce was turning the panel on by itself. Dimming still waits
-4 seconds. The move is the vendor ramp (0.04 per second, never longer
-than 3 seconds).
+backlight fraction with its linear screenBrightnessMap. A real light change
+holds for 1 second. The dark-room sensor also swings between about 5 and 50
+lux for a few seconds, and a 2 second hold on that swing turned the panel on
+by itself, so a move inside that swing has to hold for 6 seconds. The move
+is the vendor ramp (0.04 per second, never longer than 3 seconds).
 
 The Settings switch is the on/off control. GNOME's own brightness target
 is ignored, so this curve is the one that runs while the switch is on.
@@ -54,8 +54,11 @@ PANEL = [
     (0.9412, 766.5874), (0.9607, 770.8062), (0.9803, 776.6059), (1.0000, 782.4283),
 ]
 
-DEBOUNCE_BRIGHTEN_S = 20.0
-DEBOUNCE_DIM_S = 4.0
+DEBOUNCE_S = 1.0
+# Dark-room noise stays inside about 45 lux and does not hold. A larger
+# move, either way, follows DEBOUNCE_S.
+SWING_LUX = 45.0
+SWING_HOLD_S = 6.0
 SLOW_PER_S = 0.04
 FAST_PER_S = 0.06
 RAMP_MAX_S = 3.0
@@ -150,6 +153,10 @@ class AutoBright:
         self.slider_ready = False
         self.ambient = True
         self.next_setting_check = 0.0
+        self.live_lux = None
+        self.live_lux_at = 0.0
+        self.sessions = None
+        self.slider_quiet_until = 0.0
         self.proxy = None
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         self.proxy = Gio.DBusProxy.new_sync(
@@ -190,6 +197,26 @@ class AutoBright:
     def curve_fraction(self, lux):
         return nits_to_fraction(lux_to_nits(lux))
 
+    def session_uids(self):
+        """Real login sessions. The greeter's dynamic uid is not in passwd."""
+        try:
+            names = os.listdir("/run/user")
+        except OSError:
+            return []
+        uids = []
+        for name in names:
+            if not name.isdigit():
+                continue
+            uid = int(name)
+            if uid < 1000 or not os.path.exists(f"/run/user/{uid}/bus"):
+                continue
+            try:
+                pwd.getpwuid(uid)
+            except KeyError:
+                continue
+            uids.append(uid)
+        return uids
+
     def gsettings(self, uid, *args):
         bus = f"/run/user/{uid}/bus"
         entry = pwd.getpwuid(int(uid))
@@ -208,10 +235,7 @@ class AutoBright:
         if now < self.next_setting_check:
             return self.ambient
         self.next_setting_check = now + 1.0
-        try:
-            users = [name for name in os.listdir("/run/user") if name.isdigit() and int(name) >= 1000]
-        except OSError:
-            return self.ambient
+        users = self.session_uids()
         saw_user = False
         enabled = False
         for uid in users:
@@ -233,6 +257,18 @@ class AutoBright:
     def note_user_slider(self, lux):
         actual = self.read_pwm()
         if abs(actual - self.last_written) <= 1:
+            return
+        users = tuple(self.session_uids())
+        now = time.monotonic()
+        if self.sessions is None:
+            self.sessions = users
+        elif users != self.sessions:
+            # Logout and the greeter both write the backlight. That is not a finger on the slider.
+            self.sessions = users
+            self.slider_quiet_until = now + 3.0
+        if not users or now < self.slider_quiet_until:
+            self.current = actual / self.max_brightness
+            self.last_written = actual
             return
         fraction = actual / self.max_brightness
         self.offset = fraction - self.curve_fraction(lux)
@@ -262,7 +298,9 @@ class AutoBright:
         if self.pending_since is None:
             self.pending_since = now
             return False
-        wait = DEBOUNCE_BRIGHTEN_S if self.filtered > self.anchor else DEBOUNCE_DIM_S
+        span = abs(self.filtered - self.anchor)
+        swing = span <= SWING_LUX and max(self.filtered, self.anchor) <= 80.0
+        wait = SWING_HOLD_S if swing else DEBOUNCE_S
         if now - self.pending_since < wait:
             return False
         self.anchor = self.filtered
@@ -277,12 +315,22 @@ class AutoBright:
             self.slider_ready = False
             self.last_tick = now
             return
-        lux = self.proxy.get_cached_property("LightLevel")
-        unit = self.proxy.get_cached_property("LightLevelUnit")
-        if lux is None or (unit is not None and unit.unpack() != "lux"):
-            self.last_tick = now
-            return
-        lux = float(lux.unpack())
+        # The cached property can sit at the startup reading. Refresh the
+        # live lux a few times a second.
+        if self.live_lux is None or now - self.live_lux_at >= 0.5:
+            try:
+                reply = self.proxy.get_connection().call_sync(
+                    SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties",
+                    "Get",
+                    GLib.Variant("(ss)", (SENSOR, "LightLevel")),
+                    GLib.VariantType.new("(v)"),
+                    Gio.DBusCallFlags.NONE, 1000, None)
+                self.live_lux = float(reply.unpack()[0])
+                self.live_lux_at = now
+            except (GLib.Error, TypeError, ValueError):
+                self.last_tick = now
+                return
+        lux = self.live_lux
         changed = self.update_anchor(lux, now)
         if now < self.armed_at:
             self.anchor = None
