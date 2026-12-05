@@ -1,0 +1,12 @@
+[Unit]
+Description=Tab Pen Pro shortcut button
+After=systemd-udev-trigger.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-pen-button
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Pen
+Comment=Tab Pen Pro shortcuts, palm rejection, and haptics
+Exec=lapis-pen-settings
+Icon=input-tablet
+Terminal=false
+Type=Application
+Categories=Settings;Utility;
+Keywords=Pen;Stylus;Lenovo;EasyJot;
+StartupNotify=true
+StartupWMClass=page.lapis.Pen
+SingleMainWindow=true
