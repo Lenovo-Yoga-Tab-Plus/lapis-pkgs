@@ -499,7 +499,18 @@ def main_gui():
     raise SystemExit(app.run(sys.argv))
 
 
+def dolby_owns_audio():
+    return (Path.home() / ".config/wireplumber/wireplumber.conf.d/lapis-dolby.conf").exists()
+
+
 if __name__ == "__main__":
+    if dolby_owns_audio():
+        print(
+            "Speaker processing is lapis-dolby. "
+            "Toggle it in quick settings, or run: lapis-dolby profile dynamic|movie|music|game|voice",
+            file=sys.stderr,
+        )
+        raise SystemExit(0)
     result = main_cli(sys.argv[1:])
     if result is None:
         main_gui()
