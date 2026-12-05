@@ -1,0 +1,792 @@
+#!/usr/bin/env python3
+"""Dolby speaker and headphone processing for the Yoga Tab Plus.
+
+LunarisDolby and hardware_dolby do not contain a DSP. The Android app sends
+integer parameters to the closed effect 9d4921da-8225-4f29-aefa-39537a04bcaa
+(libswdap.so). This program applies the parts of the tablet's
+vendor/etc/dolby/dax-default.xml whose units are known, plus the graphic-EQ
+math published in LunarisDolby, as a PipeWire filter-chain.
+
+Units. bass-enhancer-boost, volmax-boost, audio-optimizer gains and the
+graphic EQ are 1/16 dB. speaker_landscape boost 44 is 2.75 dB and optimizer
+gain -112 is -7.0 dB at 656 Hz, which matches the curve already measured
+on this tablet. LunarisDolby sends the same 1/16 dB graphic-EQ scale
+(GEQ_UNITS_PER_DB = 16, clamp ±160).
+
+Not ported, because the implementation is inside libswdap.so and the XML
+does not give a portable filter: virtual bass, the multiband regulator,
+the Hilbert virtualizer, intelligent EQ, volume leveler, AC-4 and Dolby
+Digital Plus. Dialogue amount and surround boost have no dB formula in the
+published source; the stand-ins below are named as stand-ins.
+
+The speaker high-pass and the -9 dB ceiling are the clip guard already
+used for these amplifiers. They stand in for the regulator, whose band
+thresholds are not a biquad recipe. The speaker DSP adds +6 dB after this
+graph, including while the effect is bypassed, so both stay on the dry
+path. Headphones are not passed through that guard.
+
+One smart filter follows the default sink (speakers, headphones, Bluetooth
+or HDMI). The quick-settings toggle crossfades the dry tap against this
+chain, so Off does not rebuild the graph. The graphic EQ is a chain of
+peaking filters with a Gain control, so a preset or bass/mid/treble
+change is a set-param on that same filter. WirePlumber is restarted only
+when the filter node is missing.
+"""
+
+import argparse
+import json
+import math
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONF = Path.home() / ".config/wireplumber/wireplumber.conf.d/lapis-dolby.conf"
+OLD_SPEAKER = Path.home() / ".config/wireplumber/wireplumber.conf.d/lapis-speaker-dsp.conf"
+STATE = Path.home() / ".config/lapis/dolby.json"
+SINK = "effect_output.lapis-dolby"
+
+# Dialogue amount is 0..16 in the stock XML and in LunarisDolby. The closed
+# effect speech-gates it. This port uses a static 2.5 kHz peak at 0.25 dB
+# per step, so stock Dynamic (amount 4) is +1 dB and Voice (amount 8) is +2 dB.
+DIALOG_DB_PER_STEP = 0.25
+DIALOG_FREQ = 2500.0
+DIALOG_Q = 0.8
+
+# surround-boost 0 leaves stereo untouched. 256 is the full-scale value used
+# by other DAP fields in this XML (peak-value is 256). Movie and Game speakers
+# publish 96, which becomes a side gain of 1.375. This is not the Hilbert
+# virtualizer.
+SURROUND_FULL_SCALE = 256.0
+
+GEQ_MAX_UNITS = 160
+
+# (Hz, Q, optimizer gain in 1/16 dB) from speaker_landscape audio-optimizer-bands.
+# Q is not in the XML. These are the graphic-EQ bandwidths already used for
+# this tablet's speaker curve; 1031 Hz and 5813 Hz were absent from that
+# curve and use a third-octave Q.
+OPTIMIZER = [
+    (47.0, 0.90, -66),
+    (141.0, 1.41, 15),
+    (234.0, 2.45, 27),
+    (328.0, 2.85, 12),
+    (469.0, 2.89, -59),
+    (656.0, 3.46, -112),
+    (844.0, 4.47, -20),
+    (1031.0, 4.32, -3),
+    (1313.0, 4.04, 16),
+    (1688.0, 3.67, 24),
+    (2250.0, 3.47, -17),
+    (3000.0, 3.97, -31),
+    (3750.0, 4.47, -41),
+    (4688.0, 4.56, -16),
+    (5813.0, 4.32, 1),
+    (7125.0, 4.53, -92),
+    (9000.0, 4.38, -160),
+    (11250.0, 4.63, -200),
+    (13875.0, 3.44, -151),
+    (19688.0, 3.60, -88),
+]
+
+# LunarisDolby BASS_CURVES, bass/mid/treble multipliers, and the 20-band map.
+BASS_CURVES = [
+    [1.00, 1.00, 0.95, 0.90, 0.80, 0.70, 0.55, 0.40, 0.25, 0.15,
+     0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    [1.20, 1.15, 1.05, 0.90, 0.70, 0.55, 0.40, 0.25, 0.10, 0.05,
+     0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+    [0.90, 0.95, 1.00, 1.00, 0.90, 0.75, 0.60, 0.45, 0.30, 0.20,
+     0.10, 0.05, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00],
+]
+
+# Preset integers are the values LunarisDolby writes to GEQ_BAND_GAINS.
+PRESETS = {
+    "flat": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "rock": [90, 54, 18, -18, -54, -36, -18, -12, -6, -30, -54, -30, -6, -30, -54, -24, 6, 48, 90, 90],
+    "jazz": [12, 12, 12, 12, 12, 0, -12, -12, -12, -36, -60, -30, 0, 6, 12, 12, 12, 12, 12, 12],
+    "pop": [-20, -2, 17, -38, -92, -44, 5, 17, 29, 29, 29, 23, 17, -14, -44, -14, 17, 23, 29, 29],
+    "classical": [-48, -48, -48, -48, -48, -48, -48, -42, -36, -6, 24, 0, -24, 36, 96, 48, 0, 48, 96, 96],
+    "hiphop": [78, 42, 6, -30, -66, -36, -6, -6, -6, -36, -66, -36, -6, 0, 6, 6, 6, 30, 54, 54],
+    "blues": [42, 42, 42, -54, -150, -102, -54, 6, 66, 42, 18, 6, -6, 6, 18, 6, -6, 18, 42, 42],
+    "electronic": [75, 51, 27, 3, -21, -9, 3, -3, -9, -39, -69, -39, -9, -3, 3, 3, 3, 3, 3, 3],
+    "metal": [60, 36, 12, 12, 12, -6, -24, -18, -12, -48, -84, -36, 12, 12, 12, 12, 12, 12, 12, 12],
+    "acoustic": [50, 45, 40, 35, 15, 10, 15, 15, 20, 30, 35, 40, 37, 30, 30, 30, 25, 20, 15, 15],
+    "bass": [100, 88, 85, 65, 25, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "beats": [-55, -50, -45, -42, -35, -30, -19, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "clear": [35, 55, 65, 95, 80, 65, 35, 25, 13, 50, 70, 90, 100, 110, 90, 85, 75, 65, 55, 45],
+    "deep": [120, 80, 0, -67, -120, -90, -35, -35, -61, 0, -30, -50, 0, 12, 30, 25, 20, 15, 10, 5],
+    "dubstep": [120, 100, 5, -10, -30, -50, -50, -48, -45, -25, -10, 0, -25, -25, 0, 0, 0, 0, 0, 0],
+    "hardstyle": [61, 70, 120, 61, -50, -120, -25, 30, 65, 0, -22, -45, -61, -92, -100, -95, -90, -85, -80, -75],
+    "movie": [30, 30, 61, 85, 90, 70, 61, 61, 50, 80, 35, 35, 80, 100, 80, 75, 70, 65, 60, 55],
+    "rb": [30, 30, 70, 61, 45, 15, -15, -20, -15, 20, 25, 30, 35, 38, 40, 38, 35, 32, 30, 28],
+    "vocal": [-15, -20, -30, -30, -5, 15, 35, 35, 35, 30, 20, 15, 0, 0, -15, -12, -10, -8, -6, -4],
+}
+
+# Profile ids match dax-default.xml and LunarisDolby's dolby_profile_values:
+# 0 Dynamic, 1 Movie, 2 Music, 8 Game, 3 Voice.
+PROFILES = {
+    "dynamic": {
+        "label": "Dynamic",
+        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 48, "surround": 0},
+        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+    },
+    "movie": {
+        "label": "Movie",
+        "speaker": {"dialog": 7, "dialog_on": True, "bass": True, "volmax": 128, "surround": 96},
+        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+    },
+    "music": {
+        "label": "Music",
+        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 64, "surround": 0},
+        "headphone": {"dialog": 4, "dialog_on": False, "bass": False, "volmax": 32, "surround": 0},
+        "other": {"dialog": 4, "dialog_on": False, "bass": False, "volmax": 32, "surround": 0},
+    },
+    "game": {
+        "label": "Game",
+        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 128, "surround": 96},
+        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 64, "surround": 0},
+        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+    },
+    "voice": {
+        "label": "Voice",
+        "speaker": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "headphone": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "other": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+    },
+}
+ORDER = ["dynamic", "movie", "music", "game", "voice"]
+
+# Device tuning from dax-default.xml. The speaker high-pass and limiter
+# ceiling are the local clip guard, not XML coefficients.
+#
+# volmax-boost is 1/16 dB into Dolby's multiband regulator. Here it is
+# input gain on one broadband limiter. Movie and Game are 128 units,
+# +8 dB, and that much gain reduction crackles. On speakers the same
+# 128 units is 3 dB; quieter profiles keep the same ratio.
+SPEAKER_VOLMAX_UNITS = 128.0
+SPEAKER_VOLMAX_MAX_DB = 3.0
+SPEAKER_LIMIT_RELEASE = 0.20
+ENDPOINTS = {
+    "speaker": {"bass_db": 44 / 16, "bass_freq": 264.0, "highpass": 100.0, "limit": -9.0, "optimizer": True},
+    "headphone": {"bass_db": 96 / 16, "bass_freq": 160.0, "highpass": 20.0, "limit": -1.0, "optimizer": False},
+    "other": {"bass_db": 192 / 16, "bass_freq": 200.0, "highpass": 20.0, "limit": -1.0, "optimizer": False},
+}
+
+SPEAKER_SINK = "alsa_output.platform-sound.HiFi__Speaker__sink"
+HEADPHONE_SINK = "alsa_output.platform-sound.HiFi__Headphones__sink"
+
+
+def clamp_units(value):
+    return max(-GEQ_MAX_UNITS, min(GEQ_MAX_UNITS, int(value)))
+
+
+def volmax_db(endpoint, units, enabled):
+    if not enabled:
+        return 0.0
+    if endpoint == "speaker":
+        return SPEAKER_VOLMAX_MAX_DB * units / SPEAKER_VOLMAX_UNITS
+    return units / 16.0
+
+
+def geq_gains(preset, bass_level, bass_curve, mid_level, treble_level):
+    """LunarisDolby graphic EQ, bass curve, mid and treble, in dB."""
+    gains = list(PRESETS[preset])
+    if bass_level:
+        weights = BASS_CURVES[bass_curve]
+        base = int(bass_level * 1.4)
+        for index, weight in enumerate(weights):
+            gains[index] = clamp_units(gains[index] + int(base * weight))
+    if mid_level:
+        add = int(mid_level * 1.3)
+        for index in range(5, 14):
+            gains[index] = clamp_units(gains[index] + add)
+    if treble_level:
+        add = int(treble_level * 1.5)
+        for index in range(14, 20):
+            gains[index] = clamp_units(gains[index] + add)
+    return [value / 16.0 for value in gains]
+
+
+def default_state():
+    return {
+        "enabled": True,
+        "profile": "dynamic",
+        "endpoint": "speaker",
+        "preset": "flat",
+        "bass_level": 0,
+        "bass_curve": 0,
+        "mid_level": 0,
+        "treble_level": 0,
+    }
+
+
+def load_state():
+    state = default_state()
+    try:
+        data = json.loads(STATE.read_text())
+    except (OSError, json.JSONDecodeError):
+        data = {}
+    state.update({key: data[key] for key in state if key in data})
+    if state["profile"] not in PROFILES:
+        state["profile"] = "dynamic"
+    if state["endpoint"] not in ENDPOINTS:
+        state["endpoint"] = "speaker"
+    if state["preset"] not in PRESETS:
+        state["preset"] = "flat"
+    state["bass_curve"] = int(state["bass_curve"])
+    if state["bass_curve"] not in (0, 1, 2):
+        state["bass_curve"] = 0
+    for key in ("bass_level", "mid_level", "treble_level"):
+        state[key] = max(0, min(100, int(state[key])))
+    state["enabled"] = bool(state["enabled"])
+    return state
+
+
+def save_state(state):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    STATE.write_text(json.dumps(state, indent=2) + "\n")
+
+
+def chain_targets(state):
+    spec = PROFILES[state["profile"]][state["endpoint"]]
+    tune = ENDPOINTS[state["endpoint"]]
+    enabled = bool(state["enabled"])
+    dialog = spec["dialog"] * DIALOG_DB_PER_STEP if spec["dialog_on"] else 0.0
+    width = 1.0 + spec["surround"] / SURROUND_FULL_SCALE
+    # Speakers clip above this even with the effect mixed out: the +6 dB
+    # DSP gain and the driver high-pass are not part of the Dolby curve.
+    guard = state["endpoint"] == "speaker"
+    return {
+        "hp": tune["highpass"] if enabled or guard else 20.0,
+        "bass_freq": tune["bass_freq"],
+        "bass": tune["bass_db"] if enabled and spec["bass"] else 0.0,
+        "dialog": dialog if enabled else 0.0,
+        "opt": 1.0 if enabled and tune["optimizer"] else 0.0,
+        "width": width if enabled else 1.0,
+        "loud": volmax_db(state["endpoint"], spec["volmax"], enabled),
+        "limit": tune["limit"] if enabled or guard else 0.0,
+        "release": SPEAKER_LIMIT_RELEASE if guard else 0.05,
+        "mix": 1.0 if enabled else 0.0,
+    }
+
+
+def width_gains(width):
+    # L' = L*(0.5+0.5w) + R*(0.5-0.5w), and the swap for R'.
+    half = 0.5 * width
+    return 0.5 + half, 0.5 - half
+
+
+def params_from(live):
+    wet = math.sin(live["mix"] * math.pi / 2.0)
+    dry = math.cos(live["mix"] * math.pi / 2.0)
+    left, right = width_gains(live["width"])
+    bypass = 1.0 - live["opt"]
+    return {
+        "hpL:Freq": live["hp"],
+        "hpR:Freq": live["hp"],
+        "bassL:Freq": live["bass_freq"],
+        "bassR:Freq": live["bass_freq"],
+        "bassL:Gain": live["bass"],
+        "bassR:Gain": live["bass"],
+        "dlgL:Gain": live["dialog"],
+        "dlgR:Gain": live["dialog"],
+        "optL:Gain 1": live["opt"],
+        "optL:Gain 2": bypass,
+        "optR:Gain 1": live["opt"],
+        "optR:Gain 2": bypass,
+        "widL:Gain 1": left,
+        "widL:Gain 2": right,
+        "widR:Gain 1": right,
+        "widR:Gain 2": left,
+        "mixL:Gain 1": wet,
+        "mixL:Gain 2": dry,
+        "mixR:Gain 1": wet,
+        "mixR:Gain 2": dry,
+        "lim:Input gain (dB)": live["loud"],
+        "lim:Limit (dB)": live["limit"],
+        "lim:Release time (s)": live["release"],
+    }
+
+
+def geq_band_params(state):
+    """Live Gain controls for the graphic-EQ peaking bands."""
+    gains = geq_gains(
+        state["preset"], state["bass_level"], state["bass_curve"],
+        state["mid_level"], state["treble_level"],
+    )
+    params = {}
+    for index, gain in enumerate(gains, start=1):
+        params[f"g{index:02d}L:Gain"] = gain
+        params[f"g{index:02d}R:Gain"] = gain
+    return params
+
+
+def geq_graph(state):
+    """Stereo peaking bands. Freq and Q stay put; Gain is a live control."""
+    gains = geq_gains(
+        state["preset"], state["bass_level"], state["bass_curve"],
+        state["mid_level"], state["treble_level"],
+    )
+    nodes = []
+    links = []
+    prev_l, prev_r = "dlgL:Out", "dlgR:Out"
+    for index, ((freq, q, _units), gain) in enumerate(zip(OPTIMIZER, gains), start=1):
+        name_l = f"g{index:02d}L"
+        name_r = f"g{index:02d}R"
+        for name in (name_l, name_r):
+            nodes.append(
+                "{\n"
+                f"            type = builtin name = {name} label = bq_peaking\n"
+                f'            control = {{ "Freq" = {freq:.2f} "Q" = {q:.2f} "Gain" = {gain:.3f} }}\n'
+                "          }"
+            )
+        links.append(f'{{ output = "{prev_l}" input = "{name_l}:In" }}')
+        links.append(f'{{ output = "{prev_r}" input = "{name_r}:In" }}')
+        prev_l, prev_r = f"{name_l}:Out", f"{name_r}:Out"
+    return "\n          ".join(nodes), "\n          ".join(links), prev_l, prev_r
+
+
+def render(state):
+    live = chain_targets(state)
+    params = params_from(live)
+    geq_nodes, geq_links, geq_l, geq_r = geq_graph(state)
+    opt_filters = "\n                ".join(
+        f"{{ type = bq_peaking freq = {freq:.1f} q = {q:.2f} gain = {units / 16.0:.3f} }}"
+        for freq, q, units in OPTIMIZER
+    )
+    return f"""# Generated by lapis-dolby. One smart filter follows the default sink.
+wireplumber.profiles = {{
+  main = {{
+    filter.sink.lapis-dolby = required
+  }}
+}}
+
+wireplumber.components = [
+  {{
+    name = libpipewire-module-filter-chain, type = pw-module-client
+    arguments = {{
+      node.description = "Dolby"
+      media.name = "Dolby"
+      filter.graph = {{
+        nodes = [
+          {{ type = builtin name = tapL label = copy }}
+          {{ type = builtin name = tapR label = copy }}
+          {{
+            type = builtin name = hpL label = bq_highpass
+            control = {{ "Freq" = {params["hpL:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hpR label = bq_highpass
+            control = {{ "Freq" = {params["hpR:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = bassL label = bq_lowshelf
+            control = {{ "Freq" = {params["bassL:Freq"]:.2f} "Q" = 0.707 "Gain" = {params["bassL:Gain"]:.3f} }}
+          }}
+          {{
+            type = builtin name = bassR label = bq_lowshelf
+            control = {{ "Freq" = {params["bassR:Freq"]:.2f} "Q" = 0.707 "Gain" = {params["bassR:Gain"]:.3f} }}
+          }}
+          {{
+            type = builtin name = dlgL label = bq_peaking
+            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.1f} "Gain" = {params["dlgL:Gain"]:.3f} }}
+          }}
+          {{
+            type = builtin name = dlgR label = bq_peaking
+            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.1f} "Gain" = {params["dlgR:Gain"]:.3f} }}
+          }}
+          {geq_nodes}
+          {{
+            type = builtin name = tone label = param_eq
+            config = {{
+              filters = [
+                {opt_filters}
+              ]
+            }}
+          }}
+          {{
+            type = builtin name = optL label = mixer
+            control = {{ "Gain 1" = {params["optL:Gain 1"]:.4f} "Gain 2" = {params["optL:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = optR label = mixer
+            control = {{ "Gain 1" = {params["optR:Gain 1"]:.4f} "Gain 2" = {params["optR:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = widL label = mixer
+            control = {{ "Gain 1" = {params["widL:Gain 1"]:.4f} "Gain 2" = {params["widL:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = widR label = mixer
+            control = {{ "Gain 1" = {params["widR:Gain 1"]:.4f} "Gain 2" = {params["widR:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = mixL label = mixer
+            control = {{ "Gain 1" = {params["mixL:Gain 1"]:.4f} "Gain 2" = {params["mixL:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = mixR label = mixer
+            control = {{ "Gain 1" = {params["mixR:Gain 1"]:.4f} "Gain 2" = {params["mixR:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = ladspa
+            name = lim
+            plugin = fast_lookahead_limiter_1913
+            label = fastLookaheadLimiter
+            control = {{
+              "Input gain (dB)" = {params["lim:Input gain (dB)"]:.2f}
+              "Limit (dB)" = {params["lim:Limit (dB)"]:.2f}
+              "Release time (s)" = {params["lim:Release time (s)"]:.2f}
+            }}
+          }}
+        ]
+        links = [
+          {{ output = "tapL:Out" input = "hpL:In" }}
+          {{ output = "tapR:Out" input = "hpR:In" }}
+          {{ output = "hpL:Out" input = "bassL:In" }}
+          {{ output = "hpR:Out" input = "bassR:In" }}
+          {{ output = "bassL:Out" input = "dlgL:In" }}
+          {{ output = "bassR:Out" input = "dlgR:In" }}
+          {geq_links}
+          {{ output = "{geq_l}" input = "tone:In 1" }}
+          {{ output = "{geq_r}" input = "tone:In 2" }}
+          {{ output = "tone:Out 1" input = "optL:In 1" }}
+          {{ output = "{geq_l}" input = "optL:In 2" }}
+          {{ output = "tone:Out 2" input = "optR:In 1" }}
+          {{ output = "{geq_r}" input = "optR:In 2" }}
+          {{ output = "optL:Out" input = "widL:In 1" }}
+          {{ output = "optR:Out" input = "widL:In 2" }}
+          {{ output = "optL:Out" input = "widR:In 1" }}
+          {{ output = "optR:Out" input = "widR:In 2" }}
+          {{ output = "widL:Out" input = "mixL:In 1" }}
+          {{ output = "widR:Out" input = "mixR:In 1" }}
+          {{ output = "hpL:Out" input = "mixL:In 2" }}
+          {{ output = "hpR:Out" input = "mixR:In 2" }}
+          {{ output = "mixL:Out" input = "lim:Input 1" }}
+          {{ output = "mixR:Out" input = "lim:Input 2" }}
+        ]
+        inputs = [ "tapL:In" "tapR:In" ]
+        outputs = [ "lim:Output 1" "lim:Output 2" ]
+      }}
+      audio.channels = 2
+      audio.position = [ FL, FR ]
+      capture.props = {{
+        node.name = "{SINK}"
+        media.class = "Audio/Sink"
+        filter.smart = true
+        filter.smart.name = "filter.sink.lapis-dolby"
+      }}
+      playback.props = {{
+        node.name = "effect_input.lapis-dolby"
+        node.passive = true
+        media.role = "DSP"
+      }}
+    }}
+    provides = filter.sink.lapis-dolby
+    requires = [ support.client-context ]
+  }}
+]
+"""
+
+
+def write_conf(state):
+    CONF.parent.mkdir(parents=True, exist_ok=True)
+    text = render(state)
+    if not CONF.exists() or CONF.read_text() != text:
+        CONF.write_text(text)
+        return True
+    return False
+
+
+def retire_old_graphs():
+    if OLD_SPEAKER.exists():
+        held = OLD_SPEAKER.with_name("lapis-speaker-dsp.conf.held")
+        OLD_SPEAKER.replace(held)
+    test = CONF.with_name("lapis-dolby-test.conf")
+    if test.exists():
+        test.unlink()
+
+
+def find_node():
+    try:
+        raw = subprocess.check_output(["pw-dump"], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    for obj in json.loads(raw):
+        props = (obj.get("info") or {}).get("props") or {}
+        if props.get("node.name") == SINK:
+            return obj.get("id")
+    return None
+
+
+def has_controls(node):
+    try:
+        out = subprocess.check_output(
+            ["pw-cli", "enum-params", str(node), "Props"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    return "bassL:Gain" in out and "mixL:Gain 1" in out and "g01L:Gain" in out and "g20R:Gain" in out
+
+
+def set_props(node, values):
+    parts = " ".join(f'"{key}" {value:.4f}' for key, value in values.items())
+    subprocess.run(
+        ["pw-cli", "set-param", str(node), "Props", "{ params = [ " + parts + " ] }"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def push_params(node, live):
+    set_props(node, params_from(live))
+
+
+def push_geq(node, state):
+    # One call per channel keeps the pod small. Both carry the same gains.
+    bands = geq_band_params(state)
+    set_props(node, {key: value for key, value in bands.items() if key.endswith("L:Gain")})
+    set_props(node, {key: value for key, value in bands.items() if key.endswith("R:Gain")})
+
+
+def restart_audio():
+    subprocess.run(["systemctl", "--user", "restart", "wireplumber"], check=True)
+
+
+def wait_node():
+    for _ in range(20):
+        node = find_node()
+        if node is not None and has_controls(node):
+            return node
+        time.sleep(0.25)
+    return None
+
+
+def reload_graph(state):
+    """Load the filter when the node is absent.
+
+    Preset, profile, tone and on/off do not call this once g01L:Gain is
+    on the running node. Those are set-param updates.
+    """
+    restart_audio()
+    node = wait_node()
+    if node is None:
+        raise RuntimeError("Dolby graph did not load")
+    push_params(node, chain_targets(state))
+    push_geq(node, state)
+    return node
+
+
+def approach(live, target):
+    nxt = {}
+    done = True
+    for key, dest in target.items():
+        cur = live.get(key, dest)
+        step = cur + (dest - cur) * 0.45
+        tol = 0.4 if key in ("hp", "bass_freq") else 0.02
+        if abs(dest - step) <= tol:
+            step = dest
+        else:
+            done = False
+        nxt[key] = step
+    return nxt, done
+
+
+def fade(node, start, target):
+    live = dict(start)
+    for _ in range(16):
+        live, done = approach(live, target)
+        push_params(node, live)
+        if done:
+            return
+        time.sleep(0.03)
+    push_params(node, target)
+
+
+def apply_state(state, previous=None):
+    # The conf is what the next WirePlumber start loads. The running filter
+    # takes profile, preset, tone and on/off through its control ports.
+    write_conf(state)
+    retire_old_graphs()
+    save_state(state)
+    node = find_node()
+    if node is None or not has_controls(node):
+        return reload_graph(state)
+    target = chain_targets(state)
+    if previous is None:
+        push_params(node, target)
+    else:
+        fade(node, previous, target)
+    push_geq(node, state)
+    return node
+
+
+def default_sink_name():
+    try:
+        name = subprocess.check_output(["pactl", "get-default-sink"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    return name
+
+
+def endpoint_for(name):
+    if not name or name == SINK or name.startswith("effect_"):
+        return None
+    lowered = name.lower()
+    if name == SPEAKER_SINK or "speaker" in lowered:
+        return "speaker"
+    if name == HEADPHONE_SINK or "headphone" in lowered or "headset" in lowered:
+        return "headphone"
+    return "other"
+
+
+def read_param(node, key):
+    try:
+        out = subprocess.check_output(
+            ["pw-cli", "enum-params", str(node), "Props"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    lines = out.splitlines()
+    needle = f'"{key}"'
+    for index, line in enumerate(lines):
+        if "String" not in line or needle not in line:
+            continue
+        for nxt in lines[index + 1:index + 3]:
+            if "Float" in nxt:
+                try:
+                    return float(nxt.split()[-1])
+                except ValueError:
+                    return None
+    return None
+
+
+def playback_target():
+    try:
+        lines = subprocess.check_output(
+            ["pw-link", "-l"], text=True, stderr=subprocess.DEVNULL
+        ).splitlines()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+    for index, line in enumerate(lines):
+        if not line.startswith("effect_input.lapis-dolby:output_FL"):
+            continue
+        if index + 1 < len(lines) and "|->" in lines[index + 1]:
+            return lines[index + 1].split("|->", 1)[1].strip().split(":")[0]
+    return ""
+
+
+def print_status(state):
+    node = find_node()
+    print("on" if state["enabled"] else "off")
+    print(f"profile={state['profile']}")
+    print(f"endpoint={state['endpoint']}")
+    print(f"preset={state['preset']}")
+    print(f"bass_level={state['bass_level']}")
+    print(f"mid_level={state['mid_level']}")
+    print(f"treble_level={state['treble_level']}")
+    print(f"node={node if node is not None else ''}")
+    print(f"default={default_sink_name()}")
+    print(f"playback={playback_target()}")
+    if node is not None:
+        wet = read_param(node, "mixL:Gain 1")
+        bass = read_param(node, "bassL:Gain")
+        loud = read_param(node, "lim:Input gain (dB)")
+        print(f"mix={wet if wet is not None else ''}")
+        print(f"bass={bass if bass is not None else ''}")
+        print(f"volmax={loud if loud is not None else ''}")
+
+
+def follow():
+    last = None
+    while True:
+        try:
+            endpoint = endpoint_for(default_sink_name())
+            state = load_state()
+            if endpoint and endpoint != state["endpoint"]:
+                previous = chain_targets(state)
+                state["endpoint"] = endpoint
+                apply_state(state, previous=previous)
+                last = endpoint
+            elif endpoint != last:
+                node = find_node()
+                if node is not None and has_controls(node):
+                    push_params(node, chain_targets(state))
+                last = endpoint
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+            print(f"lapis-dolby: {exc}", file=sys.stderr)
+        time.sleep(2)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Yoga Tab Plus Dolby filter")
+    sub = parser.add_subparsers(dest="cmd")
+    sub.add_parser("status")
+    sub.add_parser("on")
+    sub.add_parser("off")
+    sub.add_parser("toggle")
+    sub.add_parser("apply")
+    sub.add_parser("follow")
+    profile = sub.add_parser("profile")
+    profile.add_argument("name", choices=ORDER)
+    geq = sub.add_parser("geq")
+    geq.add_argument("name", choices=sorted(PRESETS))
+    tone = sub.add_parser("tone")
+    tone.add_argument("band", choices=["bass", "mid", "treble", "curve"])
+    tone.add_argument("value", type=int)
+    args = parser.parse_args()
+    cmd = args.cmd or "status"
+    state = load_state()
+
+    if cmd == "status":
+        print_status(state)
+        return 0
+    if cmd == "follow":
+        follow()
+        return 0
+
+    previous = chain_targets(state)
+    if cmd == "on":
+        state["enabled"] = True
+    elif cmd == "off":
+        state["enabled"] = False
+    elif cmd == "toggle":
+        state["enabled"] = not state["enabled"]
+    elif cmd == "profile":
+        state["profile"] = args.name
+    elif cmd == "geq":
+        state["preset"] = args.name
+    elif cmd == "tone":
+        if args.band == "curve":
+            if args.value not in (0, 1, 2):
+                parser.error("curve is 0, 1 or 2")
+            state["bass_curve"] = args.value
+        else:
+            if not 0 <= args.value <= 100:
+                parser.error("level is 0..100")
+            state[f"{args.band}_level"] = args.value
+    elif cmd == "apply":
+        detected = endpoint_for(default_sink_name())
+        if detected:
+            state["endpoint"] = detected
+
+    try:
+        apply_state(state, previous=previous)
+    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+        print(f"lapis-dolby: {exc}", file=sys.stderr)
+        return 1
+    if cmd != "apply":
+        print("on" if state["enabled"] else "off")
+    else:
+        print_status(state)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
