@@ -1,10 +1,12 @@
 [Unit]
 Description=TB520FU ADB over the USB NCM gadget
-# Debian's adbd sets auth_required = false, so a connected host gets a root
-# shell. The image enables this unit.
+# Debian's adbd forces auth_required = false, and this unit runs it as root.
+# A keys file is not checked. The daemon stays stopped until an admin creates
+# /etc/lapis/adbd-allow. USB networking is lapis-usb-gadget and does not need this.
 After=sys-kernel-config.mount systemd-modules-load.service systemd-udevd.service local-fs.target lapis-usb-gadget.service
 Requires=sys-kernel-config.mount lapis-usb-gadget.service
 ConditionPathExists=/usr/bin/adbd
+ConditionPathExists=/etc/lapis/adbd-allow
 ConditionPathExistsGlob=/sys/class/udc/*
 ConditionPathExists=/sys/kernel/config/usb_gadget/g1
 
