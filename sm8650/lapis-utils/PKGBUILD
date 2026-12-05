@@ -1,12 +1,14 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=18
-pkgdesc='Slot, charge, flashlight, factory MAC, Android auto-brightness, and clock tools for the Lenovo Yoga Tab Plus'
+pkgrel=24
+pkgdesc='Slot, charge, flashlight, pen settings, Dolby filter and settings, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
 depends=(
   'python'
   'python-gobject'
+  'gtk4'
+  'libadwaita'
   'iproute2'
   'bluez-utils'
   'util-linux'
@@ -14,6 +16,8 @@ depends=(
   'glib2'
   'networkmanager'
   'lapis-sensor-proxy'
+  'wireplumber'
+  'swh-plugins'
 )
 # qbootctl -s moves the active flag without the partition type GUIDs and leaves
 # this tablet stuck in fastboot. lapis-slot marks the slot itself, so an
@@ -42,8 +46,25 @@ source=(
   'torch-extension.js'
   'torch-metadata.json'
   'mark-boot-successful.service'
+  'lapis-pen-button'
+  'lapis-pen-button.service'
+  '99-lapis-pen-touch.rules'
+  'pen-extension.js'
+  'pen-metadata.json'
+  'lapis-pen-settings'
+  'page.lapis.Pen.desktop'
+  'lapis-dolby'
+  'lapis-dolby.service'
+  'dolby-extension.js'
+  'dolby-metadata.json'
+  'lapis-dolby-settings'
+  'page.lapis.Dolby.desktop'
+  'lapis-qdcm'
+  'lapis-qdcm.service'
+  'qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json'
+  'qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -89,10 +110,39 @@ package() {
     "$pkgdir/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf"
   install -Dm644 org.lapis.flashlight.policy \
     "$pkgdir/usr/share/polkit-1/actions/org.lapis.flashlight.policy"
+  install -Dm755 lapis-pen-button "$pkgdir/usr/bin/lapis-pen-button"
+  install -Dm644 lapis-pen-button.service \
+    "$pkgdir/usr/lib/systemd/system/lapis-pen-button.service"
+  install -Dm644 99-lapis-pen-touch.rules \
+    "$pkgdir/usr/lib/udev/rules.d/99-lapis-pen-touch.rules"
   install -Dm644 torch-extension.js \
     "$pkgdir/usr/share/gnome-shell/extensions/torch@lapis/extension.js"
   install -Dm644 torch-metadata.json \
     "$pkgdir/usr/share/gnome-shell/extensions/torch@lapis/metadata.json"
+  install -Dm644 pen-extension.js \
+    "$pkgdir/usr/share/gnome-shell/extensions/pen@lapis/extension.js"
+  install -Dm644 pen-metadata.json \
+    "$pkgdir/usr/share/gnome-shell/extensions/pen@lapis/metadata.json"
+  install -Dm755 lapis-pen-settings "$pkgdir/usr/bin/lapis-pen-settings"
+  install -Dm644 page.lapis.Pen.desktop \
+    "$pkgdir/usr/share/applications/page.lapis.Pen.desktop"
+  install -Dm755 lapis-dolby "$pkgdir/usr/bin/lapis-dolby"
+  install -Dm644 lapis-dolby.service \
+    "$pkgdir/usr/lib/systemd/user/lapis-dolby.service"
+  install -Dm644 dolby-extension.js \
+    "$pkgdir/usr/share/gnome-shell/extensions/dolby@lapis/extension.js"
+  install -Dm644 dolby-metadata.json \
+    "$pkgdir/usr/share/gnome-shell/extensions/dolby@lapis/metadata.json"
+  install -Dm755 lapis-dolby-settings "$pkgdir/usr/bin/lapis-dolby-settings"
+  install -Dm755 lapis-qdcm "$pkgdir/usr/bin/lapis-qdcm"
+  install -Dm644 lapis-qdcm.service \
+    "$pkgdir/usr/lib/systemd/user/lapis-qdcm.service"
+  install -Dm644 qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json \
+    "$pkgdir/usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json"
+  install -Dm644 qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json \
+    "$pkgdir/usr/share/qdcm/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json"
+  install -Dm644 page.lapis.Dolby.desktop \
+    "$pkgdir/usr/share/applications/page.lapis.Dolby.desktop"
   install -d "$pkgdir/usr/lib/systemd/system/local-fs.target.wants" \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" \
     "$pkgdir/usr/lib/systemd/system/sysinit.target.wants" \
@@ -111,4 +161,9 @@ package() {
     "$pkgdir/usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service"
   ln -s ../lapis-clock-save.service \
     "$pkgdir/usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service"
+  ln -s ../lapis-pen-button.service \
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service"
+  install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../lapis-dolby.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service"
 }
