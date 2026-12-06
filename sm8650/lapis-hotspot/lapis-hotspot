@@ -221,11 +221,20 @@ pid_alive()
 
 write_hostapd_config()
 {
-	local hw_mode=g
-	if (( frequency >= 5000 )); then
+	local hw_mode=g key_mgmt=WPA-PSK band_lines=
+	if (( frequency >= 5955 )); then
 		hw_mode=a
+		# 6 GHz rejects WPA2-PSK. SAE is WPA3; hostapd still marks RSN as wpa=2.
+		key_mgmt=SAE
+		band_lines=$'ieee80211w=2\nsae_pwe=2\nieee80211ax=1\nop_class=131'
+	elif (( frequency >= 5000 )); then
+		hw_mode=a
+		band_lines='ieee80211ac=1'
 	fi
-	cat >"$hostapd_conf" <<EOF
+	rm -f -- "$hostapd_conf"
+	(
+		umask 077
+		cat >"$hostapd_conf" <<EOF
 ctrl_interface=/run/hostapd
 interface=$ap_interface
 driver=nl80211
@@ -239,15 +248,11 @@ wmm_enabled=1
 auth_algs=1
 wpa=2
 wpa_passphrase=$HOTSPOT_PASSPHRASE
-wpa_key_mgmt=WPA-PSK
+wpa_key_mgmt=$key_mgmt
 rsn_pairwise=CCMP
+$band_lines
 EOF
-	if (( frequency >= 5955 )); then
-		printf '%s\n' 'ieee80211ax=1' 'op_class=131' >>"$hostapd_conf"
-	elif (( frequency >= 5000 )); then
-		printf '%s\n' 'ieee80211ac=1' >>"$hostapd_conf"
-	fi
-	chmod 0600 "$hostapd_conf"
+	)
 }
 
 write_dnsmasq_config()

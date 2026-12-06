@@ -78,7 +78,7 @@ class TorchIndicator extends QuickSettings.SystemIndicator {
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
             proc.communicate_utf8_async(null, null, (source, result) => {
                 try {
-                    const [, stderr] = source.communicate_utf8_finish(result);
+                    const [, , stderr] = source.communicate_utf8_finish(result);
                     if (!source.get_successful())
                         log(`torch: ${stderr}`);
                 } catch (e) {

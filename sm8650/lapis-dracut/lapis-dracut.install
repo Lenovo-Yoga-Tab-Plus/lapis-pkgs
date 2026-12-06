@@ -1,6 +1,10 @@
 refresh_initramfs() {
-  if [ -x /usr/local/bin/lapis-refresh-initramfs ]; then
-    /usr/local/bin/lapis-refresh-initramfs >/dev/null 2>&1 || true
+  if [ -e /usr/local/bin/lapis-refresh-initramfs ] && \
+     [ ! -L /usr/local/bin/lapis-refresh-initramfs ]; then
+    rm -f /usr/local/bin/lapis-refresh-initramfs
+  fi
+  if [ -x /usr/bin/lapis-refresh-initramfs ]; then
+    /usr/bin/lapis-refresh-initramfs >/dev/null 2>&1 || true
   fi
 }
 

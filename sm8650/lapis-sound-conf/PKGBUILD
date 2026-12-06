@@ -5,7 +5,7 @@ pkgdesc='Speaker, microphone, and topology configuration for the Lenovo Yoga Tab
 arch=('any')
 license=('MIT')
 depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber' 'swh-plugins'
-         'python' 'gtk4' 'libadwaita')
+         'python' 'python-gobject' 'gtk4' 'libadwaita')
 source=('lapis-audio.conf' 'lapis-speaker' 'lapis-speaker.desktop'
         'Lenovo-TB520FU-tplg.bin')
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')

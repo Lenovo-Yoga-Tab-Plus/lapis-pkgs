@@ -158,12 +158,14 @@ class AutoBright:
         self.sessions = None
         self.slider_quiet_until = 0.0
         self.proxy = None
+        self._sensor_owner = None
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         self.proxy = Gio.DBusProxy.new_sync(
             bus, Gio.DBusProxyFlags.NONE, None,
             SENSOR, SENSOR_PATH, SENSOR, None)
-        self.proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
-        print("claimed the light sensor", flush=True)
+        self._sensor_owner = self.proxy.get_name_owner()
+        self.proxy.connect("notify::g-name-owner", self._on_sensor_owner)
+        self._claim_light()
 
     def load_offset(self):
         try:
@@ -185,6 +187,40 @@ class AutoBright:
 
     def read_fraction(self):
         return self.read_pwm() / self.max_brightness
+
+    def _claim_light(self):
+        if self.proxy is None:
+            return
+        try:
+            self.proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
+            print("claimed the light sensor", flush=True)
+        except GLib.Error as exc:
+            print(f"light sensor claim failed: {exc}", flush=True)
+
+    def _on_sensor_owner(self, proxy, _pspec):
+        owner = proxy.get_name_owner()
+        restarted = bool(owner) and owner != self._sensor_owner
+        self._sensor_owner = owner
+        self.live_lux = None
+        if restarted:
+            self._claim_light()
+
+    def panel_blanked(self):
+        """DPMS blank is not a slider parked at 0."""
+        try:
+            with open(f"{BACKLIGHT}/bl_power") as handle:
+                if int(handle.read().strip()) != 0:
+                    return True
+        except (OSError, ValueError):
+            pass
+        try:
+            with open(f"{BACKLIGHT}/actual_brightness") as handle:
+                return int(handle.read().strip()) == 0
+        except (OSError, ValueError):
+            try:
+                return self.read_pwm() == 0
+            except (OSError, ValueError):
+                return False
 
     def write_pwm(self, pwm):
         pwm = min(self.max_brightness, max(0, int(pwm)))
@@ -315,6 +351,11 @@ class AutoBright:
             self.slider_ready = False
             self.last_tick = now
             return
+        if self.panel_blanked():
+            self.anchor = None
+            self.pending_since = None
+            self.last_tick = now
+            return
         # The cached property can sit at the startup reading. Refresh the
         # live lux a few times a second.
         if self.live_lux is None or now - self.live_lux_at >= 0.5:
@@ -328,6 +369,7 @@ class AutoBright:
                 self.live_lux = float(reply.unpack()[0])
                 self.live_lux_at = now
             except (GLib.Error, TypeError, ValueError):
+                self.live_lux = None
                 self.last_tick = now
                 return
         lux = self.live_lux
@@ -384,13 +426,14 @@ def main():
             print(f"brightness step failed: {exc}", flush=True)
         return True
 
-    def stop(*_args):
+    def stop():
         bright.close()
         loop.quit()
+        return GLib.SOURCE_REMOVE
 
     GLib.timeout_add(TICK_MS, tick)
-    signal.signal(signal.SIGTERM, lambda *_: stop())
-    signal.signal(signal.SIGINT, lambda *_: stop())
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
     try:
         loop.run()
     finally:

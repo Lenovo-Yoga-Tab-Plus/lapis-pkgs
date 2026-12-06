@@ -30,7 +30,10 @@ detect_serial()
 			serial=${BASH_REMATCH[2]}
 		fi
 	fi
-	[[ -n $serial ]] || return 1
+	[[ -n $serial ]] || {
+		echo "androidboot.serialno is not set on /proc/cmdline" >&2
+		return 1
+	}
 	[[ $serial =~ ^[[:graph:]]{1,64}$ ]] || {
 		echo "invalid ADB serial number: $serial" >&2
 		return 1
@@ -85,14 +88,20 @@ rebind_udc()
 		echo "no USB device controller is available" >&2
 		return 1
 	}
+	if [[ -s $gadget_dir/UDC ]]; then
+		local current
+		current=$(<"$gadget_dir/UDC")
+		[[ $current == "$udc" ]] && return 0
+		printf '\n' >"$gadget_dir/UDC"
+	fi
 	printf '%s\n' "$udc" >"$gadget_dir/UDC"
 }
 
 configure()
 {
 	ensure_configfs
-	unbind_udc
 	detect_serial
+	unbind_udc
 	mkdir -p -- "$function_dir" "$mount_point"
 	printf '%s\n' "$serial" >"$gadget_dir/strings/0x409/serialnumber"
 	if [[ ! -e $config_dir/$function_name ]]; then

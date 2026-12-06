@@ -185,8 +185,8 @@ ln -sr "$builddir" %{buildroot}/usr/src/linux
 } > %{_builddir}/devel.files
 
 %posttrans
-if [ -x /usr/local/bin/lapis-refresh-initramfs ]; then
-    if /usr/local/bin/lapis-refresh-initramfs; then
+if [ -x /usr/bin/lapis-refresh-initramfs ]; then
+    if /usr/bin/lapis-refresh-initramfs; then
         exit 0
     fi
 fi
@@ -199,7 +199,7 @@ else
 fi
 if [ -n "$kernver" ] && [ -d "/usr/lib/modules/$kernver" ]; then
     initramfs="/usr/lib/modules/$kernver/initramfs-$kernver.img"
-    dracut --force --no-hostonly --no-kernel \
+    dracut --force --no-hostonly --no-kernel --add plymouth \
         --omit "firmware kernel-modules kernel-modules-extra kernel-network-modules bluetooth crypt systemd-cryptsetup dm lvm mdraid multipath nfs nbd iscsi fcoe fips cifs qemu qemu-net hwdb resume qcom-adsp devicetree-firmware" \
         --kver "$kernver" "$initramfs" || :
     if [ -d /boot ] && [ -f "$initramfs" ]; then

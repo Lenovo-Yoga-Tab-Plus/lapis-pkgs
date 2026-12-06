@@ -11,11 +11,14 @@ depends=(
   'libadwaita'
   'iproute2'
   'bluez-utils'
+  'e2fsprogs'
   'util-linux'
   'systemd'
   'glib2'
   'networkmanager'
   'lapis-sensor-proxy'
+  'pipewire'
+  'libpulse'
   'wireplumber'
   'swh-plugins'
 )
@@ -166,4 +169,6 @@ package() {
   install -d "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
   ln -s ../lapis-dolby.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service"
+  ln -s ../lapis-qdcm.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service"
 }

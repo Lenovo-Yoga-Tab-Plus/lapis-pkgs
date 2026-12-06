@@ -14,15 +14,22 @@ OS_REPO_DIR="$ROOT_DIR/repo/opensuse"
 
 rm -rf "$SITE_DIR"
 mkdir -p "$SITE_DIR/repo"
-cp -r "$REPO_DIR"/. "$SITE_DIR/repo/"
+
+stage_tree() {
+  local src=$1 dest=$2
+  mkdir -p "$dest"
+  cp -a "$src"/. "$dest/"
+  rm -rf "$dest/.build-cache"
+}
+
+stage_tree "$REPO_DIR" "$SITE_DIR/repo"
 
 um_section=""
 ub_section=""
 os_section=""
 
 if [ -d "$UM_REPO_DIR" ] && ls "$UM_REPO_DIR"/*.rpm &>/dev/null; then
-    mkdir -p "$SITE_DIR/repo/ultramarine"
-    cp -r "$UM_REPO_DIR"/. "$SITE_DIR/repo/ultramarine/"
+    stage_tree "$UM_REPO_DIR" "$SITE_DIR/repo/ultramarine"
     um_section=$(cat <<EOF
 
   <h2>Ultramarine / Fedora (dnf)</h2>
@@ -32,8 +39,7 @@ EOF
 fi
 
 if [ -d "$UB_REPO_DIR" ] && ls "$UB_REPO_DIR"/*.deb &>/dev/null; then
-    mkdir -p "$SITE_DIR/repo/ubuntu"
-    cp -r "$UB_REPO_DIR"/. "$SITE_DIR/repo/ubuntu/"
+    stage_tree "$UB_REPO_DIR" "$SITE_DIR/repo/ubuntu"
     ub_section=$(cat <<EOF
 
   <h2>Ubuntu (apt)</h2>
@@ -43,8 +49,7 @@ EOF
 fi
 
 if [ -d "$OS_REPO_DIR" ] && ls "$OS_REPO_DIR"/*.rpm &>/dev/null; then
-    mkdir -p "$SITE_DIR/repo/opensuse"
-    cp -r "$OS_REPO_DIR"/. "$SITE_DIR/repo/opensuse/"
+    stage_tree "$OS_REPO_DIR" "$SITE_DIR/repo/opensuse"
     os_section=$(cat <<EOF
 
   <h2>openSUSE (zypper)</h2>
@@ -72,4 +77,5 @@ cat > "$SITE_DIR/index.html" <<EOF
 </html>
 EOF
 
+find "$SITE_DIR" -depth -type d -name .build-cache -exec rm -rf {} +
 python "$ROOT_DIR/scripts/write_repo_index.py" "$SITE_DIR/repo"

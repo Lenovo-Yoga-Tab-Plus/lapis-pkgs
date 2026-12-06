@@ -20,5 +20,5 @@ package() {
   install -Dm644 lapis.conf \
     "$pkgdir/usr/lib/dracut/dracut.conf.d/10-lapis.conf"
   install -Dm755 lapis-refresh-initramfs \
-    "$pkgdir/usr/local/bin/lapis-refresh-initramfs"
+    "$pkgdir/usr/bin/lapis-refresh-initramfs"
 }

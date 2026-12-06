@@ -36,8 +36,10 @@ when the filter node is missing.
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -243,9 +245,27 @@ def load_state():
     return state
 
 
+def atomic_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def save_state(state):
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps(state, indent=2) + "\n")
+    atomic_write(STATE, json.dumps(state, indent=2) + "\n")
 
 
 def chain_targets(state):
@@ -494,7 +514,7 @@ def write_conf(state):
     CONF.parent.mkdir(parents=True, exist_ok=True)
     text = render(state)
     if not CONF.exists() or CONF.read_text() != text:
-        CONF.write_text(text)
+        atomic_write(CONF, text)
         return True
     return False
 
@@ -709,7 +729,12 @@ def follow():
         try:
             endpoint = endpoint_for(default_sink_name())
             state = load_state()
-            if endpoint and endpoint != state["endpoint"]:
+            if not STATE.exists() or not CONF.exists():
+                if endpoint:
+                    state["endpoint"] = endpoint
+                apply_state(state)
+                last = state["endpoint"]
+            elif endpoint and endpoint != state["endpoint"]:
                 previous = chain_targets(state)
                 state["endpoint"] = endpoint
                 apply_state(state, previous=previous)
@@ -718,6 +743,7 @@ def follow():
                 node = find_node()
                 if node is not None and has_controls(node):
                     push_params(node, chain_targets(state))
+                    push_geq(node, state)
                 last = endpoint
         except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
             print(f"lapis-dolby: {exc}", file=sys.stderr)

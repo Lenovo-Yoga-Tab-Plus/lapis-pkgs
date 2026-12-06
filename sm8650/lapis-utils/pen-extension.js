@@ -57,6 +57,7 @@ class PenFloat extends St.Widget {
         this._moved = false;
         this._penActive = false;
         this._fadeId = 0;
+        this._placeIdle = 0;
 
         this._handle = new St.Button({
             style: `
@@ -267,8 +268,12 @@ class PenFloat extends St.Widget {
             parent.set_child_above_sibling(this._handle, null);
         this._place();
         this._refreshOpacity();
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._place();
+        if (this._placeIdle)
+            GLib.source_remove(this._placeIdle);
+        this._placeIdle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._placeIdle = 0;
+            if (this._open)
+                this._place();
             return GLib.SOURCE_REMOVE;
         });
     }
@@ -324,6 +329,25 @@ class PenFloat extends St.Widget {
             GLib.source_remove(this._fadeId);
             this._fadeId = 0;
         }
+        if (this._placeIdle) {
+            GLib.source_remove(this._placeIdle);
+            this._placeIdle = 0;
+        }
+        this._open = false;
+        if (this._menu.get_parent()) {
+            try {
+                Main.layoutManager.removeChrome(this._menu);
+            } catch (e) {
+                log(`pen: remove menu ${e}`);
+            }
+        }
+        if (this._handle.get_parent()) {
+            try {
+                Main.layoutManager.removeChrome(this._handle);
+            } catch (e) {
+                log(`pen: remove handle ${e}`);
+            }
+        }
         this._menu.destroy();
         this._handle.destroy();
         super.destroy();
@@ -352,6 +376,9 @@ class PenIndicator extends QuickSettings.SystemIndicator {
 
         this._stateKey = '';
         this._bluezError = '';
+        this._bluezPending = false;
+        this._disposed = false;
+        this._cancellable = new Gio.Cancellable();
         this._float = new PenFloat(name => this.action(name));
         this._sync();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
@@ -381,37 +408,51 @@ class PenIndicator extends QuickSettings.SystemIndicator {
     }
 
     _bluez() {
-        let reply;
-        try {
-            reply = Gio.DBus.system.call_sync(
-                'org.bluez',
-                '/',
-                'org.freedesktop.DBus.ObjectManager',
-                'GetManagedObjects',
-                null,
-                new GLib.VariantType('(a{oa{sa{sv}}})'),
-                Gio.DBusCallFlags.NONE,
-                800,
-                null);
-        } catch (e) {
-            const msg = `${e}`;
-            if (msg !== this._bluezError) {
-                this._bluezError = msg;
-                log(`pen: bluez ${msg}`);
-            }
-            return null;
-        }
-        this._bluezError = '';
-        const [objects] = reply.deep_unpack();
-        for (const ifaces of Object.values(objects)) {
-            const dev = ifaces['org.bluez.Device1'];
-            if (!dev || dev.Name !== PEN_NAME || !dev.Connected)
-                continue;
-            const bat = ifaces['org.bluez.Battery1'];
-            const percent = bat && bat.Percentage != null ? Number(bat.Percentage) : null;
-            return {percent, status: '', docked: false};
-        }
-        return null;
+        if (this._bluezPending || this._disposed)
+            return;
+        this._bluezPending = true;
+        this._bluezGen = (this._bluezGen || 0) + 1;
+        const gen = this._bluezGen;
+        Gio.DBus.system.call(
+            'org.bluez',
+            '/',
+            'org.freedesktop.DBus.ObjectManager',
+            'GetManagedObjects',
+            null,
+            new GLib.VariantType('(a{oa{sa{sv}}})'),
+            Gio.DBusCallFlags.NONE,
+            800,
+            this._cancellable,
+            (connection, result) => {
+                this._bluezPending = false;
+                if (this._disposed || gen !== this._bluezGen)
+                    return;
+                try {
+                    const reply = connection.call_finish(result);
+                    this._bluezError = '';
+                    const [objects] = reply.deep_unpack();
+                    for (const ifaces of Object.values(objects)) {
+                        const dev = ifaces['org.bluez.Device1'];
+                        if (!dev || dev.Name !== PEN_NAME || !dev.Connected)
+                            continue;
+                        const bat = ifaces['org.bluez.Battery1'];
+                        const percent = bat && bat.Percentage != null
+                            ? Number(bat.Percentage) : null;
+                        this._show({percent, status: '', docked: false});
+                        return;
+                    }
+                    this._show(null);
+                } catch (e) {
+                    if (e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        return;
+                    const msg = `${e}`;
+                    if (msg !== this._bluezError) {
+                        this._bluezError = msg;
+                        log(`pen: bluez ${msg}`);
+                    }
+                    this._show(null);
+                }
+            });
     }
 
     _sync() {
@@ -421,9 +462,15 @@ class PenIndicator extends QuickSettings.SystemIndicator {
         } catch (e) {
             log(`pen: supply ${e}`);
         }
-        if (!info)
-            info = this._bluez();
+        if (info) {
+            this._bluezGen = (this._bluezGen || 0) + 1;
+            this._show(info);
+            return;
+        }
+        this._bluez();
+    }
 
+    _show(info) {
         const present = info !== null;
         this._icon.visible = present;
         this._toggle.visible = present;
@@ -574,6 +621,8 @@ class PenIndicator extends QuickSettings.SystemIndicator {
     }
 
     destroy() {
+        this._disposed = true;
+        this._cancellable?.cancel();
         if (this._timer) {
             GLib.source_remove(this._timer);
             this._timer = 0;

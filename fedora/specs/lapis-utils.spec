@@ -1,7 +1,7 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        18%{?dist}
-Summary:        Slot, charge, flashlight, MAC, auto-brightness, and clock tools
+Release:        24%{?dist}
+Summary:        Slot, charge, flashlight, pen, Dolby, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 ExclusiveArch:  aarch64
@@ -13,19 +13,30 @@ Obsoletes:      qbootctl <= 999
 
 Requires:       python3
 Requires:       python3-gobject
+Requires:       gtk4
+Requires:       libadwaita
 Requires:       iproute
 Requires:       bluez
+Requires:       e2fsprogs
 Requires:       util-linux
 Requires:       systemd
 Requires:       glib2
 Requires:       NetworkManager
+Requires:       lapis-sensor-proxy
+Requires:       wireplumber
+Requires:       ladspa-swh-plugins
+Requires:       pipewire
+Requires:       pipewire-utils
+Requires:       libpulse
+Requires:       pulseaudio-utils
 
 %global debug_package %{nil}
 
 %description
-Slot, charge, flashlight, factory MAC, Android auto-brightness, and clock
-tools for the Lenovo Yoga Tab Plus (TB520FU). lapis-slot reads the slot
-and marks the booted slot successful. It does not change the active slot.
+Slot, charge, flashlight, pen settings, Dolby filter and settings, factory MAC,
+Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab
+Plus (TB520FU). lapis-slot reads the slot and marks the booted slot successful.
+It does not change the active slot.
 
 %prep
 
@@ -64,16 +75,51 @@ install -Dm644 %{lapis_sourcedir}/lapis-gsd-brightness.conf \
     %{buildroot}/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
 install -Dm644 %{lapis_sourcedir}/org.lapis.flashlight.policy \
     %{buildroot}/usr/share/polkit-1/actions/org.lapis.flashlight.policy
+install -Dm755 %{lapis_sourcedir}/lapis-pen-button \
+    %{buildroot}/usr/bin/lapis-pen-button
+install -Dm644 %{lapis_sourcedir}/lapis-pen-button.service \
+    %{buildroot}/usr/lib/systemd/system/lapis-pen-button.service
+install -Dm644 %{lapis_sourcedir}/99-lapis-pen-touch.rules \
+    %{buildroot}/usr/lib/udev/rules.d/99-lapis-pen-touch.rules
 install -Dm644 %{lapis_sourcedir}/torch-extension.js \
     %{buildroot}/usr/share/gnome-shell/extensions/torch@lapis/extension.js
 install -Dm644 %{lapis_sourcedir}/torch-metadata.json \
     %{buildroot}/usr/share/gnome-shell/extensions/torch@lapis/metadata.json
+install -Dm644 %{lapis_sourcedir}/pen-extension.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/pen@lapis/extension.js
+install -Dm644 %{lapis_sourcedir}/pen-metadata.json \
+    %{buildroot}/usr/share/gnome-shell/extensions/pen@lapis/metadata.json
+install -Dm755 %{lapis_sourcedir}/lapis-pen-settings \
+    %{buildroot}/usr/bin/lapis-pen-settings
+install -Dm644 %{lapis_sourcedir}/page.lapis.Pen.desktop \
+    %{buildroot}/usr/share/applications/page.lapis.Pen.desktop
+install -Dm755 %{lapis_sourcedir}/lapis-dolby \
+    %{buildroot}/usr/bin/lapis-dolby
+install -Dm644 %{lapis_sourcedir}/lapis-dolby.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-dolby.service
+install -Dm644 %{lapis_sourcedir}/dolby-extension.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/dolby@lapis/extension.js
+install -Dm644 %{lapis_sourcedir}/dolby-metadata.json \
+    %{buildroot}/usr/share/gnome-shell/extensions/dolby@lapis/metadata.json
+install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
+    %{buildroot}/usr/bin/lapis-dolby-settings
+install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
+    %{buildroot}/usr/share/applications/page.lapis.Dolby.desktop
+install -Dm755 %{lapis_sourcedir}/lapis-qdcm \
+    %{buildroot}/usr/bin/lapis-qdcm
+install -Dm644 %{lapis_sourcedir}/lapis-qdcm.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-qdcm.service
+install -Dm644 %{lapis_sourcedir}/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json \
+    %{buildroot}/usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json
+install -Dm644 %{lapis_sourcedir}/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json \
+    %{buildroot}/usr/share/qdcm/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json
 
 mkdir -p \
     %{buildroot}/usr/lib/systemd/system/local-fs.target.wants \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants \
     %{buildroot}/usr/lib/systemd/system/sysinit.target.wants \
-    %{buildroot}/usr/lib/systemd/system/time-sync.target.wants
+    %{buildroot}/usr/lib/systemd/system/time-sync.target.wants \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants
 ln -s ../mnt-persist.mount \
     %{buildroot}/usr/lib/systemd/system/local-fs.target.wants/mnt-persist.mount
 ln -s ../lapis-hardware-mac.service \
@@ -88,6 +134,12 @@ ln -s ../lapis-clock-restore.service \
     %{buildroot}/usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service
 ln -s ../lapis-clock-save.service \
     %{buildroot}/usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service
+ln -s ../lapis-pen-button.service \
+    %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service
+ln -s ../lapis-dolby.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
+ln -s ../lapis-qdcm.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -106,6 +158,7 @@ if [ "$1" -ge 2 ]; then
 fi
 systemctl enable --now lapis-autobright.service >/dev/null 2>&1 || :
 systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
+systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 
 %files
 /usr/bin/lapis-hardware-mac
@@ -114,6 +167,11 @@ systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 /usr/bin/lapis-flashlight
 /usr/bin/lapis-autobright
 /usr/bin/lapis-clock
+/usr/bin/lapis-pen-button
+/usr/bin/lapis-pen-settings
+/usr/bin/lapis-dolby
+/usr/bin/lapis-dolby-settings
+/usr/bin/lapis-qdcm
 /usr/lib/modules-load.d/lapis-flash.conf
 /usr/lib/systemd/system/mnt-persist.mount
 /usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
@@ -123,10 +181,20 @@ systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 /usr/lib/systemd/system/lapis-clock-restore.service
 /usr/lib/systemd/system/lapis-clock-save.service
 /usr/lib/systemd/system/mark-boot-successful.service
+/usr/lib/systemd/system/lapis-pen-button.service
+/usr/lib/udev/rules.d/99-lapis-pen-touch.rules
 /usr/lib/lapis/liblapis-gsd-brightness.so
 /usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
+/usr/lib/systemd/user/lapis-dolby.service
+/usr/lib/systemd/user/lapis-qdcm.service
 /usr/share/polkit-1/actions/org.lapis.flashlight.policy
 /usr/share/gnome-shell/extensions/torch@lapis
+/usr/share/gnome-shell/extensions/pen@lapis
+/usr/share/gnome-shell/extensions/dolby@lapis
+/usr/share/applications/page.lapis.Pen.desktop
+/usr/share/applications/page.lapis.Dolby.desktop
+/usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json
+/usr/share/qdcm/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json
 /usr/lib/systemd/system/local-fs.target.wants/mnt-persist.mount
 /usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service
 /usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service
@@ -134,3 +202,6 @@ systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 /usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service
 /usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service
 /usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service
+/usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service

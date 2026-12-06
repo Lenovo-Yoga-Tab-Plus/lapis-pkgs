@@ -16,6 +16,7 @@ GUID = "882f8c2b-9646-435f-8de5-f208ff80c1bd"
 EFIVAR = f"/sys/firmware/efi/efivars/RTCInfo-{GUID}"
 GPS_EPOCH = 315964800
 STAMP = "/var/lib/lapis/clock-stamp"
+BOOT_OFFSET_FILE = "/run/lapis/rtcinfo-boot-offset"
 TIMESYNC = "/var/lib/systemd/timesync/clock"
 # 2024-01-01 UTC. Anything older is the unset PMIC counter or an empty stamp.
 PLAUSIBLE = 1704067200
@@ -49,6 +50,8 @@ def set_system(epoch):
 
 
 def restore():
+    # Record the boot-time RTCInfo offset before any save() modifies the EFI var.
+    driver_unix_offset()
     now = system_epoch()
     rtc = rtc_epoch()
     if rtc is not None and rtc >= PLAUSIBLE and rtc > now + 2:
@@ -88,6 +91,34 @@ def rtcinfo_unix_offset():
     return (offset_gps + GPS_EPOCH) & 0xFFFFFFFF
 
 
+def save_driver_offset(offset):
+    os.makedirs(os.path.dirname(BOOT_OFFSET_FILE), exist_ok=True)
+    tmp = f"{BOOT_OFFSET_FILE}.tmp.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(f"{offset & 0xFFFFFFFF}\n")
+    os.replace(tmp, BOOT_OFFSET_FILE)
+
+
+def driver_unix_offset():
+    """Offset currently applied by the running PMIC RTC driver.
+
+    Captured once from RTCInfo at boot and updated only when hwclock --systohc
+    succeeds. Avoids double-subtracting a newly written RTCInfo value when the
+    driver rejects --systohc on first boot.
+    """
+    try:
+        with open(BOOT_OFFSET_FILE, encoding="utf-8") as handle:
+            return int(handle.read().strip()) & 0xFFFFFFFF
+    except (OSError, ValueError):
+        pass
+    offset = rtcinfo_unix_offset()
+    try:
+        save_driver_offset(offset)
+    except OSError:
+        pass
+    return offset
+
+
 def ntp_synchronized():
     try:
         out = subprocess.check_output(
@@ -100,7 +131,7 @@ def ntp_synchronized():
 
 
 def write_rtcinfo(now, since_epoch):
-    raw = (since_epoch - rtcinfo_unix_offset()) & 0xFFFFFFFF
+    raw = (since_epoch - driver_unix_offset()) & 0xFFFFFFFF
     offset = (now - raw) & 0xFFFFFFFF
     offset_gps = (offset - GPS_EPOCH) & 0xFFFFFFFF
     blob = struct.pack("<I", ATTRS) + struct.pack("<I", offset_gps) + bytes(8)
@@ -122,6 +153,7 @@ def write_rtcinfo(now, since_epoch):
     if stored[-12:] != blob[4:]:
         raise OSError("RTCInfo readback does not match")
     print(f"stored PMIC offset {offset} in RTCInfo")
+    return offset
 
 
 def save():
@@ -135,15 +167,24 @@ def save():
     if not ntp_synchronized():
         print("clock is not NTP-synchronized, leaving RTCInfo alone")
         return
-    raw = rtc_epoch()
-    if raw is not None:
+    since_epoch = rtc_epoch()
+    new_offset = None
+    if since_epoch is not None:
+        current_offset = driver_unix_offset()
+        raw_hw = (since_epoch - current_offset) & 0xFFFFFFFF
+        new_offset = (now - raw_hw) & 0xFFFFFFFF
         try:
-            write_rtcinfo(now, raw)
+            new_offset = write_rtcinfo(now, since_epoch)
         except OSError as exc:
             print(f"could not store RTCInfo: {exc}")
     # The running driver accepts this only after it was booted with the
     # UEFI offset property. The variable above is what the next boot reads.
-    subprocess.run(["hwclock", "--systohc", "--utc"], check=False)
+    res = subprocess.run(["hwclock", "--systohc", "--utc"], check=False)
+    if res.returncode == 0 and new_offset is not None:
+        try:
+            save_driver_offset(new_offset)
+        except OSError as exc:
+            print(f"could not update runtime RTC offset: {exc}")
 
 
 def main():

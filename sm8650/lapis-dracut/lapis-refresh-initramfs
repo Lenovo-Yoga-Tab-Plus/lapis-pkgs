@@ -92,9 +92,9 @@ main() {
         return 0
     fi
 
-    if [ -x /usr/local/bin/lapis-refresh-grub-config ] && mountpoint -q /boot; then
+    if [ -x /usr/bin/lapis-refresh-grub-config ] && mountpoint -q /boot; then
         log "refreshing GRUB menu"
-        LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/local/bin/lapis-refresh-grub-config
+        LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/bin/lapis-refresh-grub-config
     else
         log "GRUB refresh helper not installed or /boot is not mounted; skipping"
     fi

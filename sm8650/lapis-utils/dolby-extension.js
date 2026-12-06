@@ -15,6 +15,7 @@ class DolbyIndicator extends QuickSettings.SystemIndicator {
 
         this._on = false;
         this._busy = false;
+        this._disposed = false;
         this._toggle = new QuickSettings.QuickToggle({
             title: 'Dolby',
             icon_name: 'audio-volume-muted-symbolic',
@@ -27,30 +28,67 @@ class DolbyIndicator extends QuickSettings.SystemIndicator {
         this._icon.icon_name = 'audio-volume-high-symbolic';
         this._icon.visible = false;
 
-        this._sync();
-        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-            this._sync();
-            return GLib.SOURCE_CONTINUE;
-        });
+        this._watchState();
 
         Main.panel.statusArea.quickSettings.addExternalIndicator(this);
     }
 
-    _sync() {
-        if (this._busy)
-            return;
-        this._run(['status'], (ok, stdout) => {
-            if (!ok)
+    _stateFile() {
+        const dir = GLib.build_filenamev([GLib.get_user_config_dir(), 'lapis']);
+        GLib.mkdir_with_parents(dir, 0o755);
+        return Gio.File.new_for_path(GLib.build_filenamev([dir, 'dolby.json']));
+    }
+
+    _watchState() {
+        const file = this._stateFile();
+        this._stateFileObj = file;
+        const dir = file.get_parent();
+        try {
+            this._monitor = dir.monitor_directory(Gio.FileMonitorFlags.NONE, null);
+            this._monitor.connect('changed', (_monitor, changed) => {
+                if (changed?.get_basename() === 'dolby.json')
+                    this._readState();
+            });
+        } catch (e) {
+            log(`dolby: watch ${e}`);
+        }
+        this._readState();
+    }
+
+    _readState() {
+        const file = this._stateFileObj || this._stateFile();
+        file.load_contents_async(null, (source, result) => {
+            let bytes = null;
+            try {
+                [, bytes] = source.load_contents_finish(result);
+            } catch (e) {
+                if (this._disposed)
+                    return;
+                if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.NOT_FOUND))
+                    log(`dolby: ${e}`);
+                this._setOn(false);
                 return;
-            const on = String(stdout || '').split('\n')[0].trim() === 'on';
-            this._on = on;
-            this._icon.visible = on;
-            this._toggle.icon_name = on
-                ? 'audio-volume-high-symbolic'
-                : 'audio-volume-muted-symbolic';
-            if (this._toggle.checked !== on)
-                this._toggle.checked = on;
+            }
+            if (this._disposed)
+                return;
+            try {
+                const state = JSON.parse(new TextDecoder().decode(bytes));
+                this._setOn(state.enabled === true);
+            } catch (e) {
+                log(`dolby: ${e}`);
+                this._setOn(false);
+            }
         });
+    }
+
+    _setOn(on) {
+        this._on = on;
+        this._icon.visible = on;
+        this._toggle.icon_name = on
+            ? 'audio-volume-high-symbolic'
+            : 'audio-volume-muted-symbolic';
+        if (this._toggle.checked !== on)
+            this._toggle.checked = on;
     }
 
     _onClicked() {
@@ -59,7 +97,7 @@ class DolbyIndicator extends QuickSettings.SystemIndicator {
         this._busy = true;
         this._run(['toggle'], () => {
             this._busy = false;
-            this._sync();
+            this._readState();
         });
     }
 
@@ -88,10 +126,9 @@ class DolbyIndicator extends QuickSettings.SystemIndicator {
     }
 
     destroy() {
-        if (this._timer) {
-            GLib.source_remove(this._timer);
-            this._timer = 0;
-        }
+        this._disposed = true;
+        this._monitor?.cancel();
+        this._monitor = null;
         this.quickSettingsItems.forEach(item => item.destroy());
         super.destroy();
     }

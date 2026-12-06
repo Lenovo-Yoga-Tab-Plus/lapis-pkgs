@@ -12,9 +12,8 @@ Requires:       util-linux
 
 %description
 Rewrites the Yoga Tab Plus GRUB menu from the kernel and initramfs on
-the boot filesystem. The helper is /usr/local/bin/lapis-refresh-grub-config,
-which is the path the image builder calls. It does not change the active
-slot.
+the boot filesystem. The helper is /usr/bin/lapis-refresh-grub-config.
+It does not change the active slot.
 
 %prep
 
@@ -22,7 +21,13 @@ slot.
 
 %install
 install -Dm755 %{lapis_sourcedir}/lapis-refresh-grub-config \
-    %{buildroot}/usr/local/bin/lapis-refresh-grub-config
+    %{buildroot}/usr/bin/lapis-refresh-grub-config
+
+%post
+if [ -e /usr/local/bin/lapis-refresh-grub-config ] && \
+   [ ! -L /usr/local/bin/lapis-refresh-grub-config ]; then
+    rm -f /usr/local/bin/lapis-refresh-grub-config
+fi
 
 %files
-/usr/local/bin/lapis-refresh-grub-config
+/usr/bin/lapis-refresh-grub-config

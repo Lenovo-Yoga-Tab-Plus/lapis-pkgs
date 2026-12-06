@@ -21,6 +21,8 @@ elif [[ -f $boot && ! -f $var ]]; then
 	install -m 0600 "$boot" "$var"
 fi
 
+stamp=/var/lib/lapis-fingerprint/prints-live
+
 sync_missing() {
 	local src_root=$1 dst_root=$2 newer=$3
 	local src rel dst
@@ -37,7 +39,44 @@ sync_missing() {
 	done < <(find "$src_root" -type f -print0)
 }
 
-sync_missing "$var_fp" "$boot_fp" 1
-sync_missing "$boot_fp" "$var_fp" 0
-sync_missing "$var_prints" "$boot_prints" 1
-sync_missing "$boot_prints" "$var_prints" 0
+has_files() {
+	local root=$1
+	[[ -d $root ]] || return 1
+	[[ -n $(find "$root" -type f -print -quit) ]]
+}
+
+prune_deleted() {
+	local live=$1 boot=$2 src rel dst
+
+	[[ -d $boot ]] || return 0
+	while IFS= read -r -d '' src; do
+		rel=${src#"$boot"/}
+		dst=$live/$rel
+		if [[ ! -f $dst ]]; then
+			rm -f -- "$src"
+		fi
+	done < <(find "$boot" -type f -print0)
+}
+
+# A missing live store is a fresh rootfs, so the boot copy comes back.
+# Once this rootfs has been synced, a file removed from the live store
+# stays removed and is deleted from the boot copy too.
+sync_tree() {
+	local live=$1 boot=$2
+	if [[ ! -f $stamp ]]; then
+		if ! has_files "$live"; then
+			sync_missing "$boot" "$live" 0
+		fi
+		sync_missing "$live" "$boot" 1
+		return
+	fi
+	sync_missing "$live" "$boot" 1
+	prune_deleted "$live" "$boot"
+}
+
+if [[ -d /boot ]]; then
+	sync_tree "$var_fp" "$boot_fp"
+	sync_tree "$var_prints" "$boot_prints"
+	touch "$stamp"
+	chmod 0600 "$stamp"
+fi

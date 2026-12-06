@@ -59,11 +59,35 @@ if ! pgrep -x qtee_supplicant >/dev/null; then
     sleep 1
 fi
 
+probe_pid=
+stop_probe() {
+    if [ -z "$probe_pid" ]; then
+        return
+    fi
+    pid=$probe_pid
+    probe_pid=
+    kill -TERM "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
+on_cancel() {
+    trap - TERM INT
+    stop_probe
+    if [ -x "$root/bin/lapis-gk-state" ]; then
+        "$root/bin/lapis-gk-state" || true
+    fi
+    exit 143
+}
+trap on_cancel TERM INT
+
 set +e
 "$root/bin/gf_probe" goodixfp64 \
     "$fw" --km-key --mem-size 0x401000 \
-    --gid "$gid" "$@" --irq "$seconds" --auto-save
+    --gid "$gid" "$@" --irq "$seconds" --auto-save &
+probe_pid=$!
+wait "$probe_pid"
 rc=$?
+probe_pid=
+trap - TERM INT
 set -e
 if [ -x "$root/bin/lapis-gk-state" ]; then
     "$root/bin/lapis-gk-state" || true

@@ -35,6 +35,70 @@ fi
 
 mkdir -p "$REPO_DIR" "$CACHE_DIR"
 
+current_topdir=""
+cleanup_topdir() {
+    if [ -n "$current_topdir" ] && [ -d "$current_topdir" ]; then
+        rm -rf "$current_topdir"
+    fi
+}
+trap cleanup_topdir EXIT
+
+verify_source_sha256() {
+    local src_dir="$1"
+    local source_url="$2"
+    local dest_file="$3"
+    local expected=""
+
+    # Enforce pinned SHA-256 sums from the sibling Arch PKGBUILD when present.
+    if [ -f "$src_dir/PKGBUILD" ]; then
+        expected="$(bash -c '
+            set -e
+            url="$1"
+            base="${url%%\?*}"
+            base="${base##*/}"
+            source "$2"
+            if [ "${#source[@]}" -gt 0 ] && [ "${#sha256sums[@]}" -gt 0 ]; then
+                for i in "${!source[@]}"; do
+                    entry="${source[$i]#*::}"
+                    entry="${entry%%\?*}"
+                    if [ "$entry" = "$url" ] || [ "${entry##*/}" = "$base" ]; then
+                        sum="${sha256sums[$i]:-}"
+                        if [ -n "$sum" ] && [ "$sum" != "SKIP" ]; then
+                            printf "%s\n" "$sum"
+                            exit 0
+                        fi
+                    fi
+                done
+            fi
+        ' _ "$source_url" "$src_dir/PKGBUILD" 2>/dev/null || true)"
+    fi
+
+    # qrtr and hexagonrpc PKGBUILDs fetch git and record SKIP. The Fedora
+    # specs download commit tarballs, pinned in fedora/SHA256SUMS.
+    if [ -z "$expected" ] && [ -f "$BUILDER_ROOT/fedora/SHA256SUMS" ]; then
+        local base
+        base="$(basename "$dest_file")"
+        expected="$(awk -v base="$base" '
+            $0 ~ /^[[:space:]]*#/ { next }
+            $1 ~ /^[0-9a-fA-F]{64}$/ && $2 == base { print tolower($1); exit }
+        ' "$BUILDER_ROOT/fedora/SHA256SUMS")"
+    fi
+
+    if [ -z "$expected" ]; then
+        case "$(basename "$dest_file")" in
+            iio-sensor-proxy-3.9.tar.gz)
+                expected="af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4"
+                ;;
+        esac
+    fi
+
+    if [ -z "$expected" ]; then
+        echo "Refusing to use $source_url without a SHA-256 pin" >&2
+        exit 1
+    fi
+    printf '%s  %s\n' "$expected" "$dest_file" | sha256sum -c -
+}
+
 source_dir_for() {
     local name="$1"
     case "$name" in
@@ -161,6 +225,7 @@ for pkg in "${PKGS[@]}"; do
 
     echo "### Building $pkg"
     topdir="$(mktemp -d)"
+    current_topdir="$topdir"
     mkdir -p "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 
     rpm_defines=(
@@ -184,6 +249,7 @@ for pkg in "${PKGS[@]}"; do
         source_name="${source_name##*/}"
         echo "Fetching $source_url"
         curl -fsSL --retry 3 -o "$topdir/SOURCES/$source_name" "$source_url"
+        verify_source_sha256 "$src_dir" "$source_url" "$topdir/SOURCES/$source_name"
     done < <(rpmspec -P "${rpm_defines[@]}" "$spec" | awk '/^Source[0-9]*:/ { print $2 }')
 
     rpmbuild -bb "${rpm_defines[@]}" "$spec"
@@ -222,6 +288,7 @@ for pkg in "${PKGS[@]}"; do
     } > "$cache_file"
 
     rm -rf "$topdir"
+    current_topdir=""
 done
 
 echo "RPMs are in $REPO_DIR"

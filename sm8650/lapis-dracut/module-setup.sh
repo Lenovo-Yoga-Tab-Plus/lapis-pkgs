@@ -1,11 +1,13 @@
 #!/usr/bin/bash
 
 install_optional_firmware() {
-    local firmware
+    local base firmware
 
-    for firmware in "$@"; do
-        [[ -e "$firmware" ]] || continue
-        inst "$firmware"
+    for base in "$@"; do
+        for firmware in "$base" "$base.zst" "$base.xz"; do
+            [[ -e "$firmware" ]] || continue
+            inst "$firmware"
+        done
     done
 }
 

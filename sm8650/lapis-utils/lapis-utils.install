@@ -1,21 +1,3 @@
-enable_dolby() {
-  if [ ! -S /run/user/1000/bus ] || ! id ayman >/dev/null 2>&1; then
-    return 0
-  fi
-  runuser -u ayman -- env \
-    XDG_RUNTIME_DIR=/run/user/1000 \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-    /usr/bin/lapis-dolby apply || true
-  runuser -u ayman -- env \
-    XDG_RUNTIME_DIR=/run/user/1000 \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-    systemctl --user enable --now lapis-dolby.service || true
-  runuser -u ayman -- env \
-    XDG_RUNTIME_DIR=/run/user/1000 \
-    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus \
-    gnome-extensions enable dolby@lapis || true
-}
-
 post_upgrade() {
   # The privacy-LED daemon modprobed a removed module and spun forever.
   # Kernel v4l2 privacy-LED handles the indicator; stop the leftover unit.
@@ -44,7 +26,6 @@ post_upgrade() {
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
-  enable_dolby
 }
 
 post_install() {
@@ -52,5 +33,4 @@ post_install() {
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
-  enable_dolby
 }

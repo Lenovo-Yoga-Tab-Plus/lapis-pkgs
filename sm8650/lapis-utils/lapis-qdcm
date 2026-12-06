@@ -115,16 +115,21 @@ def apply(red, green, blue):
     proxy = connect()
     wrote = 0
     deadline = time.monotonic() + 4
-    while True:
+    while time.monotonic() < deadline:
         try:
             if set_gamma(proxy, red, green, blue):
                 wrote += 1
-        except GLib.Error:
-            proxy = connect()
-            continue
-        if time.monotonic() >= deadline:
-            return wrote
+        except GLib.Error as exc:
+            print(f"gamma: {exc}", flush=True)
+            if time.monotonic() >= deadline:
+                return wrote
+            try:
+                proxy = connect()
+            except SystemExit as stop:
+                print(stop, flush=True)
+                return wrote
         time.sleep(0.4)
+    return wrote
 
 
 def main():

@@ -12,21 +12,40 @@ if [[ ! -d /sys/kernel/config/usb_gadget ]]; then
 	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
 fi
 
+read_serial() {
+	local cmdline
+	[[ -r /proc/cmdline ]] || return 1
+	cmdline=$(</proc/cmdline)
+	[[ $cmdline =~ (^|[[:space:]])androidboot.serialno=([^[:space:]]+) ]] || return 1
+	[[ ${BASH_REMATCH[2]} =~ ^[[:graph:]]{1,64}$ ]] || return 1
+	printf '%s\n' "${BASH_REMATCH[2]}"
+}
+
+serial=$(read_serial) || {
+	echo "androidboot.serialno is not set on /proc/cmdline" >&2
+	exit 1
+}
+
 G=/sys/kernel/config/usb_gadget/g1
 mkdir -p "$G"
+
+saved_udc=
+if [[ -s $G/UDC ]]; then
+	saved_udc=$(<"$G/UDC")
+	printf '\n' >"$G/UDC"
+fi
+restore_udc() {
+	if [[ -n $saved_udc && ! -s $G/UDC ]]; then
+		printf '%s\n' "$saved_udc" >"$G/UDC" || true
+	fi
+}
+trap restore_udc EXIT
+
 printf '%s\n' 0x17ef >"$G/idVendor"
 printf '%s\n' 0x7ed9 >"$G/idProduct"
 printf '%s\n' 0x0100 >"$G/bcdDevice"
 printf '%s\n' 0x0200 >"$G/bcdUSB"
 mkdir -p "$G/strings/0x409"
-serial=
-if [[ -r /proc/cmdline ]]; then
-	cmdline=$(</proc/cmdline)
-	if [[ $cmdline =~ (^|[[:space:]])androidboot.serialno=([^[:space:]]+) ]]; then
-		serial=${BASH_REMATCH[2]}
-	fi
-fi
-[[ -n $serial ]] || exit 1
 printf '%s\n' "$serial" >"$G/strings/0x409/serialnumber"
 printf '%s\n' Lenovo >"$G/strings/0x409/manufacturer"
 printf '%s\n' TB520FU >"$G/strings/0x409/product"
@@ -43,11 +62,15 @@ if mkdir -p "$G/functions/acm.gs0" 2>/dev/null; then
 	ln -sfn "$G/functions/acm.gs0" "$G/configs/c.1/acm.gs0"
 fi
 
-if [[ ! -s $G/UDC ]]; then
+udc=$saved_udc
+if [[ -z $udc ]]; then
 	udc=$(find /sys/class/udc -mindepth 1 -maxdepth 1 -printf '%f\n' | head -n 1)
-	[[ -n $udc ]] || {
-		echo "no USB device controller" >&2
-		exit 1
-	}
+fi
+[[ -n $udc ]] || {
+	echo "no USB device controller" >&2
+	exit 1
+}
+if [[ ! -s $G/UDC ]]; then
 	printf '%s\n' "$udc" >"$G/UDC"
 fi
+saved_udc=

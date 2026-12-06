@@ -180,6 +180,7 @@ normalize_network_profiles()
 apply_bluetooth_address()
 {
 	local bluetooth_mac=$1 current_bluetooth was_powered=0
+	mkdir -p /etc/bluetooth
 	printf '%s\n' "$bluetooth_mac" >"$bt_addr_file"
 	chmod 0644 "$bt_addr_file"
 

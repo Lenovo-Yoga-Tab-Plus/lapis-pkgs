@@ -41,6 +41,6 @@ awk -v expected="$count" '/^gf_probe: --- cmd/ {cmd=$5}
      /^gf_probe: ta ret / {r++; if ($NF != "(0x0)") bad=1}
      /^gf_probe: unload ret=0 / {unloaded=1}
      /^gf_probe: DONE ret=0$/ {done=1}
-     /^gf_probe: pre-enroll challenge received$/ {challenge=1}
+     /^gf_probe: pre-enroll challenge received( |$)/ {challenge=1}
      END {exit !(done && unloaded && !bad && n==expected && r==expected &&
                  (expected==14 || challenge))}' 3>&-
