@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Camera, focus actuator (GT9772B), and torch helper for the Yoga Tab Plus."""
+
+import argparse
+import fcntl
+import glob
+import json
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+VIDIOC_G_CTRL = 0xC008561B
+VIDIOC_S_CTRL = 0xC008561C
+V4L2_CID_FOCUS_ABSOLUTE = 0x009A090A
+
+# Calibrated TB520FU EEPROM landmarks (from gt9772.c):
+# infinity ~210, default ~220, macro ~480, range 0..1023.
+FOCUS_PRESETS = {
+    "infinity": 210,
+    "default": 220,
+    "normal": 250,
+    "document": 350,
+    "macro": 480,
+}
+
+KNOWN_SENSORS = {
+    "gc13a0": "Rear 13 MP main (GC13A0)",
+    "gc13a2": "Front 13 MP (GC13A2)",
+    "sc202cs": "Rear 2 MP macro (SC202CS)",
+}
+
+
+def read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def find_subdevs():
+    sensors = []
+    lens = None
+    for name_path in sorted(glob.glob("/sys/class/video4linux/v4l-subdev*/name")):
+        dev_name = Path(name_path).parent.name
+        label = read_text(name_path)
+        lower = label.lower()
+        dev_path = f"/dev/{dev_name}"
+        if "gt9772" in lower:
+            lens = {"device": dev_path, "name": label}
+            continue
+        for key, desc in KNOWN_SENSORS.items():
+            if key in lower:
+                sensors.append({
+                    "id": key,
+                    "description": desc,
+                    "device": dev_path,
+                    "name": label,
+                })
+                break
+    return sensors, lens
+
+
+def get_focus(dev_path):
+    buf = bytearray(struct.pack("<Ii", V4L2_CID_FOCUS_ABSOLUTE, 0))
+    fd = os.open(dev_path, os.O_RDWR)
+    try:
+        fcntl.ioctl(fd, VIDIOC_G_CTRL, buf)
+    finally:
+        os.close(fd)
+    _cid, value = struct.unpack("<Ii", buf)
+    return value
+
+
+def set_focus(dev_path, value):
+    value = max(0, min(1023, int(value)))
+    buf = bytearray(struct.pack("<Ii", V4L2_CID_FOCUS_ABSOLUTE, value))
+    fd = os.open(dev_path, os.O_RDWR)
+    try:
+        fcntl.ioctl(fd, VIDIOC_S_CTRL, buf)
+    finally:
+        os.close(fd)
+    _cid, applied = struct.unpack("<Ii", buf)
+    return applied
+
+
+def focus_label(value):
+    if value is None:
+        return "unknown"
+    best = min(FOCUS_PRESETS.items(), key=lambda kv: abs(kv[1] - value))
+    if abs(best[1] - value) <= 25:
+        return best[0]
+    if value < 210:
+        return "beyond infinity"
+    if value > 480:
+        return "close macro"
+    return "mid-range"
+
+
+def led_info(patterns):
+    found = []
+    for pattern in patterns:
+        for path in sorted(glob.glob(pattern)):
+            cur = read_text(f"{path}/brightness")
+            mx = read_text(f"{path}/max_brightness")
+            if not cur:
+                continue
+            try:
+                cur_i = int(cur)
+                mx_i = int(mx) if mx else 0
+            except ValueError:
+                continue
+            pct = int(round(cur_i * 100 / mx_i)) if cur_i > 0 and mx_i > 0 else 0
+            found.append({
+                "name": os.path.basename(path),
+                "brightness": cur_i,
+                "max_brightness": mx_i,
+                "percent": pct,
+            })
+    return found
+
+
+def libcamera_list():
+    try:
+        out = subprocess.check_output(
+            ["cam", "-l"], text=True, stderr=subprocess.DEVNULL, timeout=3
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    cameras = []
+    for line in out.splitlines():
+        line = line.strip()
+        if line and line[0].isdigit() and ":" in line:
+            cameras.append(line)
+    return cameras
+
+
+def cmd_status(as_json=False):
+    sensors, lens = find_subdevs()
+    focus = None
+    focus_err = None
+    if lens:
+        try:
+            focus = get_focus(lens["device"])
+        except OSError as exc:
+            focus_err = exc.strerror or str(exc)
+    torch = led_info(["/sys/class/leds/*torch*", "/sys/class/leds/*flash*"])
+    privacy = led_info(["/sys/class/leds/*privacy*"])
+    cams = libcamera_list()
+
+    info = {
+        "sensors": sensors,
+        "lens": {
+            **(lens or {}),
+            "focus": focus,
+            "focus_preset": focus_label(focus),
+            **({"error": focus_err} if focus_err else {}),
+        } if lens else None,
+        "torch": torch,
+        "privacy_led": privacy,
+        "libcamera": cams,
+    }
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return 0
+
+    print("Sensors:")
+    if not sensors:
+        print("  (none detected)")
+    for sensor in sensors:
+        print(f"  {sensor['description']}: {sensor['device']} ({sensor['name']})")
+
+    print("Main camera focus (GT9772B):")
+    if lens is None:
+        print("  unavailable")
+    elif focus is not None:
+        print(f"  {lens['device']}: {focus}/1023 ({focus_label(focus)})")
+    else:
+        print(f"  {lens['device']}: unreadable ({focus_err})")
+
+    print("Torch:")
+    if not torch:
+        print("  unavailable")
+    for led in torch:
+        print(f"  {led['name']}: {led['brightness']}/{led['max_brightness']} ({led['percent']}%)")
+
+    if privacy:
+        print("Privacy indicator:")
+        for led in privacy:
+            state = "on" if led["brightness"] > 0 else "off"
+            print(f"  {led['name']}: {state} ({led['brightness']}/{led['max_brightness']})")
+
+    if cams:
+        print("libcamera:")
+        for cam in cams:
+            print(f"  {cam}")
+    return 0
+
+
+def cmd_focus(target):
+    _sensors, lens = find_subdevs()
+    if lens is None:
+        print("lapis-camera: GT9772B lens actuator not found", file=sys.stderr)
+        return 1
+    if target is None or target == "get":
+        try:
+            val = get_focus(lens["device"])
+        except OSError as exc:
+            print(f"lapis-camera: could not read focus ({exc.strerror or exc})", file=sys.stderr)
+            return 1
+        print(f"{val} ({focus_label(val)})")
+        return 0
+    if target in FOCUS_PRESETS:
+        code = FOCUS_PRESETS[target]
+    else:
+        try:
+            code = int(target)
+        except ValueError:
+            presets = ", ".join(FOCUS_PRESETS)
+            print(f"lapis-camera: focus must be 0..1023 or one of: {presets}", file=sys.stderr)
+            return 2
+        if not 0 <= code <= 1023:
+            print("lapis-camera: focus code must be 0..1023", file=sys.stderr)
+            return 2
+    try:
+        applied = set_focus(lens["device"], code)
+    except OSError as exc:
+        print(f"lapis-camera: could not set focus ({exc.strerror or exc})", file=sys.stderr)
+        return 1
+    print(f"focus={applied} ({focus_label(applied)})")
+    return 0
+
+
+def cmd_torch(args):
+    cmd = ["/usr/bin/lapis-flashlight", *(args or ["status"])]
+    if os.geteuid() != 0 and (args and args[0] != "status"):
+        cmd = ["pkexec", *cmd]
+    res = subprocess.run(cmd, check=False)
+    return res.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Yoga Tab Plus camera, focus, and torch helper")
+    sub = parser.add_subparsers(dest="cmd")
+
+    status_p = sub.add_parser("status", help="show detected sensors, focus, torch, and libcamera")
+    status_p.add_argument("--json", action="store_true", help="output JSON")
+
+    focus_p = sub.add_parser("focus", help="get or set rear camera GT9772B lens focus")
+    focus_p.add_argument(
+        "target",
+        nargs="?",
+        help="get, 0..1023, or preset (infinity, default, normal, document, macro)",
+    )
+
+    torch_p = sub.add_parser("torch", help="control rear camera torch")
+    torch_p.add_argument("args", nargs=argparse.REMAINDER, help="on [1-100] | off | toggle [1-100] | status")
+
+    args = parser.parse_args()
+    cmd = args.cmd or "status"
+    if cmd == "status":
+        return cmd_status(as_json=getattr(args, "json", False))
+    if cmd == "focus":
+        return cmd_focus(args.target)
+    if cmd == "torch":
+        return cmd_torch(args.args)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
