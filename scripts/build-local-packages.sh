@@ -103,10 +103,29 @@ find_local_dependency_archives() {
     printf '%s\n' "${matches[@]}" | xargs -r ls -1t | head -n1
 }
 
+install_remote_dependencies() {
+    local attempt
+
+    # The sync at the start of the job goes stale while the kernel compiles.
+    # Arch Linux ARM then deletes the file the old database still names.
+    for attempt in 1 2; do
+        pacman -Sy --noconfirm --disable-sandbox
+        if pacman -S --needed --noconfirm --disable-sandbox "$@"; then
+            return 0
+        fi
+        echo "Remote dependency install failed (attempt ${attempt}). Refreshing the databases and retrying." >&2
+        if [ "$attempt" -eq 1 ]; then
+            sleep 5
+        fi
+    done
+    return 1
+}
+
 mapfile -t PKGS < <(grep -vE '^[[:space:]]*(#|$)' "$CONFIG_DIR/packages.local.txt")
 
-# The builder image caches its sync databases. A later dependency install
-# then asks for package files the mirrors have already replaced.
+# The builder image caches its sync databases, so upgrade once before the
+# first compile. Each later install refreshes again; a package can be
+# replaced while the kernel is building.
 echo "### Refreshing package databases"
 pacman -Syu --needed --noconfirm --disable-sandbox
 
@@ -199,7 +218,7 @@ for pkg in "${PKGS[@]}"; do
             if [ ${#remote_dependencies[@]} -gt 0 ]; then
                 mapfile -t unsatisfied < <(pacman -T "${remote_dependencies[@]}" 2>/dev/null || true)
                 if [ ${#unsatisfied[@]} -gt 0 ] && [ -n "${unsatisfied[0]}" ]; then
-                    pacman -S --needed --noconfirm "${unsatisfied[@]}"
+                    install_remote_dependencies "${unsatisfied[@]}"
                 fi
             fi
 
