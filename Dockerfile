@@ -5,10 +5,9 @@ RUN set -eux; \
     sed -i \
       -e 's/^CheckSpace/#CheckSpace/' \
       -e 's/^DownloadUser[[:space:]]*=/#DownloadUser =/' \
+      -e '/^DisableSandbox$/d' \
       /etc/pacman.conf; \
-    grep -q '^DisableSandbox' /etc/pacman.conf || \
-      printf '\n# Required for Docker/CI builds without landlock\nDisableSandbox\n' \
-        >> /etc/pacman.conf; \
+    sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf; \
     pacman -Syu --needed --noconfirm --disable-sandbox \
       git sudo gcc make pacman-contrib \
       arch-install-scripts e2fsprogs dosfstools zip unzip \

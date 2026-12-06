@@ -105,6 +105,11 @@ find_local_dependency_archives() {
 
 mapfile -t PKGS < <(grep -vE '^[[:space:]]*(#|$)' "$CONFIG_DIR/packages.local.txt")
 
+# The builder image caches its sync databases. A later dependency install
+# then asks for package files the mirrors have already replaced.
+echo "### Refreshing package databases"
+pacman -Syu --needed --noconfirm --disable-sandbox
+
 for pkg in "${PKGS[@]}"; do
     if [ -d "$BUILDER_ROOT/common/$pkg" ]; then
         pkg_dir="$BUILDER_ROOT/common/$pkg"
