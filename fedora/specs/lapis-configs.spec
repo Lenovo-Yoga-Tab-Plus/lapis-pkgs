@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        18%{?dist}
+Release:        19%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -40,6 +40,8 @@ install -Dm644 %{lapis_sourcedir}/gc13a0.yaml \
     %{buildroot}/usr/share/libcamera/ipa/simple/gc13a0.yaml
 install -Dm644 %{lapis_sourcedir}/gc13a0.yaml \
     %{buildroot}/usr/share/libcamera/ipa/simple/gc13a2.yaml
+install -Dm644 %{lapis_sourcedir}/sc202cs.yaml \
+    %{buildroot}/usr/share/libcamera/ipa/simple/sc202cs.yaml
 install -Dm644 %{lapis_sourcedir}/machine-info %{buildroot}/etc/machine-info
 install -Dm644 %{lapis_sourcedir}/99-lapis-sensors.gschema.override \
     %{buildroot}/usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override
@@ -94,6 +96,7 @@ fi
 /usr/lib/udev/rules.d/72-lapis-pogo.rules
 /usr/share/libcamera/ipa/simple/gc13a0.yaml
 /usr/share/libcamera/ipa/simple/gc13a2.yaml
+/usr/share/libcamera/ipa/simple/sc202cs.yaml
 /usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override
 /usr/share/libwacom/lenovo-yoga-tab-plus.tablet
 /usr/lib/systemd/sleep.conf.d/10-lapis.conf

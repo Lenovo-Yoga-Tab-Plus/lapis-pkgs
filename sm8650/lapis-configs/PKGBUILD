@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=18
+pkgrel=19
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -18,6 +18,7 @@ source=(
   '70-lapis-camera.rules'
   '72-lapis-pogo.rules'
   'gc13a0.yaml'
+  'sc202cs.yaml'
   'machine-info'
   '99-lapis-sensors.gschema.override'
   'lenovo-yoga-tab-plus.tablet'
@@ -25,7 +26,7 @@ source=(
   '50-lapis-libcamera-only.conf'
   '99-lapis-wifi-mac.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -50,6 +51,8 @@ package() {
     "$pkgdir/usr/share/libcamera/ipa/simple/gc13a0.yaml"
   install -Dm644 gc13a0.yaml \
     "$pkgdir/usr/share/libcamera/ipa/simple/gc13a2.yaml"
+  install -Dm644 sc202cs.yaml \
+    "$pkgdir/usr/share/libcamera/ipa/simple/sc202cs.yaml"
   install -Dm644 machine-info "$pkgdir/etc/machine-info"
   install -Dm644 99-lapis-sensors.gschema.override \
     "$pkgdir/usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override"
