@@ -1,24 +1,37 @@
 #!/usr/bin/env python3
-"""Keep a linear gamma ramp on the NT36532.
+"""Display gamma and color-temperature helper for the NT36532 panel.
 
-The factory native post-blend curve sits above identity. Android runs an
-inverse gamma before it. GNOME pixels are already gamma-encoded, so that
-curve alone lifts shadows and the desktop goes white. This restores the
-linear ramp and leaves the calibration files on disk for a later port that
-has both directions. The HDR profile is not applied.
+The factory native post-blend curve sits above identity because Android runs an
+inverse gamma ahead of it. GNOME pixels are already gamma-encoded, so the
+default mode restores a linear 10-bit ramp. Users can also select a subtle
+white-point preset (linear, warm, reading, cool) which is persisted and
+re-applied automatically on login by lapis-qdcm.service.
 """
 
+import argparse
 import binascii
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 from gi.repository import Gio, GLib
 
 QDCM = {
     "tianma": "/usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json",
     "boe": "/usr/share/qdcm/qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json",
+}
+STATE = Path.home() / ".config/lapis/qdcm.json"
+
+# RGB channel multipliers for 10-bit linear ramps (default D65 = 1, 1, 1).
+MODES = {
+    "linear": (1.00, 1.00, 1.00),
+    "warm": (1.00, 0.96, 0.90),
+    "reading": (1.00, 0.91, 0.78),
+    "cool": (0.95, 0.98, 1.00),
 }
 
 
@@ -34,14 +47,56 @@ def unswap(hex_text):
 
 
 def panel_name():
-    log = subprocess.check_output(["dmesg"], text=True, errors="replace")
-    if "DISP_ID_DET=0" in log or "(BOE" in log:
-        return "boe"
+    try:
+        log = subprocess.check_output(
+            ["dmesg"], text=True, errors="replace", stderr=subprocess.DEVNULL
+        )
+        if "DISP_ID_DET=0" in log or "(BOE" in log:
+            return "boe"
+    except (OSError, subprocess.SubprocessError):
+        pass
     return "tianma"
 
 
+def load_mode():
+    try:
+        data = json.loads(STATE.read_text(encoding="utf-8"))
+        mode = data.get("mode", "linear")
+        if mode in MODES:
+            return mode
+    except (OSError, json.JSONDecodeError, AttributeError):
+        pass
+    return "linear"
+
+
+def save_mode(mode):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(STATE.parent), prefix=".qdcm.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"mode": mode}, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, STATE)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def build_ramps(mode):
+    r_mul, g_mul, b_mul = MODES[mode]
+    red = [min(65535, int(round((i << 6) * r_mul))) for i in range(1024)]
+    green = [min(65535, int(round((i << 6) * g_mul))) for i in range(1024)]
+    blue = [min(65535, int(round((i << 6) * b_mul))) for i in range(1024)]
+    return red, green, blue
+
+
 def native_ramps(path):
-    doc = json.loads(open(path).read())
+    doc = json.loads(Path(path).read_text(encoding="utf-8"))
     panel = next(key for key in doc if key.startswith("nt36532_"))
     native = json.loads(unswap(doc[panel]["Lnative"]["PostBlendGC"]))
     if not native.get("enable", False):
@@ -93,7 +148,11 @@ def set_gamma(proxy, red, green, blue):
     ).unpack()
     if len(current[0]) != 1024:
         raise SystemExit(f"CRTC gamma is {len(current[0])} entries, not 1024")
-    if list(current[0][:4]) == list(red[:4]) and list(current[2][:4]) == list(blue[:4]):
+    if (
+        list(current[0][-4:]) == list(red[-4:])
+        and list(current[1][-4:]) == list(green[-4:])
+        and list(current[2][-4:]) == list(blue[-4:])
+    ):
         return False
     proxy.call_sync(
         "SetCrtcGamma",
@@ -105,7 +164,7 @@ def set_gamma(proxy, red, green, blue):
     return True
 
 
-def apply(red, green, blue):
+def apply(red, green, blue, duration=4.0):
     """Keep the curve in place while the greeter registers the display.
 
     That registration programs the linear ramp after the first call, which
@@ -114,8 +173,8 @@ def apply(red, green, blue):
     """
     proxy = connect()
     wrote = 0
-    deadline = time.monotonic() + 4
-    while time.monotonic() < deadline:
+    deadline = time.monotonic() + duration
+    while True:
         try:
             if set_gamma(proxy, red, green, blue):
                 wrote += 1
@@ -128,14 +187,41 @@ def apply(red, green, blue):
             except SystemExit as stop:
                 print(stop, flush=True)
                 return wrote
+        if time.monotonic() >= deadline:
+            return wrote
         time.sleep(0.4)
-    return wrote
 
 
 def main():
-    ramp = [value << 6 for value in range(1024)]
-    wrote = apply(ramp, ramp, ramp)
-    print(f"linear gamma, 1024 entries, writes {wrote}")
+    parser = argparse.ArgumentParser(description="TB520FU display gamma and white-point tool")
+    parser.add_argument(
+        "mode",
+        nargs="?",
+        default="apply",
+        choices=["apply", "status", *MODES.keys()],
+        help="apply saved mode (default), show status, or select linear/warm/reading/cool",
+    )
+    args = parser.parse_args()
+
+    if args.mode == "status":
+        mode = load_mode()
+        print(f"mode={mode}")
+        print(f"panel={panel_name()}")
+        print(f"available={','.join(MODES.keys())}")
+        return 0
+
+    if args.mode == "apply":
+        mode = load_mode()
+        duration = 4.0
+    else:
+        mode = args.mode
+        save_mode(mode)
+        duration = 0.0
+
+    red, green, blue = build_ramps(mode)
+    wrote = apply(red, green, blue, duration=duration)
+    print(f"{mode} gamma, 1024 entries, writes {wrote}")
+    return 0
 
 
 if __name__ == "__main__":
