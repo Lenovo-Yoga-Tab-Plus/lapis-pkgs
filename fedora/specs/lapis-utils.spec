@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        24%{?dist}
+Release:        25%{?dist}
 Summary:        Slot, charge, flashlight, pen, Dolby, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -27,7 +27,8 @@ Requires:       wireplumber
 Requires:       ladspa-swh-plugins
 Requires:       pipewire
 Requires:       pipewire-utils
-Requires:       libpulse
+# pactl comes from pulseaudio-utils, and the library is pulseaudio-libs.
+Requires:       pulseaudio-libs
 Requires:       pulseaudio-utils
 
 %global debug_package %{nil}
