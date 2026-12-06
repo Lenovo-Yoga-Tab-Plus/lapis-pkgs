@@ -1,16 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 set -eu
-usage() { echo "usage: lapis-flashlight {on [0-100]|off|status}" >&2; exit 2; }
+usage() { echo "usage: lapis-flashlight {on [1-100]|off|toggle [1-100]|status}" >&2; exit 2; }
 command=${1:-}
 case "$command" in
-	on)
-		requested_level=${2:-40}
+	on|toggle)
+		requested_level=${2:-45}
 		[ "$#" -le 2 ] || usage
 		case "$requested_level" in
 			''|*[!0-9]*) usage ;;
 		esac
-		[ "$requested_level" -le 100 ] || usage
+		[ "$requested_level" -ge 1 ] && [ "$requested_level" -le 100 ] || usage
 		;;
 	off|status)
 		requested_level=
@@ -26,7 +26,7 @@ sysfs_flash_nodes() {
 nodes=$(sysfs_flash_nodes)
 if [ -z "$nodes" ]; then
 	if [ "$command" = status ]; then
-		echo "flashlight: unavailable (PM8550 flash LED not in DT / module not loaded; cameras not brought up yet)"
+		echo "flashlight: unavailable (no flash LED sysfs nodes)"
 		exit 0
 	fi
 	echo "lapis-flashlight: no flash LED sysfs nodes" >&2
@@ -34,10 +34,32 @@ if [ -z "$nodes" ]; then
 fi
 if [ "$command" = status ]; then
 	for node in $nodes; do
-		printf '%s brightness=%s max=%s\n' \
-			"${node##*/}" "$(cat "$node/brightness")" "$(cat "$node/max_brightness")"
+		cur=$(cat "$node/brightness")
+		max=$(cat "$node/max_brightness")
+		pct=0
+		if [ "$cur" -gt 0 ] && [ "$max" -gt 0 ]; then
+			pct=$((cur * 100 / max))
+			[ "$pct" -ge 1 ] || pct=1
+		fi
+		printf '%s brightness=%s max=%s percent=%s%%\n' \
+			"${node##*/}" "$cur" "$max" "$pct"
 	done
 	exit 0
+fi
+if [ "$command" = toggle ]; then
+	any_on=0
+	for node in $nodes; do
+		cur=$(cat "$node/brightness")
+		if [ "$cur" -gt 0 ]; then
+			any_on=1
+			break
+		fi
+	done
+	if [ "$any_on" -eq 1 ]; then
+		command=off
+	else
+		command=on
+	fi
 fi
 for node in $nodes; do
 	max=$(cat "$node/max_brightness")

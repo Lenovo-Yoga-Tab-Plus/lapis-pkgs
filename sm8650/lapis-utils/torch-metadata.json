@@ -1,7 +1,7 @@
 {
   "uuid": "torch@lapis",
   "name": "Torch",
-  "description": "Turn the camera torch on and off.",
-  "shell-version": ["51"],
+  "description": "Control the camera torch and brightness levels from GNOME Quick Settings.",
+  "shell-version": ["48", "49", "50", "51", "52"],
   "session-modes": ["user"]
 }
