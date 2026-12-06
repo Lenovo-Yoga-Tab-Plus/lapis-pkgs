@@ -1,6 +1,6 @@
 Name:           lapis-sound-conf
 Version:        1.0
-Release:        6%{?dist}
+Release:        7%{?dist}
 Summary:        Speaker, microphone, and topology configuration for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs

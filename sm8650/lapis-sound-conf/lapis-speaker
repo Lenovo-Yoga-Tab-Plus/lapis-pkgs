@@ -14,8 +14,10 @@ only when those controls are not loaded yet.
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -226,9 +228,27 @@ wireplumber.components = [
 """
 
 
+def atomic_write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def save_state(profile, bass, dialog, loudness):
-    STATE.parent.mkdir(parents=True, exist_ok=True)
-    STATE.write_text(json.dumps({
+    atomic_write(STATE, json.dumps({
         "profile": profile,
         "bass": bass,
         "dialog": dialog,
@@ -254,8 +274,7 @@ def load_state():
 
 
 def write_conf(profile, bass, dialog, loudness):
-    CONF.parent.mkdir(parents=True, exist_ok=True)
-    CONF.write_text(render(profile, bass, dialog, loudness))
+    atomic_write(CONF, render(profile, bass, dialog, loudness))
     save_state(profile, bass, dialog, loudness)
 
 
@@ -505,9 +524,13 @@ def dolby_owns_audio():
 
 if __name__ == "__main__":
     if dolby_owns_audio():
+        dolby_gui = "/usr/bin/lapis-dolby-settings"
+        if len(sys.argv) == 1 and os.path.exists(dolby_gui) and os.access(dolby_gui, os.X_OK):
+            os.execv(dolby_gui, [dolby_gui])
         print(
-            "Speaker processing is lapis-dolby. "
-            "Toggle it in quick settings, or run: lapis-dolby profile dynamic|movie|music|game|voice",
+            "Speaker processing is managed by lapis-dolby. "
+            "Open Dolby Settings (lapis-dolby-settings), toggle it in quick settings, "
+            "or run: lapis-dolby profile dynamic|movie|music|game|voice",
             file=sys.stderr,
         )
         raise SystemExit(0)

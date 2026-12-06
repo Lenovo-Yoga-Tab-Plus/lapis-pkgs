@@ -1,6 +1,6 @@
 pkgname=lapis-sound-conf
 pkgver=1.0
-pkgrel=6
+pkgrel=7
 pkgdesc='Speaker, microphone, and topology configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT')
