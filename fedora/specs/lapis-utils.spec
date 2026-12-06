@@ -1,7 +1,7 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        25%{?dist}
-Summary:        Slot, charge, flashlight, pen, Dolby, MAC, auto-brightness, QDCM, and clock tools
+Release:        26%{?dist}
+Summary:        Slot, charge, camera, flashlight, pen, Dolby, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 ExclusiveArch:  aarch64
@@ -49,6 +49,7 @@ gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
 install -Dm755 %{lapis_sourcedir}/lapis-hardware-mac %{buildroot}/usr/bin/lapis-hardware-mac
 install -Dm755 %{lapis_sourcedir}/lapis-slot %{buildroot}/usr/bin/lapis-slot
 install -Dm755 %{lapis_sourcedir}/lapis-charge %{buildroot}/usr/bin/lapis-charge
+install -Dm755 %{lapis_sourcedir}/lapis-camera %{buildroot}/usr/bin/lapis-camera
 install -Dm755 %{lapis_sourcedir}/lapis-flashlight %{buildroot}/usr/bin/lapis-flashlight
 install -Dm755 %{lapis_sourcedir}/lapis-autobright %{buildroot}/usr/bin/lapis-autobright
 install -Dm755 %{lapis_sourcedir}/lapis-clock %{buildroot}/usr/bin/lapis-clock
@@ -165,6 +166,7 @@ systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 /usr/bin/lapis-hardware-mac
 /usr/bin/lapis-slot
 /usr/bin/lapis-charge
+/usr/bin/lapis-camera
 /usr/bin/lapis-flashlight
 /usr/bin/lapis-autobright
 /usr/bin/lapis-clock
