@@ -25,7 +25,13 @@ import subprocess
 import time
 
 EV_KEY = 0x01
+EV_SYN = 0x00
 EV_FF = 0x15
+KEY_LEFTCTRL = 29
+KEY_Z = 44
+KEY_LEFT = 105
+KEY_RIGHT = 106
+KEY_PLAYPAUSE = 164
 KEY_UNKNOWN = 240
 BTN_TOOL_PEN = 320
 BTN_TOUCH = 330
@@ -43,9 +49,24 @@ TOUCH = "Novatek NT36532E Touchscreen"
 # vertical, and that pairing ignores the palm-rejection switch. An idle
 # touchscreen in the pen's device group takes the drop instead.
 ANCHOR = "Lapis Pen Touch Anchor"
+REMOTE = "Lapis Pen Remote Keys"
 HAPTICS = "qcom-hv-haptics"
 PEN_NAME = "Lenovo Tab Pen Pro"
-ACTIONS = ("toolbox", "screenshot", "note", "easyjot", "magnifier", "app", "none")
+ACTIONS = (
+    "toolbox",
+    "screenshot",
+    "note",
+    "easyjot",
+    "magnifier",
+    "overview",
+    "toggle_palm",
+    "undo",
+    "play_pause",
+    "next_slide",
+    "prev_slide",
+    "app",
+    "none",
+)
 # Short constant-force ticks. 0 is off. The stock slider is 1..3.
 HAPTIC_LEVEL = {1: (0x1800, 12), 2: (0x3000, 18), 3: (0x5000, 28)}
 
@@ -56,6 +77,13 @@ DEFAULTS = {
     "double_app": "",
     "palm": False,
     "haptic": 0,
+    "pen_vibrator": False,
+    "pen_uplink": 0,
+    "game_mode": 0,
+    "float_visible": True,
+    "snap_edge": True,
+    "note_app": "",
+    "easyjot_app": "",
     "lost_alert": True,
     "low_battery": 20,
 }
@@ -149,12 +177,23 @@ def load_config():
     for key in ("click", "double"):
         if raw.get(key) in ACTIONS:
             cfg[key] = raw[key]
-    for key in ("app", "double_app"):
+    for key in ("app", "double_app", "note_app", "easyjot_app"):
         if isinstance(raw.get(key), str):
             cfg[key] = raw[key]
     cfg["palm"] = bool(raw.get("palm", cfg["palm"]))
+    cfg["pen_vibrator"] = bool(raw.get("pen_vibrator", cfg["pen_vibrator"]))
+    cfg["float_visible"] = bool(raw.get("float_visible", cfg["float_visible"]))
+    cfg["snap_edge"] = bool(raw.get("snap_edge", cfg["snap_edge"]))
     try:
         cfg["haptic"] = max(0, min(3, int(raw.get("haptic", 0))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        cfg["pen_uplink"] = 1 if int(raw.get("pen_uplink", 0)) else 0
+    except (TypeError, ValueError):
+        pass
+    try:
+        cfg["game_mode"] = max(0, min(2, int(raw.get("game_mode", 0))))
     except (TypeError, ValueError):
         pass
     cfg["lost_alert"] = bool(raw.get("lost_alert", cfg["lost_alert"]))
@@ -163,6 +202,122 @@ def load_config():
     except (TypeError, ValueError):
         pass
     return cfg, path, stamp
+
+
+def save_user_config_key(key, value):
+    """Update one key in the active user's pen.json atomically."""
+    session = session_user()
+    if session is None:
+        return False
+    user, _uid = session
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return False
+    cfg_dir = os.path.join(pw.pw_dir, ".config", "lapis")
+    path = os.path.join(cfg_dir, "pen.json")
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                data = loaded
+    except (OSError, json.JSONDecodeError):
+        pass
+    data[key] = value
+    try:
+        os.makedirs(cfg_dir, exist_ok=True)
+        os.chown(cfg_dir, pw.pw_uid, pw.pw_gid)
+        tmp = f"{path}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chown(tmp, pw.pw_uid, pw.pw_gid)
+        os.replace(tmp, path)
+        return True
+    except OSError as exc:
+        print(f"pen-button: save {key}: {exc}", flush=True)
+        return False
+
+
+def find_nt36532e_sysfs():
+    for path in sorted(glob.glob("/sys/bus/spi/devices/*/pen_uplink")):
+        return os.path.dirname(path)
+    return None
+
+
+def write_sysfs_attr(base, name, value):
+    if not base:
+        return False
+    target = os.path.join(base, name)
+    if not os.path.exists(target):
+        return False
+    try:
+        with open(target, "w", encoding="ascii") as fh:
+            fh.write(f"{value}\n")
+        return True
+    except OSError as exc:
+        print(f"pen-button: sysfs {name}={value}: {exc}", flush=True)
+        return False
+
+
+class RemoteKeys:
+    """Virtual uinput keyboard for presentation, media, and undo shortcuts."""
+
+    KEYS = (KEY_LEFTCTRL, KEY_Z, KEY_LEFT, KEY_RIGHT, KEY_PLAYPAUSE)
+
+    def __init__(self):
+        self.fd = None
+
+    def open(self):
+        if self.fd is not None:
+            return True
+        try:
+            fd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
+        except OSError as exc:
+            print(f"pen-button: remote uinput {exc}", flush=True)
+            return False
+        try:
+            fcntl.ioctl(fd, _iow(100, 4), EV_KEY)
+            for code in self.KEYS:
+                fcntl.ioctl(fd, _iow(101, 4), code)
+            setup = bytearray(struct.pack(
+                "HHHH80sI", 0x0006, 0x17EF, 0x520E, 1, REMOTE.encode(), 0))
+            fcntl.ioctl(fd, _iow(3, len(setup)), setup)
+            fcntl.ioctl(fd, 0x5501)
+        except OSError as exc:
+            os.close(fd)
+            print(f"pen-button: remote setup {exc}", flush=True)
+            return False
+        self.fd = fd
+        return True
+
+    def _emit(self, etype, code, value):
+        os.write(self.fd, struct.pack("qqHHi", 0, 0, etype, code, value))
+
+    def tap(self, *codes):
+        if not self.open():
+            return False
+        try:
+            for code in codes:
+                self._emit(EV_KEY, code, 1)
+                self._emit(EV_SYN, 0, 0)
+            time.sleep(0.02)
+            for code in reversed(codes):
+                self._emit(EV_KEY, code, 0)
+                self._emit(EV_SYN, 0, 0)
+            return True
+        except OSError as exc:
+            print(f"pen-button: remote tap {exc}", flush=True)
+            self.close()
+            return False
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def events_named(name):
@@ -410,7 +565,7 @@ def notify(summary, body):
     )
 
 
-def run_action(cfg, which):
+def run_action(cfg, which, remote=None):
     action = cfg["click"] if which == "click" else cfg["double"]
     print(f"pen-button: {which} {action}", flush=True)
     if action == "none":
@@ -421,6 +576,24 @@ def run_action(cfg, which):
         return
     if action == "app":
         launch_app(cfg["app"] if which == "click" else cfg["double_app"])
+        return
+    if action == "toggle_palm":
+        new_palm = not bool(cfg.get("palm", False))
+        cfg["palm"] = new_palm
+        save_user_config_key("palm", new_palm)
+        notify("Tab Pen Pro", f"Palm rejection {'on' if new_palm else 'off'}.")
+        return
+    if action == "undo" and remote is not None:
+        remote.tap(KEY_LEFTCTRL, KEY_Z)
+        return
+    if action == "play_pause" and remote is not None:
+        remote.tap(KEY_PLAYPAUSE)
+        return
+    if action == "next_slide" and remote is not None:
+        remote.tap(KEY_RIGHT)
+        return
+    if action == "prev_slide" and remote is not None:
+        remote.tap(KEY_LEFT)
         return
     if session_call("org.lapis.Pen.RunAction", action):
         print(f"pen-button: {action}", flush=True)
@@ -549,6 +722,7 @@ def main():
     pending = {}
     roles = {}
     haptic = Haptic()
+    remote = RemoteKeys()
     cfg, path, stamp = load_config()
     click_at = None
     pen_was = None
@@ -559,12 +733,31 @@ def main():
     in_range = False
     reported_range = None
     next_active = 0.0
+    applied_hw = {"pen_vibrator": None, "pen_uplink": None, "game_mode": None}
     anchor = TouchAnchor()
     anchor.open()
+
+    def apply_hw_settings(current_cfg):
+        base = find_nt36532e_sysfs()
+        if not base:
+            return
+        want = {
+            "pen_vibrator": 1 if current_cfg["pen_vibrator"] else 0,
+            "pen_uplink": int(current_cfg["pen_uplink"]),
+            "game_mode": int(current_cfg["game_mode"]),
+        }
+        for attr, val in want.items():
+            if applied_hw[attr] != val:
+                if write_sysfs_attr(base, attr, val):
+                    applied_hw[attr] = val
+                    print(f"pen-button: hw {attr}={val}", flush=True)
+
+    apply_hw_settings(cfg)
 
     def shutdown(_signum=None, _frame=None):
         set_inhibit(False, force=True)
         anchor.close()
+        remote.close()
         haptic.close()
         raise SystemExit
 
@@ -577,12 +770,18 @@ def main():
             next_config = now + CONFIG_INTERVAL
             fresh, path, new_stamp = load_config()
             if new_stamp != stamp or fresh != cfg:
+                old_haptic = cfg["haptic"]
                 stamp = new_stamp
                 cfg = fresh
                 set_inhibit(cfg["palm"] and in_range)
+                apply_hw_settings(cfg)
+                if cfg["haptic"] and cfg["haptic"] != old_haptic:
+                    haptic.play(cfg["haptic"])
                 print(
                     f"pen-button: config click={cfg['click']} double={cfg['double']} "
-                    f"palm={int(cfg['palm'])} haptic={cfg['haptic']}",
+                    f"palm={int(cfg['palm'])} haptic={cfg['haptic']} "
+                    f"vib={int(cfg['pen_vibrator'])} uplink={cfg['pen_uplink']} "
+                    f"game={cfg['game_mode']}",
                     flush=True,
                 )
 
@@ -628,7 +827,8 @@ def main():
             if cfg["double"] == "none":
                 pass
             else:
-                run_action(cfg, "click")
+                run_action(cfg, "click", remote)
+                set_inhibit(cfg["palm"] and in_range)
 
         if now >= next_status:
             next_status = now + 15
@@ -678,7 +878,8 @@ def main():
             presses = result.count(KEY_UNKNOWN)
             if presses >= 2 and cfg["double"] != "none":
                 click_at = None
-                run_action(cfg, "double")
+                run_action(cfg, "double", remote)
+                set_inhibit(cfg["palm"] and in_range)
             elif presses:
                 button = True
             if BTN_TOUCH in result and cfg["haptic"]:
@@ -709,10 +910,12 @@ def main():
             now = time.monotonic()
             if cfg["double"] == "none":
                 click_at = None
-                run_action(cfg, "click")
+                run_action(cfg, "click", remote)
+                set_inhibit(cfg["palm"] and in_range)
             elif click_at is not None and now - click_at < DOUBLE_SEC:
                 click_at = None
-                run_action(cfg, "double")
+                run_action(cfg, "double", remote)
+                set_inhibit(cfg["palm"] and in_range)
             else:
                 click_at = now
 

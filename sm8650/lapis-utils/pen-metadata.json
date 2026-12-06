@@ -1,7 +1,7 @@
 {
   "uuid": "pen@lapis",
   "name": "Pen",
-  "description": "Tab Pen Pro battery and a floating shortcut icon.",
-  "shell-version": ["51"],
+  "description": "Tab Pen Pro battery, Quick Settings controls, and a draggable floating toolbox.",
+  "shell-version": ["48", "49", "50", "51", "52"],
   "session-modes": ["user"]
 }

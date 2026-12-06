@@ -2,14 +2,16 @@
 """Pen settings for the Yoga Tab Plus.
 
 This is the Linux side of PenService. The tail button, palm rejection,
-writing haptics, and the low-battery and disconnect notices are carried
-out by lapis-pen-button from the file this window writes. The floating
-actions themselves stay in the pen@lapis shell extension.
+writing haptics, digitizer uplink/vibrator/touch-mode controls, and the
+low-battery and disconnect notices are carried out by lapis-pen-button from
+the file this window writes. The floating actions themselves stay in the
+pen@lapis shell extension.
 
 Handwriting recognition and the pen firmware update are MyScript and a
 closed DFU package inside PenService.apk. They are not in this app.
 """
 
+import glob
 import json
 import os
 from pathlib import Path
@@ -24,10 +26,23 @@ ACTIONS = [
     ("note", "New note"),
     ("easyjot", "Easy Jot"),
     ("magnifier", "Magnifier"),
+    ("overview", "Activities overview"),
+    ("toggle_palm", "Toggle palm rejection"),
+    ("undo", "Undo (Ctrl+Z)"),
+    ("play_pause", "Play / Pause media"),
+    ("next_slide", "Next slide (Right)"),
+    ("prev_slide", "Previous slide (Left)"),
     ("app", "Open an app"),
     ("none", "Nothing"),
 ]
 ACTION_INDEX = {key: index for index, (key, _label) in enumerate(ACTIONS)}
+
+GAME_MODES = [
+    (0, "Normal"),
+    (1, "Low latency"),
+    (2, "High sensitivity"),
+]
+
 DEFAULTS = {
     "click": "toolbox",
     "double": "none",
@@ -35,6 +50,13 @@ DEFAULTS = {
     "double_app": "",
     "palm": False,
     "haptic": 0,
+    "pen_vibrator": False,
+    "pen_uplink": 0,
+    "game_mode": 0,
+    "float_visible": True,
+    "snap_edge": True,
+    "note_app": "",
+    "easyjot_app": "",
     "lost_alert": True,
     "low_battery": 20,
 }
@@ -51,13 +73,25 @@ def load_config():
     for key in ("click", "double"):
         if raw.get(key) in ACTION_INDEX:
             cfg[key] = raw[key]
-    for key in ("app", "double_app"):
+    for key in ("app", "double_app", "note_app", "easyjot_app"):
         if isinstance(raw.get(key), str):
             cfg[key] = raw[key]
-    cfg["palm"] = bool(raw.get("palm", False))
-    cfg["lost_alert"] = bool(raw.get("lost_alert", True))
+    for key in ("palm", "pen_vibrator", "float_visible", "snap_edge", "lost_alert"):
+        if key in raw:
+            cfg[key] = bool(raw[key])
     try:
         cfg["haptic"] = max(0, min(3, int(raw.get("haptic", 0))))
+    except (TypeError, ValueError):
+        pass
+    try:
+        cfg["pen_uplink"] = 1 if int(raw.get("pen_uplink", 0)) else 0
+    except (TypeError, ValueError):
+        pass
+    try:
+        cfg["game_mode"] = max(0, min(2, int(raw.get("game_mode", 0))))
+    except (TypeError, ValueError):
+        pass
+    try:
         cfg["low_battery"] = max(0, min(100, int(raw.get("low_battery", 20))))
     except (TypeError, ValueError):
         pass
@@ -67,15 +101,27 @@ def load_config():
 def save_config(cfg):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     tmp = CONFIG.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(cfg, handle, indent=2)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, CONFIG)
 
 
 def read_text(path):
     try:
-        return path.read_text(encoding="utf-8").strip()
+        return Path(path).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+def pen_hardware_id():
+    for path in sorted(glob.glob("/sys/bus/spi/devices/*/pen_id")):
+        text = read_text(path)
+        if text and text != "none":
+            return text
+    return ""
 
 
 def pen_status():
@@ -142,6 +188,7 @@ def main():
             self._cfg = load_config()
             self._ready = False
             self._apps = desktop_apps()
+            self._optional_apps = [("", "Automatic")] + list(self._apps)
 
         def do_activate(self):
             if self.get_active_window() is not None:
@@ -162,7 +209,7 @@ def main():
                 """
             )
             self.window = Adw.PreferencesWindow(application=self, title="Pen")
-            self.window.set_default_size(700, 780)
+            self.window.set_default_size(700, 820)
             Gtk.StyleContext.add_provider_for_display(
                 self.window.get_display(),
                 css,
@@ -173,13 +220,18 @@ def main():
             page = Adw.PreferencesPage(title="Pen", icon_name="input-tablet-symbolic")
 
             status = Adw.PreferencesGroup(title="Tab Pen Pro")
-            self.status_row = Adw.ActionRow(title="Pen", subtitle="Checking…")
+            self.status_row = Adw.ActionRow(title="Status", subtitle="Checking…")
             status.add(self.status_row)
+            self.pen_id_row = Adw.ActionRow(
+                title="Stylus hardware ID",
+                subtitle="Hover the pen over the display to detect",
+            )
+            status.add(self.pen_id_row)
             page.add(status)
 
             buttons = Adw.PreferencesGroup(
                 title="Tail button",
-                description="One press and two presses. The toolbox, screenshot, note, magnifier, and Easy Jot run in the shell.",
+                description="Single press and double press actions, including shell shortcuts, palm rejection toggle, undo, and presentation / media controls.",
             )
             self.click_row = self._action_row("One press", "click")
             self.double_row = self._action_row("Two presses", "double")
@@ -191,18 +243,67 @@ def main():
             buttons.add(self.double_app_row)
             page.add(buttons)
 
+            toolbox = Adw.PreferencesGroup(
+                title="Floating toolbox & apps",
+                description="Quick-access pen bubble on the desktop and apps launched by New Note and Easy Jot.",
+            )
+            self.float_visible = Adw.SwitchRow(
+                title="Show floating icon",
+                subtitle="Keep the draggable pen shortcut bubble on screen",
+                active=self._cfg["float_visible"],
+            )
+            self.float_visible.connect("notify::active", self.on_bool, "float_visible")
+            toolbox.add(self.float_visible)
+
+            self.snap_edge = Adw.SwitchRow(
+                title="Snap to screen edge",
+                subtitle="Dock the floating icon along the nearest left or right edge",
+                active=self._cfg["snap_edge"],
+            )
+            self.snap_edge.connect("notify::active", self.on_bool, "snap_edge")
+            toolbox.add(self.snap_edge)
+
+            self.note_app_row = self._optional_app_row(
+                "Note app", "note_app",
+                "Automatic prefers Rnote, Xournal++, or Text Editor",
+            )
+            toolbox.add(self.note_app_row)
+            self.easyjot_app_row = self._optional_app_row(
+                "Easy Jot app", "easyjot_app",
+                "Automatic prefers Rnote, Xournal++, Drawing, or Image Viewer",
+            )
+            toolbox.add(self.easyjot_app_row)
+            page.add(toolbox)
+
             feel = Adw.PreferencesGroup(
                 title="While writing",
-                description="Palm rejection turns the finger touchscreen off while the pen is in range. Haptics is a short tick from the tablet motor.",
+                description="Palm rejection, writing haptics, and Novatek digitizer controls.",
             )
-            self.palm = Adw.SwitchRow(title="Palm rejection", active=self._cfg["palm"])
-            self.palm.connect("notify::active", self.on_palm)
+            self.palm = Adw.SwitchRow(
+                title="Palm rejection",
+                subtitle="Disable finger touch while the pen is hovering or writing",
+                active=self._cfg["palm"],
+            )
+            self.palm.connect("notify::active", self.on_bool, "palm")
             feel.add(self.palm)
-            self.haptic_row = Adw.ActionRow(title="Writing haptic", subtitle=self._haptic_text())
+
+            self.pen_vibrator = Adw.SwitchRow(
+                title="Pen tip vibration",
+                subtitle="Enable the stylus's built-in writing texture motor via digitizer uplink",
+                active=self._cfg["pen_vibrator"],
+            )
+            self.pen_vibrator.connect("notify::active", self.on_bool, "pen_vibrator")
+            feel.add(self.pen_vibrator)
+
+            self.haptic_row = Adw.ActionRow(
+                title="Tablet haptic tick",
+                subtitle=self._haptic_text(),
+            )
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 3, 1)
             scale.set_draw_value(False)
             scale.set_round_digits(0)
             scale.set_hexpand(True)
+            scale.set_size_request(220, 48)
             scale.set_value(self._cfg["haptic"])
             for mark, label in ((0, "Off"), (1, "1"), (2, "2"), (3, "3")):
                 scale.add_mark(mark, Gtk.PositionType.BOTTOM, label)
@@ -210,6 +311,23 @@ def main():
             self.haptic = scale
             self.haptic_row.add_suffix(scale)
             feel.add(self.haptic_row)
+
+            self.pen_uplink = Adw.SwitchRow(
+                title="Extended pen uplink (483 µs)",
+                subtitle="Switch digitizer uplink from standard 372 µs to extended protocol mode",
+                active=bool(self._cfg["pen_uplink"]),
+            )
+            self.pen_uplink.connect("notify::active", self.on_uplink)
+            feel.add(self.pen_uplink)
+
+            self.game_mode_row = Adw.ComboRow(
+                title="Touch response mode",
+                subtitle="Adjust NT36532E touch controller latency and sensitivity",
+            )
+            self.game_mode_row.set_model(Gtk.StringList.new([label for _val, label in GAME_MODES]))
+            self.game_mode_row.set_selected(self._cfg["game_mode"])
+            self.game_mode_row.connect("notify::selected", self.on_game_mode)
+            feel.add(self.game_mode_row)
             page.add(feel)
 
             alerts = Adw.PreferencesGroup(title="Alerts")
@@ -218,7 +336,7 @@ def main():
                 subtitle="When the pen leaves Bluetooth and is not on the dock.",
                 active=self._cfg["lost_alert"],
             )
-            self.lost.connect("notify::active", self.on_lost)
+            self.lost.connect("notify::active", self.on_bool, "lost_alert")
             alerts.add(self.lost)
             self.low_row = Adw.ActionRow(
                 title="Low battery notice",
@@ -262,13 +380,27 @@ def main():
             row.connect("notify::selected", self.on_app, key)
             return row
 
+        def _optional_app_row(self, title, key, subtitle):
+            row = Adw.ComboRow(title=title, subtitle=subtitle)
+            row.set_model(Gtk.StringList.new([name for _app_id, name in self._optional_apps]))
+            row.set_enable_search(True)
+            current = self._cfg[key]
+            index = 0
+            for pos, (app_id, _name) in enumerate(self._optional_apps):
+                if app_id == current:
+                    index = pos
+                    break
+            row.set_selected(index)
+            row.connect("notify::selected", self.on_optional_app, key)
+            return row
+
         def _sync_app_rows(self):
             self.app_row.set_visible(self._cfg["click"] == "app" and bool(self._apps))
             self.double_app_row.set_visible(self._cfg["double"] == "app" and bool(self._apps))
 
         def _haptic_text(self):
             level = self._cfg["haptic"]
-            return "Off" if level == 0 else f"Level {level}"
+            return "Off" if level == 0 else f"Level {level} (plays a preview tick on change)"
 
         def _low_text(self):
             level = self._cfg["low_battery"]
@@ -278,6 +410,10 @@ def main():
 
         def refresh_status(self):
             self.status_row.set_subtitle(pen_status())
+            hw_id = pen_hardware_id()
+            self.pen_id_row.set_subtitle(
+                hw_id if hw_id else "Hover the pen over the display to detect"
+            )
             return True
 
         def on_action(self, row, _param, key):
@@ -299,10 +435,34 @@ def main():
             self._cfg[key] = self._apps[int(index)][0]
             self._save()
 
-        def on_palm(self, row, _param):
+        def on_optional_app(self, row, _param, key):
             if not self._ready:
                 return
-            self._cfg["palm"] = row.get_active()
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(self._optional_apps):
+                return
+            self._cfg[key] = self._optional_apps[int(index)][0]
+            self._save()
+
+        def on_bool(self, row, _param, key):
+            if not self._ready:
+                return
+            self._cfg[key] = row.get_active()
+            self._save()
+
+        def on_uplink(self, row, _param):
+            if not self._ready:
+                return
+            self._cfg["pen_uplink"] = 1 if row.get_active() else 0
+            self._save()
+
+        def on_game_mode(self, row, _param):
+            if not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(GAME_MODES):
+                return
+            self._cfg["game_mode"] = GAME_MODES[int(index)][0]
             self._save()
 
         def on_haptic(self, scale):
@@ -310,12 +470,6 @@ def main():
             self.haptic_row.set_subtitle(self._haptic_text())
             if self._ready:
                 self._save()
-
-        def on_lost(self, row, _param):
-            if not self._ready:
-                return
-            self._cfg["lost_alert"] = row.get_active()
-            self._save()
 
         def on_low(self, spin):
             self._cfg["low_battery"] = int(spin.get_value())
