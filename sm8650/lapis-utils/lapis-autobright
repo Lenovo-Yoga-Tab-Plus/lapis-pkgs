@@ -139,7 +139,8 @@ def clamp(value):
 
 class AutoBright:
     def __init__(self):
-        self.max_brightness = int(open(f"{BACKLIGHT}/max_brightness").read())
+        with open(f"{BACKLIGHT}/max_brightness") as handle:
+            self.max_brightness = max(1, int(handle.read().strip()))
         self.offset = self.load_offset()
         self.filtered = None
         self.anchor = None
@@ -176,10 +177,22 @@ class AutoBright:
 
     def save_offset(self):
         os.makedirs(os.path.dirname(OFFSET_PATH), exist_ok=True)
-        tmp = OFFSET_PATH + ".tmp"
-        with open(tmp, "w") as handle:
+        tmp = f"{OFFSET_PATH}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as handle:
             handle.write(f"{self.offset:.6f}\n")
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(tmp, OFFSET_PATH)
+
+    def reset_offset(self):
+        self.offset = 0.0
+        self.anchor = None
+        self.pending_since = None
+        try:
+            self.save_offset()
+        except OSError:
+            pass
+        print("slider offset reset to 0.000", flush=True)
 
     def read_pwm(self):
         with open(f"{BACKLIGHT}/brightness") as handle:
@@ -431,9 +444,14 @@ def main():
         loop.quit()
         return GLib.SOURCE_REMOVE
 
+    def on_reset():
+        bright.reset_offset()
+        return GLib.SOURCE_CONTINUE
+
     GLib.timeout_add(TICK_MS, tick)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_reset)
     try:
         loop.run()
     finally:
