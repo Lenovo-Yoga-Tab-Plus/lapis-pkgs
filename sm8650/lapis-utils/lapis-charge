@@ -13,9 +13,19 @@ import time
 BATTERY = Path("/sys/class/power_supply/qcom-battmgr-bat")
 CONFIG = Path("/etc/lapis-charge.json")
 
+PRESETS = {
+    "conservation": {"start": 75, "end": 80},
+    "balanced": {"start": 80, "end": 85},
+    "travel": {"start": 90, "end": 95},
+    "full": {"start": 95, "end": 100},
+}
 
-def read(name):
-    return (BATTERY / name).read_text().strip()
+
+def read(name, default=""):
+    try:
+        return (BATTERY / name).read_text().strip()
+    except OSError:
+        return default
 
 
 def number(name):
@@ -30,12 +40,49 @@ def status():
         "capacity", "state_of_health", "cycle_count", "charge_full",
         "charge_full_design", "current_now", "voltage_now", "temp",
         "charge_control_start_threshold", "charge_control_end_threshold")}
-    result["model"] = read("model_name")
-    result["status"] = read("status")
+    result["model"] = read("model_name", "unknown")
+    result["status"] = read("status", "unknown")
     full, design = result["charge_full"], result["charge_full_design"]
     result["full_to_design_percent"] = (
         round(full * 100 / design, 2) if full and design and design > 0 else None)
+    if result["voltage_now"] is not None and result["current_now"] is not None:
+        result["power_watts"] = round(
+            (result["voltage_now"] / 1_000_000) * (result["current_now"] / 1_000_000), 2
+        )
+    else:
+        result["power_watts"] = None
+    result["temp_c"] = round(result["temp"] / 10.0, 1) if result["temp"] is not None else None
     return result
+
+
+def print_summary(info):
+    cap = info.get("capacity")
+    cap_s = f"{cap}%" if cap is not None else "unknown"
+    print(f"Battery: {cap_s} ({info.get('status', 'unknown')}) [{info.get('model', 'unknown')}]")
+    if info.get("voltage_now") is not None and info.get("current_now") is not None:
+        v = info["voltage_now"] / 1_000_000
+        a = info["current_now"] / 1_000_000
+        w = info.get("power_watts")
+        print(f"Power:   {v:.2f} V, {a:+.2f} A ({w:+.2f} W)")
+    if info.get("temp_c") is not None:
+        print(f"Temp:    {info['temp_c']:.1f} C")
+    health_bits = []
+    if info.get("state_of_health") is not None:
+        health_bits.append(f"SOH {info['state_of_health']}%")
+    if info.get("full_to_design_percent") is not None:
+        health_bits.append(f"full/design {info['full_to_design_percent']}%")
+    if info.get("cycle_count") is not None:
+        health_bits.append(f"{info['cycle_count']} cycles")
+    if health_bits:
+        print(f"Health:  {', '.join(health_bits)}")
+    start = info.get("charge_control_start_threshold")
+    end = info.get("charge_control_end_threshold")
+    if start is not None and end is not None:
+        preset_name = next(
+            (name for name, cfg in PRESETS.items() if cfg["start"] == start and cfg["end"] == end),
+            "custom",
+        )
+        print(f"Limits:  start {start}%, stop {end}% ({preset_name})")
 
 
 def validate(config):
@@ -99,15 +146,21 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
     commands.add_parser("health")
+    commands.add_parser("summary")
     limit = commands.add_parser("limit")
     limit.add_argument("start", type=int)
     limit.add_argument("end", type=int)
+    preset = commands.add_parser("preset")
+    preset.add_argument("name", choices=sorted(PRESETS))
     commands.add_parser("reset")
     commands.add_parser("apply")
     arguments = parser.parse_args()
 
     if arguments.command in ("status", "health"):
         print(json.dumps(status(), indent=2))
+        return
+    if arguments.command == "summary":
+        print_summary(status())
         return
 
     if os.geteuid() != 0:
@@ -117,6 +170,8 @@ def main():
         config = validate(json.loads(CONFIG.read_text()))
     elif arguments.command == "limit":
         config = {"start": arguments.start, "end": arguments.end}
+    elif arguments.command == "preset":
+        config = dict(PRESETS[arguments.name])
     elif arguments.command == "reset":
         config = {"start": 95, "end": 100}
     else:
