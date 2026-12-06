@@ -34,18 +34,22 @@ when the filter node is missing.
 """
 
 import argparse
+import fcntl
 import json
 import math
 import os
+import select
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 CONF = Path.home() / ".config/wireplumber/wireplumber.conf.d/lapis-dolby.conf"
 OLD_SPEAKER = Path.home() / ".config/wireplumber/wireplumber.conf.d/lapis-speaker-dsp.conf"
 STATE = Path.home() / ".config/lapis/dolby.json"
+LOCK = Path.home() / ".config/lapis/.dolby.lock"
 SINK = "effect_output.lapis-dolby"
 
 # Dialogue amount is 0..16 in the stock XML and in LunarisDolby. The closed
@@ -210,17 +214,100 @@ def geq_gains(preset, bass_level, bass_curve, mid_level, treble_level):
     return [value / 16.0 for value in gains]
 
 
-def default_state():
+ENDPOINT_KEYS = (
+    "profile",
+    "preset",
+    "bass_level",
+    "bass_curve",
+    "mid_level",
+    "treble_level",
+    "dialog_level",
+    "surround_level",
+    "volmax_on",
+)
+
+
+def default_endpoint_settings():
     return {
-        "enabled": True,
         "profile": "dynamic",
-        "endpoint": "speaker",
         "preset": "flat",
         "bass_level": 0,
         "bass_curve": 0,
         "mid_level": 0,
         "treble_level": 0,
+        "dialog_level": None,
+        "surround_level": None,
+        "volmax_on": True,
     }
+
+
+def sanitize_endpoint_settings(raw):
+    cfg = default_endpoint_settings()
+    if not isinstance(raw, dict):
+        return cfg
+    if raw.get("profile") in PROFILES:
+        cfg["profile"] = raw["profile"]
+    if raw.get("preset") in PRESETS:
+        cfg["preset"] = raw["preset"]
+    try:
+        curve = int(raw.get("bass_curve", 0))
+    except (TypeError, ValueError):
+        curve = 0
+    cfg["bass_curve"] = curve if curve in (0, 1, 2) else 0
+    for key in ("bass_level", "mid_level", "treble_level"):
+        try:
+            cfg[key] = max(0, min(100, int(raw.get(key, 0))))
+        except (TypeError, ValueError):
+            cfg[key] = 0
+    dialog = raw.get("dialog_level")
+    if dialog is None or dialog == "" or dialog == "auto":
+        cfg["dialog_level"] = None
+    else:
+        try:
+            cfg["dialog_level"] = max(0, min(16, int(dialog)))
+        except (TypeError, ValueError):
+            cfg["dialog_level"] = None
+    surround = raw.get("surround_level")
+    if surround is None or surround == "" or surround == "auto":
+        cfg["surround_level"] = None
+    else:
+        try:
+            cfg["surround_level"] = max(0, min(256, int(surround)))
+        except (TypeError, ValueError):
+            cfg["surround_level"] = None
+    if "volmax_on" in raw:
+        cfg["volmax_on"] = bool(raw["volmax_on"])
+    return cfg
+
+
+def default_state():
+    state = {
+        "enabled": True,
+        "endpoint": "speaker",
+        "by_endpoint": {},
+    }
+    state.update(default_endpoint_settings())
+    return state
+
+
+def sync_endpoint_slot(state):
+    """Mirror top-level settings into state['by_endpoint'][endpoint]."""
+    by_ep = state.setdefault("by_endpoint", {})
+    by_ep[state["endpoint"]] = {key: state[key] for key in ENDPOINT_KEYS}
+
+
+def switch_endpoint(state, new_endpoint):
+    """Save outgoing endpoint settings and restore saved settings for new_endpoint."""
+    if new_endpoint not in ENDPOINTS or new_endpoint == state["endpoint"]:
+        return False
+    sync_endpoint_slot(state)
+    state["endpoint"] = new_endpoint
+    saved = state.get("by_endpoint", {}).get(new_endpoint)
+    restored = sanitize_endpoint_settings(saved) if isinstance(saved, dict) else default_endpoint_settings()
+    for key in ENDPOINT_KEYS:
+        state[key] = restored[key]
+    sync_endpoint_slot(state)
+    return True
 
 
 def load_state():
@@ -229,20 +316,34 @@ def load_state():
         data = json.loads(STATE.read_text())
     except (OSError, json.JSONDecodeError):
         data = {}
-    state.update({key: data[key] for key in state if key in data})
-    if state["profile"] not in PROFILES:
-        state["profile"] = "dynamic"
-    if state["endpoint"] not in ENDPOINTS:
-        state["endpoint"] = "speaker"
-    if state["preset"] not in PRESETS:
-        state["preset"] = "flat"
-    state["bass_curve"] = int(state["bass_curve"])
-    if state["bass_curve"] not in (0, 1, 2):
-        state["bass_curve"] = 0
-    for key in ("bass_level", "mid_level", "treble_level"):
-        state[key] = max(0, min(100, int(state[key])))
-    state["enabled"] = bool(state["enabled"])
+    if not isinstance(data, dict):
+        data = {}
+    if data.get("endpoint") in ENDPOINTS:
+        state["endpoint"] = data["endpoint"]
+    state["enabled"] = bool(data.get("enabled", True))
+    top = sanitize_endpoint_settings(data)
+    for key in ENDPOINT_KEYS:
+        state[key] = top[key]
+    raw_by_ep = data.get("by_endpoint")
+    by_ep = {}
+    if isinstance(raw_by_ep, dict):
+        for ep, cfg in raw_by_ep.items():
+            if ep in ENDPOINTS and isinstance(cfg, dict):
+                by_ep[ep] = sanitize_endpoint_settings(cfg)
+    state["by_endpoint"] = by_ep
+    sync_endpoint_slot(state)
     return state
+
+
+@contextmanager
+def state_lock():
+    LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK, "a+", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def atomic_write(path, text):
@@ -265,15 +366,32 @@ def atomic_write(path, text):
 
 
 def save_state(state):
+    sync_endpoint_slot(state)
     atomic_write(STATE, json.dumps(state, indent=2) + "\n")
+
+
+def effective_dialog_steps(state):
+    override = state.get("dialog_level")
+    if override is not None:
+        return override
+    spec = PROFILES[state["profile"]][state["endpoint"]]
+    return spec["dialog"] if spec["dialog_on"] else 0
+
+
+def effective_surround_units(state):
+    override = state.get("surround_level")
+    if override is not None:
+        return override
+    return PROFILES[state["profile"]][state["endpoint"]]["surround"]
 
 
 def chain_targets(state):
     spec = PROFILES[state["profile"]][state["endpoint"]]
     tune = ENDPOINTS[state["endpoint"]]
     enabled = bool(state["enabled"])
-    dialog = spec["dialog"] * DIALOG_DB_PER_STEP if spec["dialog_on"] else 0.0
-    width = 1.0 + spec["surround"] / SURROUND_FULL_SCALE
+    dialog = effective_dialog_steps(state) * DIALOG_DB_PER_STEP
+    width = 1.0 + effective_surround_units(state) / SURROUND_FULL_SCALE
+    loud_on = enabled and bool(state.get("volmax_on", True))
     # Speakers clip above this even with the effect mixed out: the +6 dB
     # DSP gain and the driver high-pass are not part of the Dolby curve.
     guard = state["endpoint"] == "speaker"
@@ -284,7 +402,7 @@ def chain_targets(state):
         "dialog": dialog if enabled else 0.0,
         "opt": 1.0 if enabled and tune["optimizer"] else 0.0,
         "width": width if enabled else 1.0,
-        "loud": volmax_db(state["endpoint"], spec["volmax"], enabled),
+        "loud": volmax_db(state["endpoint"], spec["volmax"], loud_on),
         "limit": tune["limit"] if enabled or guard else 0.0,
         "release": SPEAKER_LIMIT_RELEASE if guard else 0.05,
         "mix": 1.0 if enabled else 0.0,
@@ -702,63 +820,147 @@ def playback_target():
     return ""
 
 
-def print_status(state):
+def status_dict(state):
     node = find_node()
-    print("on" if state["enabled"] else "off")
-    print(f"profile={state['profile']}")
-    print(f"endpoint={state['endpoint']}")
-    print(f"preset={state['preset']}")
-    print(f"bass_level={state['bass_level']}")
-    print(f"mid_level={state['mid_level']}")
-    print(f"treble_level={state['treble_level']}")
-    print(f"node={node if node is not None else ''}")
-    print(f"default={default_sink_name()}")
-    print(f"playback={playback_target()}")
+    info = {
+        "enabled": bool(state["enabled"]),
+        "profile": state["profile"],
+        "endpoint": state["endpoint"],
+        "preset": state["preset"],
+        "bass_level": state["bass_level"],
+        "bass_curve": state["bass_curve"],
+        "mid_level": state["mid_level"],
+        "treble_level": state["treble_level"],
+        "dialog_level": state["dialog_level"],
+        "dialog_effective": effective_dialog_steps(state),
+        "surround_level": state["surround_level"],
+        "surround_effective": effective_surround_units(state),
+        "volmax_on": bool(state.get("volmax_on", True)),
+        "node": node,
+        "default": default_sink_name(),
+        "playback": playback_target(),
+        "mix": None,
+        "bass": None,
+        "volmax": None,
+    }
     if node is not None:
-        wet = read_param(node, "mixL:Gain 1")
-        bass = read_param(node, "bassL:Gain")
-        loud = read_param(node, "lim:Input gain (dB)")
-        print(f"mix={wet if wet is not None else ''}")
-        print(f"bass={bass if bass is not None else ''}")
-        print(f"volmax={loud if loud is not None else ''}")
+        info["mix"] = read_param(node, "mixL:Gain 1")
+        info["bass"] = read_param(node, "bassL:Gain")
+        info["volmax"] = read_param(node, "lim:Input gain (dB)")
+    return info
+
+
+def print_status(state, as_json=False):
+    info = status_dict(state)
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return
+    print("on" if info["enabled"] else "off")
+    print(f"profile={info['profile']}")
+    print(f"endpoint={info['endpoint']}")
+    print(f"preset={info['preset']}")
+    print(f"bass_level={info['bass_level']}")
+    print(f"bass_curve={info['bass_curve']}")
+    print(f"mid_level={info['mid_level']}")
+    print(f"treble_level={info['treble_level']}")
+    print(f"dialog_level={'auto' if info['dialog_level'] is None else info['dialog_level']}")
+    print(f"dialog_effective={info['dialog_effective']}")
+    print(f"surround_level={'auto' if info['surround_level'] is None else info['surround_level']}")
+    print(f"surround_effective={info['surround_effective']}")
+    print(f"volmax_on={'on' if info['volmax_on'] else 'off'}")
+    print(f"node={info['node'] if info['node'] is not None else ''}")
+    print(f"default={info['default']}")
+    print(f"playback={info['playback']}")
+    if info["node"] is not None:
+        print(f"mix={info['mix'] if info['mix'] is not None else ''}")
+        print(f"bass={info['bass'] if info['bass'] is not None else ''}")
+        print(f"volmax={info['volmax'] if info['volmax'] is not None else ''}")
+
+
+def reconcile_follow(last):
+    endpoint = endpoint_for(default_sink_name())
+    with state_lock():
+        state = load_state()
+        if not STATE.exists() or not CONF.exists():
+            if endpoint:
+                switch_endpoint(state, endpoint)
+            apply_state(state)
+            return state["endpoint"]
+        if endpoint and endpoint != state["endpoint"]:
+            previous = chain_targets(state)
+            switch_endpoint(state, endpoint)
+            apply_state(state, previous=previous)
+            return endpoint
+        if endpoint != last:
+            node = find_node()
+            if node is not None and has_controls(node):
+                push_params(node, chain_targets(state))
+                push_geq(node, state)
+            return endpoint
+    return last
 
 
 def follow():
     last = None
     while True:
         try:
-            endpoint = endpoint_for(default_sink_name())
-            state = load_state()
-            if not STATE.exists() or not CONF.exists():
-                if endpoint:
-                    state["endpoint"] = endpoint
-                apply_state(state)
-                last = state["endpoint"]
-            elif endpoint and endpoint != state["endpoint"]:
-                previous = chain_targets(state)
-                state["endpoint"] = endpoint
-                apply_state(state, previous=previous)
-                last = endpoint
-            elif endpoint != last:
-                node = find_node()
-                if node is not None and has_controls(node):
-                    push_params(node, chain_targets(state))
-                    push_geq(node, state)
-                last = endpoint
+            last = reconcile_follow(last)
         except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
             print(f"lapis-dolby: {exc}", file=sys.stderr)
-        time.sleep(2)
+
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                ["pactl", "subscribe"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                bufsize=1,
+            )
+        except OSError:
+            time.sleep(2)
+            continue
+
+        try:
+            while proc.poll() is None:
+                ready, _, _ = select.select([proc.stdout], [], [], 10.0)
+                should_check = False
+                if ready:
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    lower = line.lower()
+                    if "on sink" in lower or "on server" in lower or "on card" in lower:
+                        should_check = True
+                else:
+                    # Periodic safety check if PipeWire rebuilt nodes without an event.
+                    should_check = True
+                if should_check:
+                    try:
+                        last = reconcile_follow(last)
+                    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+                        print(f"lapis-dolby: {exc}", file=sys.stderr)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+            time.sleep(1)
 
 
 def main():
     parser = argparse.ArgumentParser(description="Yoga Tab Plus Dolby filter")
     sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("status")
+    status_p = sub.add_parser("status")
+    status_p.add_argument("--json", action="store_true", help="output status as JSON")
     sub.add_parser("on")
     sub.add_parser("off")
     sub.add_parser("toggle")
     sub.add_parser("apply")
     sub.add_parser("follow")
+    sub.add_parser("reset")
     profile = sub.add_parser("profile")
     profile.add_argument("name", choices=ORDER)
     geq = sub.add_parser("geq")
@@ -766,51 +968,87 @@ def main():
     tone = sub.add_parser("tone")
     tone.add_argument("band", choices=["bass", "mid", "treble", "curve"])
     tone.add_argument("value", type=int)
+    dialog_p = sub.add_parser("dialog")
+    dialog_p.add_argument("value", help="auto or 0..16")
+    surround_p = sub.add_parser("surround")
+    surround_p.add_argument("value", help="auto or 0..256")
+    volmax_p = sub.add_parser("volmax")
+    volmax_p.add_argument("value", choices=["on", "off"])
     args = parser.parse_args()
     cmd = args.cmd or "status"
-    state = load_state()
 
     if cmd == "status":
-        print_status(state)
+        state = load_state()
+        print_status(state, as_json=getattr(args, "json", False))
         return 0
     if cmd == "follow":
         follow()
         return 0
 
-    previous = chain_targets(state)
-    if cmd == "on":
-        state["enabled"] = True
-    elif cmd == "off":
-        state["enabled"] = False
-    elif cmd == "toggle":
-        state["enabled"] = not state["enabled"]
-    elif cmd == "profile":
-        state["profile"] = args.name
-    elif cmd == "geq":
-        state["preset"] = args.name
-    elif cmd == "tone":
-        if args.band == "curve":
-            if args.value not in (0, 1, 2):
-                parser.error("curve is 0, 1 or 2")
-            state["bass_curve"] = args.value
-        else:
-            if not 0 <= args.value <= 100:
-                parser.error("level is 0..100")
-            state[f"{args.band}_level"] = args.value
-    elif cmd == "apply":
-        detected = endpoint_for(default_sink_name())
-        if detected:
-            state["endpoint"] = detected
+    with state_lock():
+        state = load_state()
+        previous = chain_targets(state)
+        if cmd == "on":
+            state["enabled"] = True
+        elif cmd == "off":
+            state["enabled"] = False
+        elif cmd == "toggle":
+            state["enabled"] = not state["enabled"]
+        elif cmd == "profile":
+            state["profile"] = args.name
+        elif cmd == "geq":
+            state["preset"] = args.name
+        elif cmd == "tone":
+            if args.band == "curve":
+                if args.value not in (0, 1, 2):
+                    parser.error("curve is 0, 1 or 2")
+                state["bass_curve"] = args.value
+            else:
+                if not 0 <= args.value <= 100:
+                    parser.error("level is 0..100")
+                state[f"{args.band}_level"] = args.value
+        elif cmd == "dialog":
+            if args.value == "auto":
+                state["dialog_level"] = None
+            else:
+                try:
+                    val = int(args.value)
+                except ValueError:
+                    parser.error("dialog must be auto or 0..16")
+                if not 0 <= val <= 16:
+                    parser.error("dialog is 0..16")
+                state["dialog_level"] = val
+        elif cmd == "surround":
+            if args.value == "auto":
+                state["surround_level"] = None
+            else:
+                try:
+                    val = int(args.value)
+                except ValueError:
+                    parser.error("surround must be auto or 0..256")
+                if not 0 <= val <= 256:
+                    parser.error("surround is 0..256")
+                state["surround_level"] = val
+        elif cmd == "volmax":
+            state["volmax_on"] = args.value == "on"
+        elif cmd == "reset":
+            defaults = default_endpoint_settings()
+            for key in ENDPOINT_KEYS:
+                state[key] = defaults[key]
+        elif cmd == "apply":
+            detected = endpoint_for(default_sink_name())
+            if detected:
+                switch_endpoint(state, detected)
 
-    try:
-        apply_state(state, previous=previous)
-    except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
-        print(f"lapis-dolby: {exc}", file=sys.stderr)
-        return 1
-    if cmd != "apply":
-        print("on" if state["enabled"] else "off")
-    else:
-        print_status(state)
+        try:
+            apply_state(state, previous=previous)
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+            print(f"lapis-dolby: {exc}", file=sys.stderr)
+            return 1
+        if cmd != "apply":
+            print("on" if state["enabled"] else "off")
+        else:
+            print_status(state)
     return 0
 
 

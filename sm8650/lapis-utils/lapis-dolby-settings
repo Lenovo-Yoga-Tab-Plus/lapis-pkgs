@@ -43,24 +43,72 @@ PRESETS = [
 ]
 PROFILE_LABELS = dict(PROFILES)
 PRESET_INDEX = {key: index for index, (key, _label) in enumerate(PRESETS)}
+BASS_CURVES = [
+    (0, "Balanced"),
+    (1, "Deep"),
+    (2, "Wide"),
+]
+DIALOG_OPTIONS = [
+    ("auto", "Profile default"),
+    ("0", "Off"),
+    ("4", "Low (+1 dB)"),
+    ("8", "Medium (+2 dB)"),
+    ("12", "High (+3 dB)"),
+    ("16", "Maximum (+4 dB)"),
+]
+DIALOG_INDEX = {key: index for index, (key, _label) in enumerate(DIALOG_OPTIONS)}
+SURROUND_OPTIONS = [
+    ("auto", "Profile default"),
+    ("0", "Off"),
+    ("48", "Subtle"),
+    ("96", "Movie / Game"),
+    ("160", "Wide"),
+    ("224", "Maximum"),
+]
+SURROUND_INDEX = {key: index for index, (key, _label) in enumerate(SURROUND_OPTIONS)}
 LEVELS = ("bass_level", "mid_level", "treble_level")
 TONE_BANDS = ("bass", "mid", "treble")
 ENDPOINTS = {
     "speaker": "Speakers",
     "headphone": "Headphones",
-    "other": "Other output",
+    "other": "External / Bluetooth",
 }
 
-# Profile, on/off, graphic-EQ preset and tone all update the running
-# filter. The CLI does not reload PipeWire for any of them.
+# Profile, on/off, graphic-EQ preset, tone, and enhancements all update
+# the running filter live. The CLI does not reload PipeWire for any of them.
 COMMAND_ORDER = [
+    "reset",
     "enabled",
     "profile",
     "preset",
+    "tone:curve",
     "tone:bass",
     "tone:mid",
     "tone:treble",
+    "dialog",
+    "surround",
+    "volmax",
 ]
+
+
+def _nearest_option(value, options, index_map):
+    text = "auto" if value in (None, "", "auto") else str(value)
+    if text in index_map:
+        return index_map[text]
+    try:
+        num = int(text)
+    except (TypeError, ValueError):
+        return 0
+    best_idx = 0
+    best_dist = 10**9
+    for idx, (key, _label) in enumerate(options):
+        if key == "auto":
+            continue
+        dist = abs(int(key) - num)
+        if dist < best_dist:
+            best_dist = dist
+            best_idx = idx
+    return best_idx
 
 
 def parse_status(text):
@@ -71,8 +119,14 @@ def parse_status(text):
         "endpoint": "speaker",
         "preset": "flat",
         "bass_level": 0,
+        "bass_curve": 0,
         "mid_level": 0,
         "treble_level": 0,
+        "dialog_level": "auto",
+        "dialog_effective": "",
+        "surround_level": "auto",
+        "surround_effective": "",
+        "volmax_on": True,
         "node": "",
         "default": "",
         "playback": "",
@@ -100,7 +154,15 @@ def parse_status(text):
             state[key] = max(0, min(100, int(state[key])))
         except (TypeError, ValueError):
             state[key] = 0
-    if any(key not in seen for key in LEVELS):
+    if "bass_curve" in seen:
+        try:
+            curve = int(state["bass_curve"])
+            state["bass_curve"] = curve if curve in (0, 1, 2) else 0
+        except (TypeError, ValueError):
+            state["bass_curve"] = 0
+    if "volmax_on" in seen:
+        state["volmax_on"] = str(state["volmax_on"]).lower() in ("on", "true", "1")
+    if any(key not in seen for key in (*LEVELS, "bass_curve", "dialog_level", "surround_level", "volmax_on")):
         for key, value in levels_from_disk().items():
             if key not in seen:
                 state[key] = value
@@ -110,7 +172,7 @@ def parse_status(text):
 
 
 def levels_from_disk():
-    """Tone levels live in the same state file lapis-dolby writes."""
+    """Tone and enhancement fields live in the same state file lapis-dolby writes."""
     try:
         data = json.loads(STATE.read_text())
     except (OSError, json.JSONDecodeError):
@@ -123,6 +185,17 @@ def levels_from_disk():
             found[key] = max(0, min(100, int(data[key])))
         except (TypeError, ValueError):
             continue
+    if "bass_curve" in data:
+        try:
+            curve = int(data["bass_curve"])
+            found["bass_curve"] = curve if curve in (0, 1, 2) else 0
+        except (TypeError, ValueError):
+            pass
+    for key in ("dialog_level", "surround_level"):
+        if key in data:
+            found[key] = "auto" if data[key] is None else str(data[key])
+    if "volmax_on" in data:
+        found["volmax_on"] = bool(data["volmax_on"])
     return found
 
 
@@ -289,7 +362,7 @@ def main():
 
             equalizer = Adw.PreferencesGroup(
                 title="Graphic equalizer",
-                description="Lunaris presets. Choosing one reloads the filter.",
+                description="Lunaris 20-band EQ presets. Saved separately for each audio output and updated live.",
             )
             self.preset_row = Adw.ComboRow(title="Preset")
             self.preset_row.set_model(Gtk.StringList.new([label for _key, label in PRESETS]))
@@ -300,8 +373,15 @@ def main():
 
             tone = Adw.PreferencesGroup(
                 title="Tone",
-                description="Bass, mid, and treble, from 0 to 100. A change reloads the filter.",
+                description="Bass, mid, treble, and bass response curve. Updated live without restarting audio.",
             )
+            self.curve_row = Adw.ComboRow(
+                title="Bass curve",
+                subtitle="How the bass boost is shaped across low frequencies",
+            )
+            self.curve_row.set_model(Gtk.StringList.new([label for _key, label in BASS_CURVES]))
+            self.curve_row.connect("notify::selected", self.on_curve)
+            tone.add(self.curve_row)
             self._scales = {}
             self._tone_rows = {}
             for band, title in (("bass", "Bass"), ("mid", "Mid"), ("treble", "Treble")):
@@ -310,6 +390,48 @@ def main():
                 self._scales[band] = scale
                 tone.add(row)
             page.add(tone)
+
+            enhance = Adw.PreferencesGroup(
+                title="Enhancements",
+                description="Override the active profile's speech clarity, stereo width, and loudness boost.",
+            )
+            self.dialog_row = Adw.ComboRow(
+                title="Dialogue enhancer",
+                subtitle="2.5 kHz voice clarity boost",
+            )
+            self.dialog_row.set_model(Gtk.StringList.new([label for _key, label in DIALOG_OPTIONS]))
+            self.dialog_row.connect("notify::selected", self.on_dialog)
+            enhance.add(self.dialog_row)
+
+            self.surround_row = Adw.ComboRow(
+                title="Surround widening",
+                subtitle="Mid/side stereo field expansion",
+            )
+            self.surround_row.set_model(Gtk.StringList.new([label for _key, label in SURROUND_OPTIONS]))
+            self.surround_row.connect("notify::selected", self.on_surround)
+            enhance.add(self.surround_row)
+
+            self.volmax_row = Adw.SwitchRow(
+                title="Volume boost",
+                subtitle="Apply profile loudness gain ahead of the clip-guard limiter",
+            )
+            self.volmax_row.connect("notify::active", self.on_volmax)
+            enhance.add(self.volmax_row)
+            page.add(enhance)
+
+            reset_group = Adw.PreferencesGroup()
+            reset_row = Adw.ActionRow(
+                title="Reset current output",
+                subtitle="Restore Dynamic profile, Flat EQ, and default enhancements for this output",
+            )
+            reset_btn = Gtk.Button(label="Reset")
+            reset_btn.set_valign(Gtk.Align.CENTER)
+            reset_btn.add_css_class("destructive-action")
+            reset_btn.connect("clicked", self.on_reset)
+            reset_row.add_suffix(reset_btn)
+            reset_row.set_activatable_widget(reset_btn)
+            reset_group.add(reset_row)
+            page.add(reset_group)
 
             self.window.add(page)
             page.set_sensitive(False)
@@ -353,6 +475,50 @@ def main():
                 return
             self.request_preset(PRESETS[int(index)][0])
 
+        def on_curve(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) not in (0, 1, 2):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("tone:curve", ["tone", "curve", str(int(index))])
+
+        def on_dialog(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(DIALOG_OPTIONS):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("dialog", ["dialog", DIALOG_OPTIONS[int(index)][0]])
+
+        def on_surround(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(SURROUND_OPTIONS):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("surround", ["surround", SURROUND_OPTIONS[int(index)][0]])
+
+        def on_volmax(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("volmax", ["volmax", "on" if row.get_active() else "off"])
+
+        def on_reset(self, _button):
+            if self._suppress or not self._ready:
+                return
+            self._tone_want.clear()
+            if self._tone_source is not None:
+                GLib.source_remove(self._tone_source)
+                self._tone_source = None
+            self._pending.clear()
+            self.status_row.set_subtitle("Resetting…")
+            self.submit("reset", ["reset"])
+
         def on_tone_pressed(self, _gesture, _n, _x, _y):
             self._editing = True
 
@@ -368,7 +534,7 @@ def main():
             self._tone_want[band] = value
             if self._tone_source is not None:
                 GLib.source_remove(self._tone_source)
-            self._tone_source = GLib.timeout_add(500, self.flush_tones)
+            self._tone_source = GLib.timeout_add(180, self.flush_tones)
 
         def flush_tones(self):
             self._tone_source = None
@@ -514,6 +680,18 @@ def main():
                 preset_index = PRESET_INDEX.get(state["preset"])
                 if preset_index is not None and self.preset_row.get_selected() != preset_index:
                     self.preset_row.set_selected(preset_index)
+                curve_index = int(state.get("bass_curve", 0))
+                if curve_index in (0, 1, 2) and self.curve_row.get_selected() != curve_index:
+                    self.curve_row.set_selected(curve_index)
+                dialog_index = _nearest_option(state.get("dialog_level"), DIALOG_OPTIONS, DIALOG_INDEX)
+                if self.dialog_row.get_selected() != dialog_index:
+                    self.dialog_row.set_selected(dialog_index)
+                surround_index = _nearest_option(state.get("surround_level"), SURROUND_OPTIONS, SURROUND_INDEX)
+                if self.surround_row.get_selected() != surround_index:
+                    self.surround_row.set_selected(surround_index)
+                volmax_on = bool(state.get("volmax_on", True))
+                if self.volmax_row.get_active() != volmax_on:
+                    self.volmax_row.set_active(volmax_on)
                 if not self._editing and not self._tone_want:
                     for band in TONE_BANDS:
                         if f"tone:{band}" in self._pending:
