@@ -53,7 +53,8 @@ load_config()
 
 acquire_lock()
 {
-	install -d -m 0755 "$state_dir" /run/lock
+	install -d -m 0700 "$state_dir"
+	install -d -m 0755 /run/lock
 	exec 9>"$lock_file"
 	flock -n 9 || die "another hotspot operation is in progress"
 }
@@ -460,19 +461,49 @@ start_hotspot()
 	trap - EXIT
 }
 
+list_clients()
+{
+	if [[ ! -e /sys/class/net/$ap_interface ]]; then
+		echo "lapis-hotspot: stopped"
+		return 3
+	fi
+	local stations
+	stations=$(iw dev "$ap_interface" station dump 2>/dev/null |
+		awk '/^Station / { print $2 }')
+	if [[ -z $stations ]]; then
+		echo "lapis-hotspot: 0 connected clients"
+		return 0
+	fi
+	local mac lease ip host
+	while IFS= read -r mac; do
+		[[ -n $mac ]] || continue
+		ip=unknown
+		host=
+		if [[ -r /var/lib/misc/dnsmasq.leases ]]; then
+			lease=$(awk -v m="${mac,,}" 'tolower($2) == m { print $3, $4; exit }' /var/lib/misc/dnsmasq.leases 2>/dev/null || true)
+			if [[ -n $lease ]]; then
+				ip=${lease%% *}
+				host=${lease#* }
+			fi
+		fi
+		printf '%s\t%s\t%s\n' "$mac" "$ip" "$host"
+	done <<<"$stations"
+}
+
 status_hotspot()
 {
 	if [[ ! -f $state_dir/state ]]; then
 		echo "lapis-hotspot: stopped"
 		return 3
 	fi
-	local parent channel upstream ap_mac
+	local parent channel upstream ap_mac clients
 	parent=$(state_value parent)
 	channel=$(state_value channel)
 	upstream=$(state_value upstream)
 	ap_mac=$(state_value ap_mac)
+	clients=$(iw dev "$ap_interface" station dump 2>/dev/null | grep -c '^Station ' || true)
 	echo "lapis-hotspot: interface=$ap_interface ap_mac=$ap_mac parent=$parent channel=$channel upstream=$upstream"
-	echo "lapis-hotspot: SSID=$HOTSPOT_SSID nat=$(state_value nat_backend)"
+	echo "lapis-hotspot: SSID=$HOTSPOT_SSID nat=$(state_value nat_backend) clients=${clients:-0}"
 	if ! pid_alive "$(state_value hostapd_pidfile)" ||
 		! pid_alive "$(state_value dnsmasq_pidfile)"; then
 		echo "lapis-hotspot: daemon failure (run stop then start)" >&2
@@ -491,6 +522,7 @@ main()
 		stop) stop_hotspot ;;
 		restart) stop_hotspot; start_hotspot ;;
 		status) status_hotspot ;;
+		clients) list_clients ;;
 		regulatory|reg)
 			case ${2:-show} in
 				show) show_regulatory ;;
@@ -500,7 +532,7 @@ main()
 			esac
 			;;
 		*)
-			echo "Usage: $0 {start|stop|restart|status|regulatory {show|set CODE|reset}}" >&2
+			echo "Usage: $0 {start|stop|restart|status|clients|regulatory {show|set CODE|reset}}" >&2
 			exit 2
 			;;
 	esac
