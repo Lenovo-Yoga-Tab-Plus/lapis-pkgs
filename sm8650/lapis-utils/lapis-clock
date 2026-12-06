@@ -187,14 +187,38 @@ def save():
             print(f"could not update runtime RTC offset: {exc}")
 
 
+def status():
+    now = system_epoch()
+    rtc = rtc_epoch()
+    efi_offset = rtcinfo_unix_offset()
+    stamp = stamp_epoch(STAMP)
+    boot_offset = None
+    try:
+        with open(BOOT_OFFSET_FILE, encoding="utf-8") as handle:
+            boot_offset = int(handle.read().strip()) & 0xFFFFFFFF
+    except (OSError, ValueError):
+        pass
+    print(f"system_epoch={now} ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(now))})")
+    if rtc is not None:
+        print(f"rtc_epoch={rtc} ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(rtc))})")
+    else:
+        print("rtc_epoch=unavailable")
+    print(f"efi_rtcinfo_offset={efi_offset}")
+    print(f"boot_driver_offset={boot_offset if boot_offset is not None else 'unset'}")
+    print(f"stamp_epoch={stamp if stamp is not None else 'none'}")
+    print(f"ntp_synchronized={'yes' if ntp_synchronized() else 'no'}")
+
+
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("restore", "save"):
-        print("usage: lapis-clock restore|save", file=sys.stderr)
+    if len(sys.argv) != 2 or sys.argv[1] not in ("restore", "save", "status"):
+        print("usage: lapis-clock restore|save|status", file=sys.stderr)
         return 2
     if sys.argv[1] == "restore":
         restore()
-    else:
+    elif sys.argv[1] == "save":
         save()
+    else:
+        status()
     return 0
 
 
