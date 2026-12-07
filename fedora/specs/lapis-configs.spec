@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        20%{?dist}
+Release:        21%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -53,10 +53,18 @@ install -Dm644 %{lapis_sourcedir}/50-lapis-libcamera-only.conf \
     %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 install -Dm644 %{lapis_sourcedir}/99-lapis-wifi-mac.conf \
     %{buildroot}/usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
+install -Dm644 %{lapis_sourcedir}/90-lapis-perf.rules \
+    %{buildroot}/usr/lib/udev/rules.d/90-lapis-perf.rules
+install -Dm644 %{lapis_sourcedir}/90-lapis-perf.conf \
+    %{buildroot}/usr/lib/sysctl.d/90-lapis-perf.conf
+install -Dm644 %{lapis_sourcedir}/90-lapis-perf.tmpfiles \
+    %{buildroot}/usr/lib/tmpfiles.d/90-lapis-perf.conf
+install -Dm644 %{lapis_sourcedir}/lapis-balanced.tuned.conf \
+    %{buildroot}/usr/lib/tuned/profiles/lapis-balanced/tuned.conf
+install -Dm644 %{lapis_sourcedir}/lapis-performance.tuned.conf \
+    %{buildroot}/usr/lib/tuned/profiles/lapis-performance/tuned.conf
 
-mkdir -p %{buildroot}/etc/systemd/system/getty.target.wants
-ln -s /usr/lib/systemd/system/serial-getty@.service \
-    %{buildroot}/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
+mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
     ln -s /dev/null %{buildroot}/etc/systemd/system/${target}.target
 done
@@ -78,10 +86,17 @@ if [ -f "$conf" ]; then
         printf 'DeviceScale=2\n' >> "$conf"
     fi
 fi
+ppd=/etc/tuned/ppd.conf
+if [ -f "$ppd" ]; then
+    sed -i \
+        -e 's/^balanced=balanced$/balanced=lapis-balanced/' \
+        -e 's/^balanced=balanced-battery$/balanced=lapis-balanced/' \
+        -e 's/^performance=throughput-performance$/performance=lapis-performance/' \
+        "$ppd"
+fi
 
 %files
 %config(noreplace) /etc/machine-info
-/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
 /etc/systemd/system/hibernate.target
 /etc/systemd/system/hybrid-sleep.target
 /etc/systemd/system/suspend-then-hibernate.target
@@ -94,6 +109,11 @@ fi
 /usr/lib/systemd/network/10-wlan.link
 /usr/lib/udev/rules.d/70-lapis-camera.rules
 /usr/lib/udev/rules.d/72-lapis-pogo.rules
+/usr/lib/udev/rules.d/90-lapis-perf.rules
+/usr/lib/sysctl.d/90-lapis-perf.conf
+/usr/lib/tmpfiles.d/90-lapis-perf.conf
+/usr/lib/tuned/profiles/lapis-balanced/tuned.conf
+/usr/lib/tuned/profiles/lapis-performance/tuned.conf
 /usr/share/libcamera/ipa/simple/gc13a0.yaml
 /usr/share/libcamera/ipa/simple/gc13a2.yaml
 /usr/share/libcamera/ipa/simple/sc202cs.yaml

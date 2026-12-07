@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=20
+pkgrel=21
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -25,8 +25,13 @@ source=(
   'sleep.conf'
   '50-lapis-libcamera-only.conf'
   '99-lapis-wifi-mac.conf'
+  '90-lapis-perf.rules'
+  '90-lapis-perf.conf'
+  '90-lapis-perf.tmpfiles'
+  'lapis-balanced.tuned.conf'
+  'lapis-performance.tuned.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -64,10 +69,18 @@ package() {
     "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf"
   install -Dm644 99-lapis-wifi-mac.conf \
     "$pkgdir/usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf"
+  install -Dm644 90-lapis-perf.rules \
+    "$pkgdir/usr/lib/udev/rules.d/90-lapis-perf.rules"
+  install -Dm644 90-lapis-perf.conf \
+    "$pkgdir/usr/lib/sysctl.d/90-lapis-perf.conf"
+  install -Dm644 90-lapis-perf.tmpfiles \
+    "$pkgdir/usr/lib/tmpfiles.d/90-lapis-perf.conf"
+  install -Dm644 lapis-balanced.tuned.conf \
+    "$pkgdir/usr/lib/tuned/profiles/lapis-balanced/tuned.conf"
+  install -Dm644 lapis-performance.tuned.conf \
+    "$pkgdir/usr/lib/tuned/profiles/lapis-performance/tuned.conf"
 
-  install -d "$pkgdir/etc/systemd/system/getty.target.wants"
-  ln -s /usr/lib/systemd/system/serial-getty@.service \
-    "$pkgdir/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service"
+  install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.
   for target in hibernate hybrid-sleep suspend-then-hibernate; do
     ln -s /dev/null "$pkgdir/etc/systemd/system/${target}.target"

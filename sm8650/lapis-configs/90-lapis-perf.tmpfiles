@@ -1,0 +1,2 @@
+# Avoid synchronous THP compaction micro-stutters during 144 Hz UI animations.
+w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise

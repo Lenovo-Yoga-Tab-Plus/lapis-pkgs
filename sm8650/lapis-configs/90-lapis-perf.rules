@@ -1,0 +1,13 @@
+# Trigger USB gadget serial console only when ttyGS0 actually appears so boot
+# never stalls 90s waiting on getty.target when gadget serial is inactive.
+ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyGS0", TAG+="systemd", ENV{SYSTEMD_WANTS}="serial-getty@ttyGS0.service"
+
+# UFS 4.0 has hardware command queuing: disable software elevator contention
+# and drop read-ahead from server defaults (4096 KB) to 128 KB for low-latency
+# random reads.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="128"
+
+# Poll Adreno 750 and UFS devfreq every 10 ms instead of 50-60 ms so 144 Hz
+# UI animations and scroll bursts ramp frequency within ~1-2 frames.
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="3d00000.gpu", ATTR{polling_interval}="10"
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{polling_interval}="10"

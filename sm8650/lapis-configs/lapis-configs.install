@@ -9,9 +9,22 @@ _lapis_plymouth_scale() {
   fi
 }
 
+_lapis_tuned_ppd() {
+  # tuned-ppd owns /etc/tuned/ppd.conf. Map balanced and performance to Lapis
+  # profiles so server throughput-performance defaults do not degrade UFS/144Hz.
+  local conf=/etc/tuned/ppd.conf
+  [ -f "$conf" ] || return 0
+  sed -i \
+    -e 's/^balanced=balanced$/balanced=lapis-balanced/' \
+    -e 's/^balanced=balanced-battery$/balanced=lapis-balanced/' \
+    -e 's/^performance=throughput-performance$/performance=lapis-performance/' \
+    "$conf"
+}
+
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas
   _lapis_plymouth_scale
+  _lapis_tuned_ppd
   # Undo the old print-renderer binary rename if a previous package left it.
   if [ -x /usr/lib/gnome-control-center-print-renderer.real ] &&
      [ ! -e /usr/lib/gnome-control-center-print-renderer ]; then

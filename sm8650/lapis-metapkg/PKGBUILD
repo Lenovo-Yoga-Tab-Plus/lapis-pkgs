@@ -1,6 +1,6 @@
 pkgname=lapis-metapkg
 pkgver=1.0
-pkgrel=8
+pkgrel=9
 pkgdesc='Lenovo Yoga Tab Plus support meta package'
 arch=('any')
 license=('MIT')
@@ -23,6 +23,7 @@ depends=(
   'iio-sensor-proxy'
   'lapis-sensor-proxy'
   'mesa'
+  'vulkan-freedreno'
   'wireless-regdb'
   'waydroid'
 )
