@@ -67,16 +67,8 @@ source=(
   'lapis-qdcm.service'
   'qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json'
   'qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json'
-  'lapis-osk/metadata.json'
-  'lapis-osk/extension.js'
-  'lapis-osk/prefs.js'
-  'lapis-osk/stylesheet.css'
-  'lapis-osk/lib/layout.js'
-  'lapis-osk/lib/sizing.js'
-  'lapis-osk/lib/toolbar.js'
-  'lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -146,21 +138,21 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/dolby@lapis/extension.js"
   install -Dm644 dolby-metadata.json \
     "$pkgdir/usr/share/gnome-shell/extensions/dolby@lapis/metadata.json"
-  install -Dm644 metadata.json \
+  install -Dm644 "$startdir/lapis-osk/metadata.json" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/metadata.json"
-  install -Dm644 extension.js \
+  install -Dm644 "$startdir/lapis-osk/extension.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/extension.js"
-  install -Dm644 prefs.js \
+  install -Dm644 "$startdir/lapis-osk/prefs.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/prefs.js"
-  install -Dm644 stylesheet.css \
+  install -Dm644 "$startdir/lapis-osk/stylesheet.css" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/stylesheet.css"
-  install -Dm644 layout.js \
+  install -Dm644 "$startdir/lapis-osk/lib/layout.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/layout.js"
-  install -Dm644 sizing.js \
+  install -Dm644 "$startdir/lapis-osk/lib/sizing.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js"
-  install -Dm644 toolbar.js \
+  install -Dm644 "$startdir/lapis-osk/lib/toolbar.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js"
-  install -Dm644 org.gnome.shell.extensions.lapis-osk.gschema.xml \
+  install -Dm644 "$startdir/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml"
   glib-compile-schemas \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas"
