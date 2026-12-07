@@ -6,8 +6,16 @@ import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Ex
 export default class LapisOskPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
+        const signalIds = [];
         window.default_width = 560;
         window.default_height = 600;
+
+        window.connect('close-request', () => {
+            for (const id of signalIds)
+                settings.disconnect(id);
+            signalIds.length = 0;
+            return false;
+        });
 
         const page = new Adw.PreferencesPage({
             title: _('Lapis OSK'),
@@ -23,7 +31,7 @@ export default class LapisOskPreferences extends ExtensionPreferences {
 
         const styleRow = this._combo(
             settings,
-            window,
+            signalIds,
             'layout-style',
             _('Layout style'),
             _('Full: numbers, shifted punctuation, arrows, Ctrl, Alt, Caps'),
@@ -61,17 +69,16 @@ export default class LapisOskPreferences extends ExtensionPreferences {
             landscapeRow.sensitive = active;
         };
         syncSizeSensitivity();
-        settings.connectObject(
-            'changed::compact-height', syncSizeSensitivity,
-            'changed::layout-style', syncSizeSensitivity,
-            window);
+        signalIds.push(
+            settings.connect('changed::compact-height', syncSizeSensitivity),
+            settings.connect('changed::layout-style', syncSizeSensitivity));
 
         const handed = new Adw.PreferencesGroup({title: _('One-handed mode')});
         page.add(handed);
 
         handed.add(this._combo(
             settings,
-            window,
+            signalIds,
             'one-handed-mode',
             _('Dock side'),
             _('Also available from the toolbar button'),
@@ -83,7 +90,7 @@ export default class LapisOskPreferences extends ExtensionPreferences {
 
         look.add(this._combo(
             settings,
-            window,
+            signalIds,
             'theme-style',
             _('Theme'),
             _('Auto switches with GNOME light/dark mode'),
@@ -101,18 +108,18 @@ export default class LapisOskPreferences extends ExtensionPreferences {
             _('Sets screen-keyboard-enabled while this extension is active')));
     }
 
-    _combo(settings, window, key, title, subtitle, values, labels) {
+    _combo(settings, signalIds, key, title, subtitle, values, labels) {
         const row = new Adw.ComboRow({title, subtitle});
         row.model = new Gtk.StringList({strings: labels});
         row.selected = Math.max(0, values.indexOf(settings.get_string(key)));
         row.connect('notify::selected', () => {
             settings.set_string(key, values[row.selected] ?? values[0]);
         });
-        settings.connectObject(`changed::${key}`, () => {
+        signalIds.push(settings.connect(`changed::${key}`, () => {
             const idx = values.indexOf(settings.get_string(key));
             if (idx >= 0 && row.selected !== idx)
                 row.selected = idx;
-        }, window);
+        }));
         return row;
     }
 
