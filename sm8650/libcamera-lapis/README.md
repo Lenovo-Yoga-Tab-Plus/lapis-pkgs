@@ -22,7 +22,11 @@ ISP does not fall back to uncalibrated defaults.
    - Registers `CameraSensorHelperSc202cs` (`blackLevel_ = 4096`, `1024 = 1x`)
    - Adds `sc202cs` sensor properties (1.75 µm pixel pitch, 2-frame exposure/vblank delays)
 
-Apply both patches in order on top of upstream `v0.7.2`, rebuild `libcamera` +
+3. `patches/0003-soft-isp-agc-antibanding.patch`
+   - Adds optional `Agc.flickerPeriod` (in µs, e.g. `10000` for 50 Hz mains, `8333` for 60 Hz)
+   - Quantizes Soft ISP exposure to integer multiples of `flickerPeriod` once exposure reaches one period, absorbing the remainder in analogue gain to stop indoor rolling-shutter banding
+
+Apply all patches in order on top of upstream `v0.7.2`, rebuild `libcamera` +
 `libcamera-ipa`, and re-sign the IPA modules with the distro key (or the
 package will isolate them).
 
