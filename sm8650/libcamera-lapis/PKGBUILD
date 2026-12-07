@@ -1,8 +1,7 @@
 pkgbase=libcamera-lapis
 pkgname=('libcamera' 'libcamera-ipa' 'libcamera-tools' 'gst-plugin-libcamera')
-epoch=1
 pkgver=0.7.2
-pkgrel=1
+pkgrel=10
 pkgdesc='Patched libcamera with TB520FU sensor helpers and Soft ISP 50/60 Hz anti-banding'
 arch=('aarch64')
 url='https://libcamera.org/'
@@ -68,7 +67,7 @@ build() {
 }
 
 package_libcamera() {
-  depends=('glibc' 'gnutls' "libcamera-ipa=${epoch}:${pkgver}-${pkgrel}" 'libyaml' 'sh' 'systemd-libs')
+  depends=('glibc' 'gnutls' "libcamera-ipa=${pkgver}-${pkgrel}" 'libyaml' 'sh' 'systemd-libs')
   provides=('libcamera.so=0.7-64' 'libcamera-base.so=0.7-64')
 
   install -d "$pkgdir/usr/lib" "$pkgdir/usr/include" "$pkgdir/usr/lib/pkgconfig"
@@ -83,7 +82,7 @@ package_libcamera() {
 
 package_libcamera-ipa() {
   pkgdesc='Signed Soft ISP IPA module for patched libcamera'
-  depends=('glibc' "libcamera=${epoch}:${pkgver}-${pkgrel}")
+  depends=('glibc' "libcamera=${pkgver}-${pkgrel}")
 
   install -d "$pkgdir/usr/lib/libcamera" "$pkgdir/usr/share"
   cp -a "$srcdir/staged/usr/lib/libcamera/ipa" "$pkgdir/usr/lib/libcamera/"
@@ -94,7 +93,7 @@ package_libcamera-ipa() {
 
 package_libcamera-tools() {
   pkgdesc='Command-line camera tools for patched libcamera'
-  depends=('glibc' "libcamera=${epoch}:${pkgver}-${pkgrel}" 'libdrm' 'libevent' 'libyaml')
+  depends=('glibc' "libcamera=${pkgver}-${pkgrel}" 'libdrm' 'libevent' 'libyaml')
   conflicts=('libcamera-tests<0.0.1-2')
 
   install -d "$pkgdir/usr/bin"
@@ -103,7 +102,7 @@ package_libcamera-tools() {
 
 package_gst-plugin-libcamera() {
   pkgdesc='GStreamer plugin for patched libcamera'
-  depends=('glib2' 'glibc' 'gst-plugins-base-libs' 'gstreamer' "libcamera=${epoch}:${pkgver}-${pkgrel}")
+  depends=('glib2' 'glibc' 'gst-plugins-base-libs' 'gstreamer' "libcamera=${pkgver}-${pkgrel}")
 
   install -d "$pkgdir/usr/lib/gstreamer-1.0"
   cp -a "$srcdir/staged/usr/lib/gstreamer-1.0/libgstlibcamera.so" "$pkgdir/usr/lib/gstreamer-1.0/"
