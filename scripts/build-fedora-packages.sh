@@ -105,6 +105,9 @@ source_dir_for() {
         kernel-lapis)
             printf '%s\n' "$BUILDER_ROOT/sm8650/linux-lapis"
             ;;
+        libcamera)
+            printf '%s\n' "$BUILDER_ROOT/sm8650/libcamera-lapis"
+            ;;
         *)
             if [ -d "$BUILDER_ROOT/sm8650/$name" ]; then
                 printf '%s\n' "$BUILDER_ROOT/sm8650/$name"

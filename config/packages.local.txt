@@ -12,4 +12,5 @@ lapis-adbd
 lapis-dracut
 lapis-grub-config
 lapis-fingerprint
+libcamera-lapis
 lapis-metapkg

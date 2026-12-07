@@ -15,7 +15,9 @@ RUN set -eux; \
       clang lld llvm \
       glib2 libgudev polkit libqmi protobuf-c qrtr dracut android-tools \
       pahole gtk-doc umockdev alsa-lib dbus ell json-c libical readline \
-      python-docutils python-pygments autoconf automake libtool; \
+      python-docutils python-pygments autoconf automake libtool \
+      libyaml gnutls libevent libdrm gstreamer gst-plugins-base-libs \
+      python-jinja python-ply python-yaml openssl; \
     pacman -Scc --noconfirm --disable-sandbox
 
 RUN useradd -m builder

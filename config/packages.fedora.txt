@@ -14,5 +14,6 @@ lapis-fingerprint
 qrtr
 hexagonrpc
 lapis-sensor-proxy
+libcamera
 kernel-lapis
 lapis-metapkg

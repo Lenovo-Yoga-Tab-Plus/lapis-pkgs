@@ -1,0 +1,110 @@
+pkgbase=libcamera-lapis
+pkgname=('libcamera' 'libcamera-ipa' 'libcamera-tools' 'gst-plugin-libcamera')
+epoch=1
+pkgver=0.7.2
+pkgrel=1
+pkgdesc='Patched libcamera with TB520FU sensor helpers and Soft ISP 50/60 Hz anti-banding'
+arch=('aarch64')
+url='https://libcamera.org/'
+license=('LGPL-2.1-or-later' 'GPL-2.0-or-later')
+options=('!strip' '!debug')
+makedepends=(
+  'gcc'
+  'meson'
+  'ninja'
+  'pkgconf'
+  'openssl'
+  'python-jinja'
+  'python-ply'
+  'python-yaml'
+  'libyaml'
+  'gnutls'
+  'systemd'
+  'libevent'
+  'libdrm'
+  'glib2'
+  'gstreamer'
+  'gst-plugins-base-libs'
+)
+source=(
+  "https://gitlab.freedesktop.org/camera/libcamera/-/archive/v${pkgver}/libcamera-v${pkgver}.tar.gz"
+)
+sha256sums=(
+  '64881a4bafbda02f34861153d8f0d42be9ff46f5598408f9b585b07a10c448c9'
+)
+
+prepare() {
+  cd "$srcdir/libcamera-v${pkgver}"
+  local p
+  for p in \
+    "$startdir/patches/0001-gc13-sensor-helper-and-faster-agc.patch" \
+    "$startdir/patches/0002-sc202cs-sensor-helper-and-properties.patch" \
+    "$startdir/patches/0003-soft-isp-agc-antibanding.patch"; do
+    patch -p1 < "$p"
+  done
+}
+
+build() {
+  cd "$srcdir/libcamera-v${pkgver}"
+  meson setup build \
+    --prefix=/usr \
+    --libdir=lib \
+    --libexecdir=lib \
+    --buildtype=release \
+    -Dpipelines=simple \
+    -Dipas=simple \
+    -Dgstreamer=enabled \
+    -Dcam=enabled \
+    -Dqcam=disabled \
+    -Dv4l2=disabled \
+    -Dlc-compliance=disabled \
+    -Dpycamera=disabled \
+    -Ddocumentation=disabled \
+    -Dtest=false \
+    -Dwerror=false
+  meson compile -C build
+  rm -rf "$srcdir/staged"
+  meson install -C build --destdir "$srcdir/staged"
+}
+
+package_libcamera() {
+  depends=('glibc' 'gnutls' "libcamera-ipa=${epoch}:${pkgver}-${pkgrel}" 'libyaml' 'sh' 'systemd-libs')
+  provides=('libcamera.so=0.7-64' 'libcamera-base.so=0.7-64')
+
+  install -d "$pkgdir/usr/lib" "$pkgdir/usr/include" "$pkgdir/usr/lib/pkgconfig"
+  cp -a "$srcdir/staged/usr/lib"/libcamera*.so* "$pkgdir/usr/lib/"
+  cp -a "$srcdir/staged/usr/include/libcamera" "$pkgdir/usr/include/"
+  cp -a "$srcdir/staged/usr/lib/pkgconfig"/*.pc "$pkgdir/usr/lib/pkgconfig/"
+  if [ -d "$srcdir/staged/usr/lib/libcamera" ]; then
+    install -d "$pkgdir/usr/lib/libcamera"
+    find "$srcdir/staged/usr/lib/libcamera" -maxdepth 1 -type f -exec cp -a {} "$pkgdir/usr/lib/libcamera/" \;
+  fi
+}
+
+package_libcamera-ipa() {
+  pkgdesc='Signed Soft ISP IPA module for patched libcamera'
+  depends=('glibc' "libcamera=${epoch}:${pkgver}-${pkgrel}")
+
+  install -d "$pkgdir/usr/lib/libcamera" "$pkgdir/usr/share"
+  cp -a "$srcdir/staged/usr/lib/libcamera/ipa" "$pkgdir/usr/lib/libcamera/"
+  if [ -d "$srcdir/staged/usr/share/libcamera" ]; then
+    cp -a "$srcdir/staged/usr/share/libcamera" "$pkgdir/usr/share/"
+  fi
+}
+
+package_libcamera-tools() {
+  pkgdesc='Command-line camera tools for patched libcamera'
+  depends=('glibc' "libcamera=${epoch}:${pkgver}-${pkgrel}" 'libdrm' 'libevent' 'libyaml')
+  conflicts=('libcamera-tests<0.0.1-2')
+
+  install -d "$pkgdir/usr/bin"
+  cp -a "$srcdir/staged/usr/bin"/* "$pkgdir/usr/bin/"
+}
+
+package_gst-plugin-libcamera() {
+  pkgdesc='GStreamer plugin for patched libcamera'
+  depends=('glib2' 'glibc' 'gst-plugins-base-libs' 'gstreamer' "libcamera=${epoch}:${pkgver}-${pkgrel}")
+
+  install -d "$pkgdir/usr/lib/gstreamer-1.0"
+  cp -a "$srcdir/staged/usr/lib/gstreamer-1.0/libgstlibcamera.so" "$pkgdir/usr/lib/gstreamer-1.0/"
+}

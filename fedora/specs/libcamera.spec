@@ -1,0 +1,93 @@
+Name:           libcamera
+Epoch:          1
+Version:        0.7.2
+Release:        1%{?dist}
+Summary:        Patched libcamera with TB520FU sensor helpers and Soft ISP anti-banding
+License:        LGPL-2.1-or-later AND GPL-2.0-or-later
+URL:            https://libcamera.org/
+ExclusiveArch:  aarch64
+Source0:        https://gitlab.freedesktop.org/camera/libcamera/-/archive/v%{version}/libcamera-v%{version}.tar.gz
+
+Requires:       %{name}-ipa%{?_isa} = %{epoch}:%{version}-%{release}
+
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+
+%description
+libcamera 0.7.2 built for the Lenovo Yoga Tab Plus (TB520FU) with GC13A0,
+GC13A2, and SC202CS sensor helpers, faster Soft ISP AGC convergence, and
+50/60 Hz anti-banding exposure quantization.
+
+%package ipa
+Summary:        Signed IPA modules for patched libcamera
+Requires:       %{name}%{?_isa} = %{epoch}:%{version}-%{release}
+
+%description ipa
+Signed Soft ISP IPA module and tuning files for libcamera on TB520FU.
+
+%package gstreamer
+Summary:        GStreamer plugin for patched libcamera
+Requires:       %{name}%{?_isa} = %{epoch}:%{version}-%{release}
+
+%description gstreamer
+GStreamer libcamerasrc plugin built against patched libcamera.
+
+%package tools
+Summary:        Command-line tools for patched libcamera
+Requires:       %{name}%{?_isa} = %{epoch}:%{version}-%{release}
+
+%description tools
+Command-line camera test tools (cam) built against patched libcamera.
+
+%prep
+%autosetup -n libcamera-v%{version} -p1 -N
+for p in \
+    %{lapis_sourcedir}/patches/0001-gc13-sensor-helper-and-faster-agc.patch \
+    %{lapis_sourcedir}/patches/0002-sc202cs-sensor-helper-and-properties.patch \
+    %{lapis_sourcedir}/patches/0003-soft-isp-agc-antibanding.patch; do
+    patch -p1 < "$p"
+done
+
+%build
+meson setup build \
+    --prefix=%{_prefix} \
+    --libdir=%{_libdir} \
+    --libexecdir=%{_libexecdir} \
+    --buildtype=release \
+    -Dpipelines=simple \
+    -Dipas=simple \
+    -Dgstreamer=enabled \
+    -Dcam=enabled \
+    -Dqcam=disabled \
+    -Dv4l2=disabled \
+    -Dlc-compliance=disabled \
+    -Dpycamera=disabled \
+    -Ddocumentation=disabled \
+    -Dtest=false \
+    -Dwerror=false
+meson compile -C build
+
+%install
+meson install -C build --destdir=%{buildroot}
+rm -rf \
+    %{buildroot}%{_includedir} \
+    %{buildroot}%{_libdir}/pkgconfig \
+    %{buildroot}%{_libdir}/libcamera.so \
+    %{buildroot}%{_libdir}/libcamera-base.so
+
+%files
+%license LICENSES/LGPL-2.1-or-later.txt
+%{_libdir}/libcamera.so.0.7*
+%{_libdir}/libcamera-base.so.0.7*
+%{_libexecdir}/libcamera
+
+%files ipa
+%{_libdir}/libcamera
+%{_datadir}/libcamera
+
+%files gstreamer
+%{_libdir}/gstreamer-1.0/libgstlibcamera.so
+
+%files tools
+%{_bindir}/cam
+%{_bindir}/libcamera-bug-report
