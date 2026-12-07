@@ -1,6 +1,6 @@
 Name:           lapis-adbd
 Version:        34.0.5
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        ADB gadget on the Lenovo Yoga Tab Plus USB NCM interface
 License:        Apache-2.0 AND BSD-3-Clause
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs

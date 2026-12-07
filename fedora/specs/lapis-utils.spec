@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        27%{?dist}
+Release:        28%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -121,6 +121,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.l
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
 glib-compile-schemas \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas
+install -Dm644 %{lapis_sourcedir}/zz-lapis-extensions.gschema.override \
+    %{buildroot}/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
     %{buildroot}/usr/bin/lapis-dolby-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
@@ -179,6 +181,13 @@ fi
 systemctl enable --now lapis-autobright.service >/dev/null 2>&1 || :
 systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+
+%postun
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+
+%posttrans
+glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 
 %files
 /usr/bin/lapis-hardware-mac
@@ -213,6 +222,7 @@ systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 /usr/share/gnome-shell/extensions/pen@lapis
 /usr/share/gnome-shell/extensions/dolby@lapis
 /usr/share/gnome-shell/extensions/osk@lapis
+/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 /usr/share/applications/page.lapis.Pen.desktop
 /usr/share/applications/page.lapis.Dolby.desktop
 /usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json

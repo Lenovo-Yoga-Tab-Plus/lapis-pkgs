@@ -30,8 +30,15 @@ detect_serial()
 			serial=${BASH_REMATCH[2]}
 		fi
 	fi
+	if [[ -z $serial && -r /sys/devices/soc0/serial_number ]]; then
+		serial=$(tr -d '[:space:]' </sys/devices/soc0/serial_number)
+	fi
+	if [[ -z $serial && -r /etc/machine-id ]]; then
+		serial=$(tr -d '[:space:]' </etc/machine-id)
+		serial=${serial:0:16}
+	fi
 	[[ -n $serial ]] || {
-		echo "androidboot.serialno is not set on /proc/cmdline" >&2
+		echo "unable to determine device serial number" >&2
 		return 1
 	}
 	[[ $serial =~ ^[[:graph:]]{1,64}$ ]] || {
@@ -88,11 +95,13 @@ rebind_udc()
 		echo "no USB device controller is available" >&2
 		return 1
 	}
-	if [[ -s $gadget_dir/UDC ]]; then
+	if [[ -r $gadget_dir/UDC ]]; then
 		local current
-		current=$(<"$gadget_dir/UDC")
+		current=$(tr -d '[:space:]' <"$gadget_dir/UDC")
 		[[ $current == "$udc" ]] && return 0
-		printf '\n' >"$gadget_dir/UDC"
+		if [[ -n $current ]]; then
+			printf '\n' >"$gadget_dir/UDC"
+		fi
 	fi
 	printf '%s\n' "$udc" >"$gadget_dir/UDC"
 }

@@ -26,6 +26,7 @@ post_upgrade() {
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
+  glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 }
 
 post_install() {
@@ -33,4 +34,9 @@ post_install() {
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
+  glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 }

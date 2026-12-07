@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=26
+pkgrel=27
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -67,8 +67,9 @@ source=(
   'lapis-qdcm.service'
   'qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json'
   'qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json'
+  'zz-lapis-extensions.gschema.override'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -156,6 +157,8 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml"
   glib-compile-schemas \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas"
+  install -Dm644 zz-lapis-extensions.gschema.override \
+    "$pkgdir/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override"
   install -Dm755 lapis-dolby-settings "$pkgdir/usr/bin/lapis-dolby-settings"
   install -Dm755 lapis-qdcm "$pkgdir/usr/bin/lapis-qdcm"
   install -Dm644 lapis-qdcm.service \

@@ -13,16 +13,36 @@ if [[ ! -d /sys/kernel/config/usb_gadget ]]; then
 fi
 
 read_serial() {
-	local cmdline
-	[[ -r /proc/cmdline ]] || return 1
-	cmdline=$(</proc/cmdline)
-	[[ $cmdline =~ (^|[[:space:]])androidboot.serialno=([^[:space:]]+) ]] || return 1
-	[[ ${BASH_REMATCH[2]} =~ ^[[:graph:]]{1,64}$ ]] || return 1
-	printf '%s\n' "${BASH_REMATCH[2]}"
+	local cmdline val
+	if [[ -r /proc/cmdline ]]; then
+		cmdline=$(</proc/cmdline)
+		if [[ $cmdline =~ (^|[[:space:]])androidboot.serialno=([^[:space:]]+) ]]; then
+			val=${BASH_REMATCH[2]}
+			if [[ $val =~ ^[[:graph:]]{1,64}$ ]]; then
+				printf '%s\n' "$val"
+				return 0
+			fi
+		fi
+	fi
+	if [[ -r /sys/devices/soc0/serial_number ]]; then
+		val=$(tr -d '[:space:]' </sys/devices/soc0/serial_number)
+		if [[ $val =~ ^[[:graph:]]{1,64}$ ]]; then
+			printf '%s\n' "$val"
+			return 0
+		fi
+	fi
+	if [[ -r /etc/machine-id ]]; then
+		val=$(tr -d '[:space:]' </etc/machine-id)
+		if [[ $val =~ ^[[:graph:]]{1,64}$ ]]; then
+			printf '%s\n' "${val:0:16}"
+			return 0
+		fi
+	fi
+	return 1
 }
 
 serial=$(read_serial) || {
-	echo "androidboot.serialno is not set on /proc/cmdline" >&2
+	echo "unable to determine device serial number" >&2
 	exit 1
 }
 
@@ -30,12 +50,16 @@ G=/sys/kernel/config/usb_gadget/g1
 mkdir -p "$G"
 
 saved_udc=
-if [[ -s $G/UDC ]]; then
-	saved_udc=$(<"$G/UDC")
-	printf '\n' >"$G/UDC"
+if [[ -r $G/UDC ]]; then
+	saved_udc=$(tr -d '[:space:]' <"$G/UDC")
+	if [[ -n $saved_udc ]]; then
+		printf '\n' >"$G/UDC"
+	fi
 fi
 restore_udc() {
-	if [[ -n $saved_udc && ! -s $G/UDC ]]; then
+	local cur=
+	[[ -r $G/UDC ]] && cur=$(tr -d '[:space:]' <"$G/UDC")
+	if [[ -n $saved_udc && -z $cur ]]; then
 		printf '%s\n' "$saved_udc" >"$G/UDC" || true
 	fi
 }
@@ -70,7 +94,9 @@ fi
 	echo "no USB device controller" >&2
 	exit 1
 }
-if [[ ! -s $G/UDC ]]; then
+cur_udc=
+[[ -r $G/UDC ]] && cur_udc=$(tr -d '[:space:]' <"$G/UDC")
+if [[ -z $cur_udc ]]; then
 	printf '%s\n' "$udc" >"$G/UDC"
 fi
 saved_udc=
