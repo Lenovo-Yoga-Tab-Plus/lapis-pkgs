@@ -1,0 +1,296 @@
+/* Lapis OSK — Dark & Light tablet styling */
+
+#keyboard.lapis-osk {
+  background-color: #1c1c1e;
+  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.06);
+  padding: 2px 4px 6px 4px;
+  spacing: 0;
+}
+
+#keyboard.lapis-osk .key-container {
+  padding: 2px;
+  spacing: 0;
+}
+
+#keyboard.lapis-osk .keyboard-key {
+  font-size: 1.65em;
+  font-weight: 500;
+  border-radius: 11px;
+  border: none;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
+  color: #f2f2f7;
+  background-color: #3a3a3c;
+  transition-duration: 70ms;
+}
+
+/* Dense 15-column desktop layout gets slightly crisper type so labels never clip */
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key {
+  font-size: 1.35em;
+  border-radius: 9px;
+}
+
+#keyboard.lapis-osk.lapis-layout-samsung .keyboard-key {
+  font-size: 1.8em;
+}
+
+#keyboard.lapis-osk .keyboard-key:hover {
+  background-color: #48484a;
+}
+
+#keyboard.lapis-osk .keyboard-key:active {
+  background-color: #5c5c5e;
+}
+
+#keyboard.lapis-osk .keyboard-key:latched,
+#keyboard.lapis-osk .keyboard-key:checked {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+
+#keyboard.lapis-osk .keyboard-key.default-key,
+#keyboard.lapis-osk .keyboard-key.lapis-modifier-key,
+#keyboard.lapis-osk .keyboard-key.lapis-arrow-key {
+  background-color: #2c2c2e;
+  color: #e5e5ea;
+  border: none;
+}
+
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-modifier-key {
+  font-size: 1.05em;
+  font-weight: 600;
+}
+
+#keyboard.lapis-osk .keyboard-key.default-key:hover,
+#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:hover,
+#keyboard.lapis-osk .keyboard-key.lapis-arrow-key:hover {
+  background-color: #3a3a3c;
+}
+
+#keyboard.lapis-osk .keyboard-key.default-key:active,
+#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:active,
+#keyboard.lapis-osk .keyboard-key.lapis-arrow-key:active {
+  background-color: #48484a;
+}
+
+#keyboard.lapis-osk .keyboard-key.default-key:latched,
+#keyboard.lapis-osk .keyboard-key.default-key:checked,
+#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:latched,
+#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:checked {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+
+/* Accent Enter key */
+#keyboard.lapis-osk .keyboard-key.lapis-enter-key {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+
+#keyboard.lapis-osk .keyboard-key.lapis-enter-key:hover {
+  background-color: #2e96ff;
+}
+
+#keyboard.lapis-osk .keyboard-key.lapis-enter-key:active {
+  background-color: #006be0;
+}
+
+#keyboard.lapis-osk .keyboard-key StIcon {
+  icon-size: 1.45em;
+}
+
+#keyboard.lapis-osk.lapis-layout-samsung .keyboard-key StIcon {
+  icon-size: 1.65em;
+}
+
+/* Dual-label keycaps (letters+digits in compact mode, base+shifted in full mode) */
+#keyboard.lapis-osk .lapis-key-stack {
+  spacing: 0;
+}
+
+#keyboard.lapis-osk .lapis-key-secondary {
+  font-size: 8pt;
+  font-weight: 500;
+  color: #8e8e93;
+  padding: 0;
+  margin: 0;
+}
+
+#keyboard.lapis-osk .lapis-key-primary {
+  font-size: 14pt;
+  font-weight: 500;
+  color: #f2f2f7;
+  padding: 0;
+  margin: 0;
+}
+
+#keyboard.lapis-osk.lapis-layout-samsung .lapis-key-primary {
+  font-size: 16pt;
+}
+
+#keyboard.lapis-osk .keyboard-key.lapis-number-key {
+  background-color: #343436;
+}
+
+/* Top toolbar strip */
+#keyboard.lapis-osk .lapis-toolbar {
+  spacing: 4px;
+  padding: 5px 8px 3px 8px;
+  min-height: 36px;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-cursor {
+  spacing: 2px;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-btn {
+  min-width: 36px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: transparent;
+  color: #98989f;
+  border: none;
+  box-shadow: none;
+  padding: 4px 8px;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-pill {
+  padding: 4px 10px;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-label {
+  font-size: 0.92em;
+  font-weight: 600;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-btn:hover,
+#keyboard.lapis-osk .lapis-toolbar-btn:active {
+  background-color: rgba(255, 255, 255, 0.09);
+  color: #f2f2f7;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-btn:checked {
+  background-color: rgba(10, 132, 255, 0.25);
+  color: #409cff;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-btn StIcon {
+  icon-size: 18px;
+}
+
+#keyboard.lapis-osk .lapis-toolbar-spacer {
+  width: 4px;
+}
+
+/* Suggestions strip */
+#keyboard.lapis-osk .word-suggestions {
+  spacing: 10px;
+  min-height: 30px;
+  padding: 4px 10px;
+  color: #f2f2f7;
+}
+
+#keyboard.lapis-osk .word-suggestions StButton {
+  margin: 0 2px;
+  min-width: 56px;
+  border-radius: 8px;
+  padding: 6px 16px;
+  background-color: transparent;
+  color: #f2f2f7;
+  box-shadow: none;
+  border: none;
+  font-size: 1.05em;
+}
+
+#keyboard.lapis-osk .word-suggestions StButton:hover,
+#keyboard.lapis-osk .word-suggestions StButton:active {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Subkey popup */
+#keyboard.lapis-osk .keyboard-subkeys-boxpointer,
+.keyboard-subkeys-boxpointer.lapis-osk {
+  -arrow-background-color: #2c2c2e;
+  -arrow-border-color: #3a3a3c;
+  -arrow-border-radius: 12px;
+  border-radius: 12px;
+}
+
+#keyboard.lapis-osk.lapis-one-handed-left {
+  x-align: start;
+}
+
+#keyboard.lapis-osk.lapis-one-handed-right {
+  x-align: end;
+}
+
+#keyboard.lapis-osk .emoji-page .keyboard-key {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* ---------------- Light theme variant ---------------- */
+
+#keyboard.lapis-osk.lapis-osk-light {
+  background-color: #d8dae0;
+  box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.1);
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key {
+  background-color: #ffffff;
+  color: #1c1c1e;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.22);
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key:hover {
+  background-color: #f2f2f7;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key:active {
+  background-color: #e5e5ea;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.default-key,
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-modifier-key,
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-arrow-key {
+  background-color: #c5c8d0;
+  color: #1c1c1e;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-number-key {
+  background-color: #f5f5f7;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-enter-key,
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key:latched,
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key:checked {
+  background-color: #007aff;
+  color: #ffffff;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .lapis-key-primary {
+  color: #1c1c1e;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .lapis-key-secondary {
+  color: #636366;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn {
+  color: #48484a;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:hover,
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:active {
+  background-color: rgba(0, 0, 0, 0.08);
+  color: #1c1c1e;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:checked {
+  background-color: rgba(0, 122, 255, 0.16);
+  color: #007aff;
+}
+
+#keyboard.lapis-osk.lapis-osk-light .word-suggestions,
+#keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton {
+  color: #1c1c1e;
+}

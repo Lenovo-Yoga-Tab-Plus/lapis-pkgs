@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.lapis-osk"
+          path="/org/gnome/shell/extensions/lapis-osk/">
+
+    <key name="layout-style" type="s">
+      <default>"full"</default>
+      <summary>Layout style</summary>
+      <description>full: desktop layout with number row, Tab, Caps, Shift, Ctrl, Alt, arrows. samsung: compact phone/tablet layout with long-press digits on top letters. number-row: stock layout with dedicated number row. stock: theme/toolbar only.</description>
+    </key>
+
+    <key name="enable-toolbar" type="b">
+      <default>true</default>
+      <summary>Show toolbar</summary>
+      <description>Paste, emoji, language badge, cursor arrows, layout toggle, one-handed mode, settings, and hide above the keys.</description>
+    </key>
+
+    <key name="compact-height" type="b">
+      <default>true</default>
+      <summary>Use a more compact keyboard height</summary>
+      <description>Sizes the OSK using the configured portrait and landscape screen-height fractions.</description>
+    </key>
+
+    <key name="height-portrait" type="d">
+      <default>0.28</default>
+      <summary>Portrait height fraction</summary>
+      <description>Keyboard height as a fraction of monitor height in portrait orientation.</description>
+    </key>
+
+    <key name="height-landscape" type="d">
+      <default>0.42</default>
+      <summary>Landscape height fraction</summary>
+      <description>Keyboard height as a fraction of monitor height in landscape orientation.</description>
+    </key>
+
+    <key name="one-handed-mode" type="s">
+      <default>"off"</default>
+      <summary>One-handed mode</summary>
+      <description>off, left, or right. Shrinks the keyboard width and docks it to one side.</description>
+    </key>
+
+    <key name="theme-style" type="s">
+      <default>"auto"</default>
+      <summary>Visual theme</summary>
+      <description>auto (follow GNOME light/dark), lapis-dark, lapis-light, or stock.</description>
+    </key>
+
+    <key name="force-enable-a11y-osk" type="b">
+      <default>false</default>
+      <summary>Keep a11y screen keyboard enabled</summary>
+      <description>Forces org.gnome.desktop.a11y.applications screen-keyboard-enabled on while this extension is active. Leave off if Touchshell/TouchUp manage OSK visibility.</description>
+    </key>
+  </schema>
+</schemalist>

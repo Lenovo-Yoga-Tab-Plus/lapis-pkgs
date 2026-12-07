@@ -1,7 +1,7 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        26%{?dist}
-Summary:        Slot, charge, camera, flashlight, pen, Dolby, MAC, auto-brightness, QDCM, and clock tools
+Release:        27%{?dist}
+Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 ExclusiveArch:  aarch64
@@ -103,6 +103,24 @@ install -Dm644 %{lapis_sourcedir}/dolby-extension.js \
     %{buildroot}/usr/share/gnome-shell/extensions/dolby@lapis/extension.js
 install -Dm644 %{lapis_sourcedir}/dolby-metadata.json \
     %{buildroot}/usr/share/gnome-shell/extensions/dolby@lapis/metadata.json
+install -Dm644 %{lapis_sourcedir}/lapis-osk/metadata.json \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/metadata.json
+install -Dm644 %{lapis_sourcedir}/lapis-osk/extension.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/extension.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/prefs.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/prefs.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/stylesheet.css \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/stylesheet.css
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/layout.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/layout.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/sizing.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/toolbar.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
+glib-compile-schemas \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas
 install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
     %{buildroot}/usr/bin/lapis-dolby-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
@@ -194,6 +212,7 @@ systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 /usr/share/gnome-shell/extensions/torch@lapis
 /usr/share/gnome-shell/extensions/pen@lapis
 /usr/share/gnome-shell/extensions/dolby@lapis
+/usr/share/gnome-shell/extensions/osk@lapis
 /usr/share/applications/page.lapis.Pen.desktop
 /usr/share/applications/page.lapis.Dolby.desktop
 /usr/share/qdcm/qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json
