@@ -12,7 +12,6 @@ import argparse
 import binascii
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -46,15 +45,46 @@ def unswap(hex_text):
     return out.decode()
 
 
-def panel_name():
+def _text(path):
     try:
-        log = subprocess.check_output(
-            ["dmesg"], text=True, errors="replace", stderr=subprocess.DEVNULL
-        )
-        if "DISP_ID_DET=0" in log or "(BOE" in log:
-            return "boe"
-    except (OSError, subprocess.SubprocessError):
-        pass
+        return Path(path).read_bytes().replace(b"\x00", b"\n").decode("ascii", "replace")
+    except OSError:
+        return ""
+
+
+def _vendor_from_text(text):
+    if "lenovo,tb520fu-boe-nt36532" in text or "nt36532_boe" in text:
+        return "boe"
+    if "lenovo,tb520fu-tianma-nt36532" in text or "nt36532_tianma" in text:
+        return "tianma"
+    return None
+
+
+def panel_name():
+    """BOE or Tianma without dmesg.
+
+    A one-line config wins. Otherwise the device-tree compatible, a DRM
+    of_node, or a readable DRM debugfs state. The generic compatible does
+    not name the second source, so an unknown panel stays Tianma.
+    """
+    for path in (Path("/etc/lapis-qdcm-panel"), STATE.parent / "qdcm-panel"):
+        text = _text(path).strip().lower()
+        if text in ("boe", "tianma"):
+            return text
+    roots = [Path("/sys/firmware/devicetree/base")]
+    roots.extend(Path("/sys/class/drm").glob("card*"))
+    roots.append(Path("/sys/kernel/debug/dri"))
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            candidates = list(root.rglob("compatible")) + list(root.rglob("state"))
+        except OSError:
+            continue
+        for path in candidates:
+            vendor = _vendor_from_text(_text(path))
+            if vendor:
+                return vendor
     return "tianma"
 
 
@@ -136,32 +166,70 @@ def connect():
     raise SystemExit(f"mutter gamma: {last}")
 
 
+def crtc_ids(resources):
+    """CRTC ids Mutter listed, preferring one attached to an output."""
+    unpacked = resources.unpack()
+    crtcs = unpacked[1] if len(unpacked) > 1 else []
+    outputs = unpacked[2] if len(unpacked) > 2 else []
+    known = []
+    for crtc in crtcs:
+        if crtc and isinstance(crtc[0], int):
+            known.append(crtc[0])
+    attached = []
+    for output in outputs:
+        if len(output) < 3 or not isinstance(output[2], int) or output[2] < 0:
+            continue
+        attached.append(output[2])
+    ordered = []
+    for crtc_id in attached + known:
+        if crtc_id not in ordered:
+            ordered.append(crtc_id)
+    if not ordered:
+        raise SystemExit("mutter listed no CRTC")
+    return unpacked[0], ordered
+
+
+def ramps_match(current, red, green, blue):
+    wanted = (red, green, blue)
+    if len(current) < 3:
+        return False
+    for got, want in zip(current[:3], wanted):
+        if len(got) != len(want):
+            return False
+        if any(int(got[i]) != int(want[i]) for i in range(len(want))):
+            return False
+    return True
+
+
 def set_gamma(proxy, red, green, blue):
     resources = proxy.call_sync("GetResources", None, Gio.DBusCallFlags.NONE, 3000, None)
-    serial = resources.unpack()[0]
-    current = proxy.call_sync(
-        "GetCrtcGamma",
-        GLib.Variant("(uu)", (serial, 0)),
-        Gio.DBusCallFlags.NONE,
-        3000,
-        None,
-    ).unpack()
-    if len(current[0]) != 1024:
-        raise SystemExit(f"CRTC gamma is {len(current[0])} entries, not 1024")
-    if (
-        list(current[0][-4:]) == list(red[-4:])
-        and list(current[1][-4:]) == list(green[-4:])
-        and list(current[2][-4:]) == list(blue[-4:])
-    ):
-        return False
-    proxy.call_sync(
-        "SetCrtcGamma",
-        GLib.Variant("(uuaqaqaq)", (serial, 0, red, green, blue)),
-        Gio.DBusCallFlags.NONE,
-        3000,
-        None,
-    )
-    return True
+    serial, ids = crtc_ids(resources)
+    last_error = None
+    for crtc_id in ids:
+        try:
+            current = proxy.call_sync(
+                "GetCrtcGamma",
+                GLib.Variant("(uu)", (serial, crtc_id)),
+                Gio.DBusCallFlags.NONE,
+                3000,
+                None,
+            ).unpack()
+        except GLib.Error as exc:
+            last_error = exc
+            continue
+        if len(current[0]) != 1024:
+            raise SystemExit(f"CRTC {crtc_id} gamma is {len(current[0])} entries, not 1024")
+        if ramps_match(current, red, green, blue):
+            return False
+        proxy.call_sync(
+            "SetCrtcGamma",
+            GLib.Variant("(uuaqaqaq)", (serial, crtc_id, red, green, blue)),
+            Gio.DBusCallFlags.NONE,
+            3000,
+            None,
+        )
+        return True
+    raise SystemExit(f"mutter gamma: {last_error}")
 
 
 def apply(red, green, blue, duration=4.0):
