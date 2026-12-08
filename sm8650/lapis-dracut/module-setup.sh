@@ -1,5 +1,10 @@
 #!/usr/bin/bash
 
+# called by dracut
+check() {
+    return 0
+}
+
 install_optional_firmware() {
     local base firmware
 

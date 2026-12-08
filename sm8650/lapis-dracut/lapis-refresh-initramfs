@@ -6,7 +6,7 @@ log() {
 }
 
 is_fedora() {
-    [ -f /etc/os-release ] && grep -q '^ID=fedora' /etc/os-release
+    [ -f /etc/os-release ] && grep -qE '^(ID=fedora|ID_LIKE=.*fedora)' /etc/os-release
 }
 
 ensure_tmpdir() {
