@@ -1,7 +1,7 @@
 pkgbase=libcamera-lapis
 pkgname=('libcamera' 'libcamera-ipa' 'libcamera-tools' 'gst-plugin-libcamera')
 pkgver=0.7.2
-pkgrel=11
+pkgrel=12
 pkgdesc='Patched libcamera with TB520FU sensor helpers, CDAF autofocus, and 50/60 Hz anti-banding'
 arch=('aarch64')
 url='https://libcamera.org/'

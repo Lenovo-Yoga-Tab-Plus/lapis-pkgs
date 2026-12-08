@@ -1,7 +1,7 @@
 Name:           libcamera
 Epoch:          1
 Version:        0.7.2
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Patched libcamera with TB520FU sensor helpers, CDAF autofocus, and anti-banding
 License:        LGPL-2.1-or-later AND GPL-2.0-or-later
 URL:            https://libcamera.org/

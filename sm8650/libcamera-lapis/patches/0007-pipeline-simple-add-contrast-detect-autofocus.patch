@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..c458c7c
 --- /dev/null
 +++ b/src/libcamera/pipeline/simple/autofocus.cpp
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,327 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Contrast-detect autofocus for the simple pipeline handler
@@ -87,6 +87,17 @@ index 0000000..c458c7c
 +	  target_(0), bestPosition_(position_), bestFoM_(0), lockedFoM_(0),
 +	  lastFoM_(0), lowCount_(0), disturbed_(false)
 +{
++	/*
++	 * The GT9772B reports its whole 10-bit DAC. On this module only
++	 * about 160..560 forms an image; past that the coil sits on the
++	 * stop and a noise spike in the focus score locks there.
++	 */
++	if (min_ == 0 && max_ >= 1000) {
++		min_ = 160;
++		max_ = 560;
++		position_ = std::clamp(position_, min_, max_);
++		bestPosition_ = position_;
++	}
 +}
 +
 +void SimpleAutoFocus::addControls(ControlInfoMap::Map &controls) const

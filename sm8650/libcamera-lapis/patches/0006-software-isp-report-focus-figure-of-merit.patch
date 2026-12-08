@@ -109,7 +109,7 @@ diff --git a/src/libcamera/software_isp/swstats_cpu.cpp b/src/libcamera/software
 index 7fb77ce..8715db0 100644
 --- a/src/libcamera/software_isp/swstats_cpu.cpp
 +++ b/src/libcamera/software_isp/swstats_cpu.cpp
-@@ -171,35 +171,61 @@ static constexpr unsigned int kRedYMul = 77; /* 0.299 * 256 */
+@@ -171,35 +171,74 @@ static constexpr unsigned int kRedYMul = 77; /* 0.299 * 256 */
  static constexpr unsigned int kGreenYMul = 150; /* 0.587 * 256 */
  static constexpr unsigned int kBlueYMul = 29; /* 0.114 * 256 */
  
@@ -137,8 +137,8 @@ index 7fb77ce..8715db0 100644
 -	stats.sum_.b() += sumB;
 +/*
 + * The focus measure is the sum of absolute luminance differences between
-+ * horizontally adjacent samples in the centre half of the image (in both
-+ * directions), with the luminance sum of the same samples to normalise it.
++ * adjacent 16-sample blocks in the centre half of the image. A one-sample
++ * difference is read noise on this sensor and does not change with focus.
 + * \a limit is the end of the x loop, in the units the loop counts in.
 + */
 +#define SWSTATS_START_LINE_STATS(pixel_t, limit)      \
@@ -155,6 +155,8 @@ index 7fb77ce..8715db0 100644
 +	uint64_t focusSum = 0;                        \
 +	uint64_t focusLumaSum = 0;                    \
 +	uint64_t focusPrevY = 0;                      \
++	uint64_t focusBox = 0;                        \
++	unsigned int focusBoxN = 0;                   \
 +	bool focusHavePrev = false;
 +
 +#define SWSTATS_ACCUMULATE_LINE_STATS(div)                                         \
@@ -167,14 +169,25 @@ index 7fb77ce..8715db0 100644
 +	yVal += b * kBlueYMul;                                                     \
 +	stats.yHistogram[yVal * SwIspStats::kYHistogramSize / (256 * 256 * (div))]++; \
 +                                                                                   \
++	/*                                                                     \
++	 * Adjacent samples are dominated by read noise on this sensor, so a \
++	 * sharp frame and a blurred one score the same and the search locks \
++	 * on a noise spike. Average 16 samples (about 64 sensor pixels at   \
++	 * the usual step of 4) before taking the difference.                \
++	 */                                                                    \
 +	if (focusRow && x >= focusX0 && x < focusX1) {                             \
-+		const uint64_t focusY = yVal / (div);                              \
-+		if (focusHavePrev)                                                 \
-+			focusSum += focusY > focusPrevY ? focusY - focusPrevY      \
-+							: focusPrevY - focusY;     \
-+		focusLumaSum += focusY;                                            \
-+		focusPrevY = focusY;                                               \
-+		focusHavePrev = true;                                              \
++		focusBox += yVal / (div);                                          \
++		if (++focusBoxN == 16) {                                           \
++			if (focusHavePrev)                                         \
++				focusSum += focusBox > focusPrevY                 \
++						    ? focusBox - focusPrevY       \
++						    : focusPrevY - focusBox;      \
++			focusLumaSum += focusBox;                                  \
++			focusPrevY = focusBox;                                     \
++			focusHavePrev = true;                                      \
++			focusBox = 0;                                              \
++			focusBoxN = 0;                                             \
++		}                                                                  \
 +	}
 +
 +#define SWSTATS_FINISH_LINE_STATS()          \
