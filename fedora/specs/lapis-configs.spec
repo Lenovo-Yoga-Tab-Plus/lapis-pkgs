@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        22%{?dist}
+Release:        23%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -66,6 +66,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-balanced.tuned.conf \
     %{buildroot}/usr/lib/tuned/profiles/lapis-balanced/tuned.conf
 install -Dm644 %{lapis_sourcedir}/lapis-performance.tuned.conf \
     %{buildroot}/usr/lib/tuned/profiles/lapis-performance/tuned.conf
+install -Dm644 %{lapis_sourcedir}/lapis-powersave.tuned.conf \
+    %{buildroot}/usr/lib/tuned/profiles/lapis-powersave/tuned.conf
 
 mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
@@ -95,6 +97,7 @@ if [ -f "$ppd" ]; then
         -e 's/^balanced=balanced$/balanced=lapis-balanced/' \
         -e 's/^balanced=balanced-battery$/balanced=lapis-balanced/' \
         -e 's/^performance=throughput-performance$/performance=lapis-performance/' \
+        -e 's/^power-saver=powersave$/power-saver=lapis-powersave/' \
         "$ppd"
 fi
 
@@ -118,6 +121,7 @@ fi
 /usr/lib/tmpfiles.d/90-lapis-perf.conf
 /usr/lib/tuned/profiles/lapis-balanced/tuned.conf
 /usr/lib/tuned/profiles/lapis-performance/tuned.conf
+/usr/lib/tuned/profiles/lapis-powersave/tuned.conf
 /usr/share/libcamera/ipa/simple/gc13a0.yaml
 /usr/share/libcamera/ipa/simple/gc13a2.yaml
 /usr/share/libcamera/ipa/simple/sc202cs.yaml

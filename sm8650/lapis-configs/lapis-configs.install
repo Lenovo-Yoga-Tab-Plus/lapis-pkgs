@@ -18,6 +18,7 @@ _lapis_tuned_ppd() {
     -e 's/^balanced=balanced$/balanced=lapis-balanced/' \
     -e 's/^balanced=balanced-battery$/balanced=lapis-balanced/' \
     -e 's/^performance=throughput-performance$/performance=lapis-performance/' \
+    -e 's/^power-saver=powersave$/power-saver=lapis-powersave/' \
     "$conf"
 }
 

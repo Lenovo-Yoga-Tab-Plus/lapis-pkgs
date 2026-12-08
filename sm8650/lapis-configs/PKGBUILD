@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=22
+pkgrel=23
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -30,9 +30,10 @@ source=(
   '90-lapis-perf.tmpfiles'
   'lapis-balanced.tuned.conf'
   'lapis-performance.tuned.conf'
+  'lapis-powersave.tuned.conf'
   '90-lapis-wifi-regdom.rules'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -82,6 +83,8 @@ package() {
     "$pkgdir/usr/lib/tuned/profiles/lapis-balanced/tuned.conf"
   install -Dm644 lapis-performance.tuned.conf \
     "$pkgdir/usr/lib/tuned/profiles/lapis-performance/tuned.conf"
+  install -Dm644 lapis-powersave.tuned.conf \
+    "$pkgdir/usr/lib/tuned/profiles/lapis-powersave/tuned.conf"
 
   install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.
