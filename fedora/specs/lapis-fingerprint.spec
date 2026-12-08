@@ -1,6 +1,6 @@
 Name:           lapis-fingerprint
 Version:        0.2.0
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Goodix TEE fingerprint support for the Lenovo Yoga Tab Plus
 License:        LGPL-2.1-or-later AND BSD-3-Clause AND BSD-3-Clause-Clear AND LicenseRef-Goodix-Firmware
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -78,7 +78,6 @@ install -d "$base"/{bin,lib,share} "$licenses"
 cp -a runtime/bin/* "$base/bin/"
 cp -a runtime/lib/*.so* "$base/lib/"
 cp -a runtime/share/* "$base/share/"
-install -m644 qsee_listener_dereg.ko "$base/qsee_listener_dereg.ko"
 install -m755 gf_probe "$base/bin/gf_probe"
 ln -sf gf_probe "$base/bin/gf_probe_model"
 install -m755 build/libfprint/libfprint-2.so.2.0.0 "$base/lib/libfprint-2.so.2"
