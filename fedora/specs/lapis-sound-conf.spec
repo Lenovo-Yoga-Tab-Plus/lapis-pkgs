@@ -1,6 +1,6 @@
 Name:           lapis-sound-conf
 Version:        1.0
-Release:        7%{?dist}
+Release:        8%{?dist}
 Summary:        Speaker, microphone, and topology configuration for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -29,6 +29,8 @@ Lenovo Yoga Tab Plus (TB520FU).
 %install
 install -Dm644 %{lapis_sourcedir}/lapis-audio.conf \
     %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/lapis-audio.conf
+install -Dm644 %{lapis_sourcedir}/lapis-hifi.lua \
+    %{buildroot}/usr/share/wireplumber/scripts/device/lapis-hifi.lua
 install -Dm755 %{lapis_sourcedir}/lapis-speaker \
     %{buildroot}/usr/bin/lapis-speaker
 install -Dm644 %{lapis_sourcedir}/lapis-speaker.desktop \
@@ -38,6 +40,7 @@ install -Dm644 %{lapis_sourcedir}/Lenovo-TB520FU-tplg.bin \
 
 %files
 /usr/share/wireplumber/wireplumber.conf.d/lapis-audio.conf
+/usr/share/wireplumber/scripts/device/lapis-hifi.lua
 /usr/bin/lapis-speaker
 /usr/share/applications/lapis-speaker.desktop
 /usr/lib/firmware/qcom/sm8650/Lenovo-TB520FU-tplg.bin
