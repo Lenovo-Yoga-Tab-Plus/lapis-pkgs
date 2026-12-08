@@ -1,2 +1,2 @@
 [org.gnome.shell]
-enabled-extensions=['torch@lapis', 'pen@lapis', 'dolby@lapis', 'osk@lapis']
+enabled-extensions=['torch@lapis', 'pen@lapis', 'dolby@lapis', 'osk@lapis', 'power@lapis']

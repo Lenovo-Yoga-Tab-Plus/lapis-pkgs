@@ -1,0 +1,7 @@
+{
+  "uuid": "power@lapis",
+  "name": "Lapis Power",
+  "description": "Conservation mode, bypass charging, and panel CABC toggles for the Lenovo Yoga Tab Plus.",
+  "shell-version": ["48", "49", "50", "51", "52"],
+  "session-modes": ["user"]
+}

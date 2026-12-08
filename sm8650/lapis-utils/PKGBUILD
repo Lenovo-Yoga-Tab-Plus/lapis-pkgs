@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=27
+pkgrel=28
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -47,6 +47,7 @@ source=(
   'lapis-gsd-brightness.c'
   'lapis-gsd-brightness.conf'
   'org.lapis.flashlight.policy'
+  'org.lapis.charge.policy'
   'torch-extension.js'
   'torch-metadata.json'
   'mark-boot-successful.service'
@@ -68,8 +69,13 @@ source=(
   'qdcm_calib_data_nt36532_tianma_3k_video_mode_dsi_panel.json'
   'qdcm_calib_data_nt36532_boe_3k_video_mode_dsi_panel.json'
   'zz-lapis-extensions.gschema.override'
+  'power-extension.js'
+  'power-metadata.json'
+  'lapis-pen-sync-bt'
+  'lapis-folio'
+  'lapis-folio.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -116,6 +122,8 @@ package() {
     "$pkgdir/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf"
   install -Dm644 org.lapis.flashlight.policy \
     "$pkgdir/usr/share/polkit-1/actions/org.lapis.flashlight.policy"
+  install -Dm644 org.lapis.charge.policy \
+    "$pkgdir/usr/share/polkit-1/actions/org.lapis.charge.policy"
   install -Dm755 lapis-pen-button "$pkgdir/usr/bin/lapis-pen-button"
   install -Dm644 lapis-pen-button.service \
     "$pkgdir/usr/lib/systemd/system/lapis-pen-button.service"
@@ -159,6 +167,14 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas"
   install -Dm644 zz-lapis-extensions.gschema.override \
     "$pkgdir/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override"
+  install -Dm644 power-extension.js \
+    "$pkgdir/usr/share/gnome-shell/extensions/power@lapis/extension.js"
+  install -Dm644 power-metadata.json \
+    "$pkgdir/usr/share/gnome-shell/extensions/power@lapis/metadata.json"
+  install -Dm755 lapis-pen-sync-bt "$pkgdir/usr/bin/lapis-pen-sync-bt"
+  install -Dm755 lapis-folio "$pkgdir/usr/bin/lapis-folio"
+  install -Dm644 lapis-folio.service \
+    "$pkgdir/usr/lib/systemd/user/lapis-folio.service"
   install -Dm755 lapis-dolby-settings "$pkgdir/usr/bin/lapis-dolby-settings"
   install -Dm755 lapis-qdcm "$pkgdir/usr/bin/lapis-qdcm"
   install -Dm644 lapis-qdcm.service \
@@ -194,4 +210,6 @@ package() {
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service"
   ln -s ../lapis-qdcm.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service"
+  ln -s ../lapis-folio.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service"
 }

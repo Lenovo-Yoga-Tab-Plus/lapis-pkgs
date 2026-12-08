@@ -1,0 +1,13 @@
+[Unit]
+Description=Lock and suspend when the folio cover closes in the dark
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-folio
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target

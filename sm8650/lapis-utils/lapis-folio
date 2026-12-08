@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Folio cover lock, matching the stock 20 lux guard.
+
+The hall is the gpio-keys switch in sm8650-lenovo-tb520fu.dts:
+event-hall-lid, label "Keyboard Cover Hall Switch", EV_SW / SW_LID on
+TLMM 200. Ambient light is an IIO illuminance channel when the kernel
+exports one, otherwise iio-sensor-proxy when HasAmbientLight is true.
+This does not name a light chip: the tablet DTS has no ALS node, and the
+downstream sensor hub parts are not claimed here. If either sensor is
+missing, the process exits 0.
+"""
+
+import fcntl
+import os
+import select
+import struct
+import subprocess
+import sys
+
+EVENT = struct.calcsize("qqHHi")
+EV_SW = 0x05
+SW_LID = 0
+COVERED_LUX = 20.0
+
+
+def _ior(nr, size):
+    return (2 << 30) | (size << 16) | (ord("E") << 8) | nr
+
+
+def sw_lid_event():
+    root = "/sys/class/input"
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for name in sorted(names):
+        if not name.startswith("input"):
+            continue
+        cap = os.path.join(root, name, "capabilities", "sw")
+        try:
+            words = open(cap, encoding="ascii").read().split()
+        except OSError:
+            continue
+        if not words:
+            continue
+        try:
+            low = int(words[-1], 16)
+        except ValueError:
+            continue
+        if low & (1 << SW_LID) == 0:
+            continue
+        event_dir = os.path.join(root, name)
+        try:
+            events = [entry for entry in os.listdir(event_dir) if entry.startswith("event")]
+        except OSError:
+            continue
+        if events:
+            return f"/dev/input/{events[0]}"
+    return None
+
+
+def iio_lux_path():
+    root = "/sys/bus/iio/devices"
+    try:
+        devices = sorted(os.listdir(root))
+    except OSError:
+        return None
+    for device in devices:
+        base = os.path.join(root, device)
+        direct = os.path.join(base, "in_illuminance_input")
+        if os.path.exists(direct):
+            return direct, None
+        raw = os.path.join(base, "in_illuminance_raw")
+        scale = os.path.join(base, "in_illuminance_scale")
+        if os.path.exists(raw):
+            return raw, scale if os.path.exists(scale) else None
+    return None
+
+
+def read_iio(path, scale_path):
+    with open(path, encoding="ascii") as handle:
+        value = float(handle.read().strip())
+    if scale_path:
+        with open(scale_path, encoding="ascii") as handle:
+            value *= float(handle.read().split()[0])
+    return value
+
+
+def _sensor_proxy():
+    try:
+        from gi.repository import Gio
+    except ImportError:
+        return None
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        return Gio.DBusProxy.new_sync(
+            bus, Gio.DBusProxyFlags.NONE, None,
+            "net.hadess.SensorProxy", "/net/hadess/SensorProxy",
+            "net.hadess.SensorProxy", None)
+    except Exception:
+        return None
+
+
+def proxy_has_light():
+    proxy = _sensor_proxy()
+    if proxy is None:
+        return False
+    has = proxy.get_cached_property("HasAmbientLight")
+    return bool(has is not None and has.unpack())
+
+
+def proxy_lux():
+    proxy = _sensor_proxy()
+    if proxy is None:
+        return None
+    try:
+        from gi.repository import Gio, GLib
+        has = proxy.get_cached_property("HasAmbientLight")
+        if has is None or not has.unpack():
+            return None
+        proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+        level = proxy.get_cached_property("LightLevel")
+        if level is None:
+            reply = proxy.get_connection().call_sync(
+                "net.hadess.SensorProxy", "/net/hadess/SensorProxy",
+                "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", ("net.hadess.SensorProxy", "LightLevel")),
+                GLib.VariantType.new("(v)"),
+                Gio.DBusCallFlags.NONE, 2000, None)
+            level = reply.unpack()[0]
+        else:
+            level = level.unpack()
+        return float(level)
+    except Exception:
+        return None
+
+
+def read_lux(iio):
+    if iio is not None:
+        try:
+            return read_iio(*iio)
+        except (OSError, ValueError):
+            return None
+    return proxy_lux()
+
+
+def lid_closed(fd):
+    buf = bytearray(8)
+    try:
+        fcntl.ioctl(fd, _ior(0x1B, len(buf)), buf)
+    except OSError:
+        return None
+    return bool(buf[SW_LID // 8] & (1 << (SW_LID % 8)))
+
+
+def lock_and_suspend():
+    subprocess.run(["loginctl", "lock-session"], check=False)
+    subprocess.run(["systemctl", "suspend"], check=False)
+
+
+def main():
+    event = sw_lid_event()
+    iio = iio_lux_path()
+    proxy_ok = iio is None and proxy_has_light()
+    if event is None or (iio is None and not proxy_ok):
+        print("lapis-folio: hall or ambient light is absent", flush=True)
+        return 0
+    try:
+        fd = os.open(event, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as exc:
+        print(f"lapis-folio: {exc}", flush=True)
+        return 0
+    closed = lid_closed(fd)
+    pending = b""
+    while True:
+        try:
+            ready, _, _ = select.select([fd], [], [], 2.0)
+        except OSError:
+            return 0
+        if not ready:
+            continue
+        try:
+            chunk = os.read(fd, 1024)
+        except BlockingIOError:
+            continue
+        except OSError:
+            return 0
+        if not chunk:
+            return 0
+        pending += chunk
+        while len(pending) >= EVENT:
+            _sec, _usec, etype, code, value = struct.unpack("qqHHi", pending[:EVENT])
+            pending = pending[EVENT:]
+            if etype != EV_SW or code != SW_LID:
+                continue
+            now_closed = bool(value)
+            if now_closed == closed:
+                continue
+            closed = now_closed
+            if not closed:
+                continue
+            lux = read_lux(iio)
+            if lux is None or lux > COVERED_LUX:
+                print(f"lapis-folio: cover closed, lux {lux}, left awake", flush=True)
+                continue
+            print(f"lapis-folio: cover closed at {lux:.1f} lux", flush=True)
+            lock_and_suspend()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

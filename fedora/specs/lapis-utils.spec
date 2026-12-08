@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        28%{?dist}
+Release:        29%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -77,6 +77,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-gsd-brightness.conf \
     %{buildroot}/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
 install -Dm644 %{lapis_sourcedir}/org.lapis.flashlight.policy \
     %{buildroot}/usr/share/polkit-1/actions/org.lapis.flashlight.policy
+install -Dm644 %{lapis_sourcedir}/org.lapis.charge.policy \
+    %{buildroot}/usr/share/polkit-1/actions/org.lapis.charge.policy
 install -Dm755 %{lapis_sourcedir}/lapis-pen-button \
     %{buildroot}/usr/bin/lapis-pen-button
 install -Dm644 %{lapis_sourcedir}/lapis-pen-button.service \
@@ -123,6 +125,16 @@ glib-compile-schemas \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas
 install -Dm644 %{lapis_sourcedir}/zz-lapis-extensions.gschema.override \
     %{buildroot}/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
+install -Dm644 %{lapis_sourcedir}/power-extension.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/power@lapis/extension.js
+install -Dm644 %{lapis_sourcedir}/power-metadata.json \
+    %{buildroot}/usr/share/gnome-shell/extensions/power@lapis/metadata.json
+install -Dm755 %{lapis_sourcedir}/lapis-pen-sync-bt \
+    %{buildroot}/usr/bin/lapis-pen-sync-bt
+install -Dm755 %{lapis_sourcedir}/lapis-folio \
+    %{buildroot}/usr/bin/lapis-folio
+install -Dm644 %{lapis_sourcedir}/lapis-folio.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-folio.service
 install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
     %{buildroot}/usr/bin/lapis-dolby-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
@@ -162,6 +174,8 @@ ln -s ../lapis-dolby.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
 ln -s ../lapis-qdcm.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
+ln -s ../lapis-folio.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -202,6 +216,8 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-dolby
 /usr/bin/lapis-dolby-settings
 /usr/bin/lapis-qdcm
+/usr/bin/lapis-pen-sync-bt
+/usr/bin/lapis-folio
 /usr/lib/modules-load.d/lapis-flash.conf
 /usr/lib/systemd/system/mnt-persist.mount
 /usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
@@ -217,11 +233,14 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service
+/usr/lib/systemd/user/lapis-folio.service
 /usr/share/polkit-1/actions/org.lapis.flashlight.policy
+/usr/share/polkit-1/actions/org.lapis.charge.policy
 /usr/share/gnome-shell/extensions/torch@lapis
 /usr/share/gnome-shell/extensions/pen@lapis
 /usr/share/gnome-shell/extensions/dolby@lapis
 /usr/share/gnome-shell/extensions/osk@lapis
+/usr/share/gnome-shell/extensions/power@lapis
 /usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 /usr/share/applications/page.lapis.Pen.desktop
 /usr/share/applications/page.lapis.Dolby.desktop
@@ -237,3 +256,4 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
