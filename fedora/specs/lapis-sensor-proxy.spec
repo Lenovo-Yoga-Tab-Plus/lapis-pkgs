@@ -1,6 +1,6 @@
 Name:           lapis-sensor-proxy
 Version:        3.9
-Release:        2%{?dist}
+Release:        3%{?dist}
 Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
 License:        GPL-3.0-or-later
 URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
