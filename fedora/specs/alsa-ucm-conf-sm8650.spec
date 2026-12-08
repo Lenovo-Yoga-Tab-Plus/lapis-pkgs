@@ -1,6 +1,6 @@
 Name:           alsa-ucm-conf-sm8650
 Version:        1.0
-Release:        4%{?dist}
+Release:        5%{?dist}
 Summary:        ALSA Use Case Manager configuration for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
