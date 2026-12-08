@@ -117,9 +117,11 @@ export class LapisToolbar {
         this._oneHandedBtn.connect('clicked', () => this._cycleOneHanded());
         this._actor.add_child(this._oneHandedBtn);
 
-        const settingsBtn = makeIconButton('preferences-system-symbolic', 'Lapis OSK settings');
-        settingsBtn.connect('clicked', () => this._openPrefs());
-        this._actor.add_child(settingsBtn);
+        this._settingsBtn = makeIconButton('preferences-system-symbolic', 'Lapis OSK settings');
+        this._settingsBtn.connect('clicked', () => this._openPrefs());
+        this._actor.add_child(this._settingsBtn);
+        this._syncPrefs();
+        this._sessionId = Main.sessionMode?.connect?.('updated', () => this._syncPrefs()) ?? 0;
 
         const hideBtn = makeIconButton('go-down-symbolic', 'Hide keyboard');
         hideBtn.connect('clicked', () => {
@@ -156,6 +158,10 @@ export class LapisToolbar {
             this._ismChangedId = 0;
         }
         this._ism = null;
+        if (this._sessionId && Main.sessionMode)
+            Main.sessionMode.disconnect(this._sessionId);
+        this._sessionId = 0;
+        this._settingsBtn = null;
 
         const actor = this._actor;
         this._actor = null;
@@ -202,6 +208,14 @@ export class LapisToolbar {
         } catch {
             this._actor = null;
         }
+        this._syncPrefs();
+    }
+
+    _syncPrefs() {
+        if (!this._settingsBtn)
+            return;
+        const locked = Main.sessionMode?.currentMode === 'unlock-dialog';
+        this._settingsBtn.visible = !locked;
     }
 
     _syncLanguageLabel() {
@@ -312,7 +326,7 @@ export class LapisToolbar {
             this._extension.openPreferences();
         } catch {
             try {
-                Gio.DBus.session.call(
+                Gio.DBus.session.call_sync(
                     'org.gnome.Shell.Extensions',
                     '/org/gnome/Shell/Extensions',
                     'org.gnome.Shell.Extensions',

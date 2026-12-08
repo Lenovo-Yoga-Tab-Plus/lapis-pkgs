@@ -27,13 +27,8 @@ const NUMBER_ROW = [
     {strings: ['0', '⁰', 'ⁿ', '∅']},
 ];
 
-/* QWERTY top-row secondary digits (Samsung / Gboard compact mode). */
-const SECONDARY_DIGITS = {
-    q: '1', w: '2', e: '3', r: '4', t: '5',
-    y: '6', u: '7', i: '8', o: '9', p: '0',
-    Q: '1', W: '2', E: '3', R: '4', T: '5',
-    Y: '6', U: '7', I: '8', O: '9', P: '0',
-};
+/* Digits follow the active layout's top letter row, left to right. */
+const ROW_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
 
 const NUMBER_PAIRS = [
     ['`', '~'], ['1', '!'], ['2', '@'], ['3', '#'], ['4', '$'],
@@ -224,18 +219,16 @@ function reshapeSamsung(level) {
     const row1 = letters.slice(n0, n0 + n1).map(cloneKey);
     const row2Letters = letters.slice(n0 + n1).map(cloneKey);
 
-    for (const key of row0) {
+    row0.forEach((key, index) => {
         delete key.leftOffset;
         delete key.width;
-        // Inject secondary digit as the primary long-press subkey so
-        // holding q..p actually types 1..0 (matching the dual keycap label).
+        const digit = ROW_DIGITS[index];
         const base = key.strings?.[0];
-        const digit = base ? SECONDARY_DIGITS[base] : null;
-        if (digit) {
+        if (digit && base) {
             const rest = key.strings.slice(1).filter(v => v !== digit);
             key.strings = [base, digit, ...rest];
         }
-    }
+    });
     for (const key of row1) {
         delete key.leftOffset;
         delete key.width;

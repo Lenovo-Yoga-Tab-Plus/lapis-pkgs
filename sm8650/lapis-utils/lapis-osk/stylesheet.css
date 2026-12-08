@@ -215,14 +215,6 @@
   border-radius: 12px;
 }
 
-#keyboard.lapis-osk.lapis-one-handed-left {
-  x-align: start;
-}
-
-#keyboard.lapis-osk.lapis-one-handed-right {
-  x-align: end;
-}
-
 #keyboard.lapis-osk .emoji-page .keyboard-key {
   background-color: transparent;
   box-shadow: none;

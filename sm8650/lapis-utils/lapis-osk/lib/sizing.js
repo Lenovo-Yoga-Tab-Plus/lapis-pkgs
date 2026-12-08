@@ -332,9 +332,18 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
     if (Main.keyboard?._keyboard)
         onChanged();
 
-    // Keep the keyboard widget alive when seat.touch-mode is false and
-    // screen-keyboard-enabled is off so Touchshell/input-method focus requests
-    // never show an empty gap.
+    // A Pogo keyboard clears seat.touch-mode. Do not force the OSK then.
+    const seatTouchMode = () => {
+        try {
+            const seat = Clutter.get_default_backend().get_default_seat();
+            if (seat && typeof seat.get_touch_mode === 'function')
+                return seat.get_touch_mode();
+        } catch (e) {
+            console.debug(`lapis-osk: touch-mode: ${e}`);
+        }
+        return true;
+    };
+
     const textFocused = () => global.stage?.key_focus instanceof Clutter.Text;
 
     injectionManager.overrideMethod(
@@ -344,6 +353,8 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
             return function () {
                 if (this._lapisInSync)
                     return undefined;
+                if (seatTouchMode() === false)
+                    return original.call(this);
                 const a11y = this._a11yApplicationsSettings;
                 const real = a11y.get_boolean.bind(a11y);
                 let already = false;
@@ -367,6 +378,8 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
         });
 
     const holdKeyboard = () => {
+        if (seatTouchMode() === false)
+            return;
         const km = Main.keyboard;
         if (!km || !textFocused())
             return;
@@ -386,6 +399,27 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
     };
 
     const focusId = global.stage.connect('notify::key-focus', holdKeyboard);
+    let touchId = 0;
+    let touchSeat = null;
+    try {
+        touchSeat = Clutter.get_default_backend().get_default_seat();
+        touchId = touchSeat.connect('notify::touch-mode', () => {
+            if (!touchSeat.get_touch_mode()) {
+                try {
+                    Main.keyboard?._keyboard?.close?.(true);
+                } catch (e) {
+                    console.debug(`lapis-osk: close on keyboard: ${e}`);
+                }
+            }
+            try {
+                Main.keyboard?._syncEnabled?.();
+            } catch (e) {
+                console.debug(`lapis-osk: touch-mode sync: ${e}`);
+            }
+        });
+    } catch (e) {
+        console.debug(`lapis-osk: touch-mode watch: ${e}`);
+    }
 
     try {
         const km = Main.keyboard;
@@ -393,7 +427,8 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
         const kb = km?._keyboard;
         if (kb && !kb._currentPage)
             kb._updateKeys?.();
-        if (kb && !kb._keyboardVisible && (Main.inputMethod?.currentFocus || textFocused()))
+        if (seatTouchMode() && kb && !kb._keyboardVisible &&
+            (Main.inputMethod?.currentFocus || textFocused()))
             kb.open(true);
     } catch (e) {
         console.warn(`lapis-osk: keep-alive: ${e}`);
@@ -407,6 +442,8 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
             ifaceSettings.disconnect(colorSchemeId);
             if (focusId)
                 global.stage.disconnect(focusId);
+            if (touchId && touchSeat)
+                touchSeat.disconnect(touchId);
 
             // Restore AspectContainer prototype and instances cleanly.
             for (const ac of patchedContainers) {
