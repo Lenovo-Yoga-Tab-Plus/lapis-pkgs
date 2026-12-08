@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=28
+pkgrel=30
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -74,8 +74,10 @@ source=(
   'lapis-pen-sync-bt'
   'lapis-folio'
   'lapis-folio.service'
+  'lapis-extensions'
+  'lapis-extensions.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -175,6 +177,9 @@ package() {
   install -Dm755 lapis-folio "$pkgdir/usr/bin/lapis-folio"
   install -Dm644 lapis-folio.service \
     "$pkgdir/usr/lib/systemd/user/lapis-folio.service"
+  install -Dm755 lapis-extensions "$pkgdir/usr/bin/lapis-extensions"
+  install -Dm644 lapis-extensions.service \
+    "$pkgdir/usr/lib/systemd/user/lapis-extensions.service"
   install -Dm755 lapis-dolby-settings "$pkgdir/usr/bin/lapis-dolby-settings"
   install -Dm755 lapis-qdcm "$pkgdir/usr/bin/lapis-qdcm"
   install -Dm644 lapis-qdcm.service \
@@ -212,4 +217,6 @@ package() {
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service"
   ln -s ../lapis-folio.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service"
+  ln -s ../lapis-extensions.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service"
 }

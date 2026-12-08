@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Enable Lapis GNOME extensions the schema override cannot add.
+
+zz-lapis-extensions.gschema.override applies only when this user has no
+enabled-extensions value. An existing list keeps a newly packaged
+extension off.
+"""
+
+import ast
+import subprocess
+import sys
+
+WANTED = (
+    "torch@lapis",
+    "pen@lapis",
+    "dolby@lapis",
+    "osk@lapis",
+    "power@lapis",
+)
+
+
+def listed():
+    proc = subprocess.run(
+        ["gsettings", "get", "org.gnome.shell", "enabled-extensions"],
+        capture_output=True, text=True, check=False)
+    try:
+        value = ast.literal_eval(proc.stdout.strip())
+    except (SyntaxError, ValueError):
+        return []
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(item) for item in value]
+
+
+def main():
+    enabled = listed()
+    missing = [name for name in WANTED if name not in enabled]
+    if not missing:
+        return 0
+    for name in missing:
+        subprocess.run(["gnome-extensions", "enable", name], check=False)
+    enabled = listed()
+    still = [name for name in missing if name not in enabled]
+    if not still:
+        return 0
+    merged = enabled + still
+    literal = "[" + ", ".join(repr(name) for name in merged) + "]"
+    subprocess.run(
+        ["gsettings", "set", "org.gnome.shell", "enabled-extensions", literal],
+        check=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        29%{?dist}
+Release:        30%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -135,6 +135,10 @@ install -Dm755 %{lapis_sourcedir}/lapis-folio \
     %{buildroot}/usr/bin/lapis-folio
 install -Dm644 %{lapis_sourcedir}/lapis-folio.service \
     %{buildroot}/usr/lib/systemd/user/lapis-folio.service
+install -Dm755 %{lapis_sourcedir}/lapis-extensions \
+    %{buildroot}/usr/bin/lapis-extensions
+install -Dm644 %{lapis_sourcedir}/lapis-extensions.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-extensions.service
 install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
     %{buildroot}/usr/bin/lapis-dolby-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
@@ -176,6 +180,8 @@ ln -s ../lapis-qdcm.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 ln -s ../lapis-folio.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
+ln -s ../lapis-extensions.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -218,6 +224,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-qdcm
 /usr/bin/lapis-pen-sync-bt
 /usr/bin/lapis-folio
+/usr/bin/lapis-extensions
 /usr/lib/modules-load.d/lapis-flash.conf
 /usr/lib/systemd/system/mnt-persist.mount
 /usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
@@ -234,6 +241,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service
 /usr/lib/systemd/user/lapis-folio.service
+/usr/lib/systemd/user/lapis-extensions.service
 /usr/share/polkit-1/actions/org.lapis.flashlight.policy
 /usr/share/polkit-1/actions/org.lapis.charge.policy
 /usr/share/gnome-shell/extensions/torch@lapis
@@ -257,3 +265,4 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
