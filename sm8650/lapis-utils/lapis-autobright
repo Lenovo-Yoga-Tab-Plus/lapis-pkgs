@@ -358,15 +358,16 @@ class AutoBright:
 
     def step(self):
         now = time.monotonic()
+        if self.panel_blanked():
+            # Leave the Settings switch alone while the panel is off.
+            self.anchor = None
+            self.pending_since = None
+            self.last_tick = now
+            return
         if not self.ambient_on():
             self.anchor = None
             self.pending_since = None
             self.slider_ready = False
-            self.last_tick = now
-            return
-        if self.panel_blanked():
-            self.anchor = None
-            self.pending_since = None
             self.last_tick = now
             return
         # The cached property can sit at the startup reading. Refresh the
