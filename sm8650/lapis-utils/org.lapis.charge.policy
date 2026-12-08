@@ -6,7 +6,7 @@
   <vendor>Lapis</vendor>
   <vendor_url>https://lenovo-yoga-tab-plus.github.io/lapis/</vendor_url>
   <action id="org.lapis.charge">
-    <description>Change charge limits, bypass charging, and panel CABC</description>
+    <description>Change charge limits and panel CABC</description>
     <message>Authentication is required to change charging</message>
     <defaults>
       <allow_any>no</allow_any>

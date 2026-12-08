@@ -37,7 +37,6 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
         this._disposed = false;
         this._busy = false;
         this._conservationOn = false;
-        this._bypassOn = false;
         this._cabcOn = false;
         this._cabcPath = findCabc();
 
@@ -45,12 +44,6 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
             title: 'Conservation',
             subtitle: '75–80%',
             iconName: 'battery-good-symbolic',
-            toggleMode: true,
-        });
-        this._bypass = new QuickSettings.QuickToggle({
-            title: 'Bypass charging',
-            subtitle: 'Power from USB',
-            iconName: 'battery-missing-symbolic',
             toggleMode: true,
         });
         this._cabc = new QuickSettings.QuickToggle({
@@ -62,9 +55,8 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
         this._cabc.visible = this._cabcPath !== null;
 
         this._conservation.connect('clicked', () => this._onConservation());
-        this._bypass.connect('clicked', () => this._onBypass());
         this._cabc.connect('clicked', () => this._onCabc());
-        this.quickSettingsItems.push(this._conservation, this._bypass, this._cabc);
+        this.quickSettingsItems.push(this._conservation, this._cabc);
 
         this._sync();
         this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
@@ -87,15 +79,6 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
         } catch (_e) {
             // sysfs may be unreadable until the helper runs
         }
-        try {
-            const behaviour = readText(`${BATTERY}/charge_behaviour`);
-            const on = behaviour === 'inhibit-charge';
-            this._bypassOn = on;
-            if (this._bypass.checked !== on)
-                this._bypass.checked = on;
-        } catch (_e) {
-            this._bypass.visible = Gio.File.new_for_path(`${BATTERY}/charge_behaviour`).query_exists(null);
-        }
         if (!this._cabcPath)
             this._cabcPath = findCabc();
         this._cabc.visible = this._cabcPath !== null;
@@ -116,10 +99,6 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
         this._run(this._conservationOn
             ? ['reset', '--save']
             : ['preset', 'conservation', '--save']);
-    }
-
-    _onBypass() {
-        this._run(['bypass', this._bypassOn ? 'off' : 'on', '--save']);
     }
 
     _onCabc() {

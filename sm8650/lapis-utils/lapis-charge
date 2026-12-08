@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
-"""TB520FU charge-limit and bypass helper.
+"""TB520FU charge-limit helper.
 
 Thresholds:
   /sys/class/power_supply/qcom-battmgr-bat/charge_control_start_threshold
   /sys/class/power_supply/qcom-battmgr-bat/charge_control_end_threshold
-
-Bypass charging, when the kernel exposes it:
-  /sys/class/power_supply/qcom-battmgr-bat/charge_behaviour
-  on writes inhibit-charge, off writes auto.
 
 Panel CABC, when the backlight exports it:
   /sys/class/backlight/<device>/cabc_mode
@@ -99,10 +95,11 @@ def print_summary(info):
 
 
 def validate(config):
-    if not isinstance(config, dict) or not {"start", "end"} <= set(config) <= {"start", "end", "bypass"}:
+    if not isinstance(config, dict):
         raise ValueError("config must contain integer start and end")
-    if "bypass" in config and config["bypass"] not in ("on", "off"):
-        raise ValueError("bypass must be on or off")
+    config = {key: config[key] for key in ("start", "end") if key in config}
+    if set(config) != {"start", "end"}:
+        raise ValueError("config must contain integer start and end")
     if type(config["start"]) is not int or type(config["end"]) is not int:
         raise ValueError("thresholds must be integers")
     # qcom-battmgr clamps and still returns success. Reject the values it
@@ -142,20 +139,6 @@ def apply(config):
     else:
         write("charge_control_start_threshold", config["start"])
         write("charge_control_end_threshold", config["end"])
-    if config.get("bypass") in ("on", "off") and (BATTERY / "charge_behaviour").exists():
-        set_bypass(config["bypass"] == "on")
-
-
-def behaviour_path():
-    return BATTERY / "charge_behaviour"
-
-
-def set_bypass(on):
-    """inhibit-charge while plugged in, or auto to charge normally."""
-    path = behaviour_path()
-    if not path.exists():
-        raise RuntimeError(f"{path} is not available")
-    path.write_text(("inhibit-charge" if on else "auto") + "\n")
 
 
 def cabc_path():
@@ -211,9 +194,6 @@ def main():
     reset = commands.add_parser("reset")
     add_save(reset)
     commands.add_parser("apply")
-    bypass = commands.add_parser("bypass")
-    bypass.add_argument("state", choices=("on", "off"))
-    add_save(bypass)
     cabc = commands.add_parser("cabc")
     cabc.add_argument("mode", choices=("off", "ui", "on", "still", "moving"))
     arguments = parser.parse_args()
@@ -228,21 +208,6 @@ def main():
     if os.geteuid() != 0:
         raise PermissionError("run modifying commands as root")
 
-    if arguments.command == "bypass":
-        set_bypass(arguments.state == "on")
-        if arguments.save:
-            current = {"start": 95, "end": 100}
-            if CONFIG.exists():
-                current = validate(json.loads(CONFIG.read_text()))
-            else:
-                start = number("charge_control_start_threshold")
-                end = number("charge_control_end_threshold")
-                if start is not None and end is not None:
-                    current = {"start": start, "end": end}
-            current["bypass"] = arguments.state
-            save(validate(current))
-        print(json.dumps(status(), indent=2))
-        return
     if arguments.command == "cabc":
         set_cabc(arguments.mode)
         path = cabc_path()
@@ -262,10 +227,6 @@ def main():
 
     apply(config)
     if arguments.save:
-        if CONFIG.exists():
-            previous = json.loads(CONFIG.read_text())
-            if isinstance(previous, dict) and previous.get("bypass") in ("on", "off"):
-                config["bypass"] = previous["bypass"]
         save(validate(config))
     print(json.dumps(status(), indent=2))
 
