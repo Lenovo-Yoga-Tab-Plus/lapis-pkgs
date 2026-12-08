@@ -1,0 +1,5 @@
+# WCN7850 (ath12k) is a self-managed wiphy that ignores cfg80211 core hints and
+# lets neighbor 802.11d beacons switch firmware into broken country tables
+# (e.g. EG drops 5 GHz scanning). Send a user hint once phy* appears so ath12k
+# stops 11d scanning and keeps 5 GHz working. Override via /etc/lapis-wifi-regdom.
+ACTION=="add", SUBSYSTEM=="ieee80211", KERNEL=="phy*", RUN+="/bin/sh -c 'cc=US; [ -r /etc/lapis-wifi-regdom ] && read -r cc </etc/lapis-wifi-regdom; [ -x /usr/bin/iw ] && /usr/bin/iw reg set \"$cc\"'"

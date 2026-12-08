@@ -1,10 +1,10 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=21
+pkgrel=22
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
-depends=('glib2')
+depends=('glib2' 'iw')
 backup=('etc/machine-info')
 install=lapis-configs.install
 source=(
@@ -30,8 +30,9 @@ source=(
   '90-lapis-perf.tmpfiles'
   'lapis-balanced.tuned.conf'
   'lapis-performance.tuned.conf'
+  '90-lapis-wifi-regdom.rules'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -71,6 +72,8 @@ package() {
     "$pkgdir/usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf"
   install -Dm644 90-lapis-perf.rules \
     "$pkgdir/usr/lib/udev/rules.d/90-lapis-perf.rules"
+  install -Dm644 90-lapis-wifi-regdom.rules \
+    "$pkgdir/usr/lib/udev/rules.d/90-lapis-wifi-regdom.rules"
   install -Dm644 90-lapis-perf.conf \
     "$pkgdir/usr/lib/sysctl.d/90-lapis-perf.conf"
   install -Dm644 90-lapis-perf.tmpfiles \

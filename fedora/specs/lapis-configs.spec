@@ -1,12 +1,13 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        21%{?dist}
+Release:        22%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 BuildArch:      noarch
 
 Requires:       glib2
+Requires:       iw
 Requires:       systemd
 
 %description
@@ -55,6 +56,8 @@ install -Dm644 %{lapis_sourcedir}/99-lapis-wifi-mac.conf \
     %{buildroot}/usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
 install -Dm644 %{lapis_sourcedir}/90-lapis-perf.rules \
     %{buildroot}/usr/lib/udev/rules.d/90-lapis-perf.rules
+install -Dm644 %{lapis_sourcedir}/90-lapis-wifi-regdom.rules \
+    %{buildroot}/usr/lib/udev/rules.d/90-lapis-wifi-regdom.rules
 install -Dm644 %{lapis_sourcedir}/90-lapis-perf.conf \
     %{buildroot}/usr/lib/sysctl.d/90-lapis-perf.conf
 install -Dm644 %{lapis_sourcedir}/90-lapis-perf.tmpfiles \
@@ -110,6 +113,7 @@ fi
 /usr/lib/udev/rules.d/70-lapis-camera.rules
 /usr/lib/udev/rules.d/72-lapis-pogo.rules
 /usr/lib/udev/rules.d/90-lapis-perf.rules
+/usr/lib/udev/rules.d/90-lapis-wifi-regdom.rules
 /usr/lib/sysctl.d/90-lapis-perf.conf
 /usr/lib/tmpfiles.d/90-lapis-perf.conf
 /usr/lib/tuned/profiles/lapis-balanced/tuned.conf
