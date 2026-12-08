@@ -546,7 +546,9 @@ class PenIndicator extends QuickSettings.SystemIndicator {
         this._float = new PenFloat(name => this.action(name));
         this._watchConfig();
         this._sync();
-        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+        // BlueZ GetManagedObjects is asynchronous. Polling it every
+        // couple of seconds stalls the shell when the reply is slow.
+        this._timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
             this._sync();
             return GLib.SOURCE_CONTINUE;
         });
