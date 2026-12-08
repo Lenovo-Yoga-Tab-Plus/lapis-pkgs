@@ -11,7 +11,7 @@ log() {
     printf 'lapis-grub-config: %s\n' "$*" >&2
 }
 
-if [ -f /etc/os-release ] && grep -q '^ID=fedora' /etc/os-release; then
+if [ -f /etc/os-release ] && grep -qE '^(ID=fedora|ID_LIKE=.*fedora)' /etc/os-release; then
     log "Fedora keeps the image GRUB menu; not rewriting $GRUB_CFG"
     # Silicium still boots the ESP copy. Keep splash scale and RPMB listener
     # handoff in sync there.

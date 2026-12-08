@@ -1,6 +1,6 @@
 Name:           lapis-grub-config
 Version:        1.0
-Release:        9%{?dist}
+Release:        10%{?dist}
 Summary:        GRUB config refresh helper for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -29,6 +29,11 @@ if [ -e /usr/local/bin/lapis-refresh-grub-config ] && \
     rm -f /usr/local/bin/lapis-refresh-grub-config
 fi
 /usr/bin/lapis-refresh-grub-config >/dev/null 2>&1 || :
+
+%transfiletriggerin -- /usr/share/kernel/lenovo-lapis
+if [ -x /usr/bin/lapis-refresh-grub-config ]; then
+    /usr/bin/lapis-refresh-grub-config >/dev/null 2>&1 || :
+fi
 
 %files
 /usr/bin/lapis-refresh-grub-config
