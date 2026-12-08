@@ -119,7 +119,7 @@ wait_for_bluetooth_state()
 			return 0
 		fi
 		if btmgmt config 2>/dev/null |
-			grep -q '^hci0:[[:space:]]*Unconfigured controller'; then
+			grep '^hci0:[[:space:]]*Unconfigured controller' >/dev/null; then
 			printf '%s\n' unconfigured
 			return 0
 		fi
@@ -192,7 +192,7 @@ apply_bluetooth_address()
 		btmgmt --index hci0 public-addr "$bluetooth_mac" || return 1
 		wait_for_bluetooth_address "$bluetooth_mac" >/dev/null || return 1
 	elif [[ ${current_bluetooth,,} != "${bluetooth_mac,,}" ]]; then
-		if btmgmt --index hci0 info | grep -q 'current settings:.* powered'; then
+		if btmgmt --index hci0 info | grep 'current settings:.* powered' >/dev/null; then
 			was_powered=1
 		fi
 		btmgmt --index hci0 power off || return 1
@@ -239,7 +239,7 @@ for _attempt in 1 2 3 4 5; do
 		break
 	fi
 	was_up=0
-	if ip link show dev "$wifi_interface" | grep -q '<[^>]*UP[,>]'; then
+	if ip link show dev "$wifi_interface" | grep '<[^>]*UP[,>]' >/dev/null; then
 		was_up=1
 		ip link set dev "$wifi_interface" down || continue
 	fi
