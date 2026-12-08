@@ -27,7 +27,7 @@ need_root()
 load_config()
 {
 	HOTSPOT_SSID=YogaTab-Hotspot
-	HOTSPOT_PASSPHRASE=yogatab-hotspot
+	HOTSPOT_PASSPHRASE=
 	HOTSPOT_COUNTRY=US
 	HOTSPOT_ADDRESS=192.168.50.1/24
 	HOTSPOT_SUBNET=192.168.50.0/24
@@ -41,6 +41,11 @@ load_config()
 
 	[[ $HOTSPOT_SSID != *$'\n'* && ${#HOTSPOT_SSID} -ge 1 && ${#HOTSPOT_SSID} -le 32 ]] ||
 		die "HOTSPOT_SSID must be 1..32 characters without newlines"
+	if [[ -z $HOTSPOT_PASSPHRASE ]]; then
+		# 12 bytes of hex, no pipe, so pipefail cannot see SIGPIPE.
+		HOTSPOT_PASSPHRASE=$(od -An -tx1 -N 12 /dev/urandom | tr -d ' \n')
+		log "generated passphrase: $HOTSPOT_PASSPHRASE"
+	fi
 	[[ $HOTSPOT_PASSPHRASE != *$'\n'* && ${#HOTSPOT_PASSPHRASE} -ge 8 && ${#HOTSPOT_PASSPHRASE} -le 63 ]] ||
 		die "HOTSPOT_PASSPHRASE must be 8..63 characters without newlines"
 	[[ $HOTSPOT_COUNTRY =~ ^[A-Za-z]{2}$ ]] ||
@@ -53,7 +58,10 @@ load_config()
 
 acquire_lock()
 {
-	install -d -m 0700 "$state_dir"
+	# 0755 so the unprivileged dnsmasq user can traverse the directory.
+	# hostapd.conf stays mode 0600.
+	install -d -m 0755 "$state_dir"
+	chmod 0755 "$state_dir"
 	install -d -m 0755 /run/lock
 	exec 9>"$lock_file"
 	flock -n 9 || die "another hotspot operation is in progress"
@@ -206,6 +214,8 @@ write_state()
 		printf 'dnsmasq_pidfile=%s\n' "$dnsmasq_pidfile"
 		printf 'ip_forward_before=%s\n' "${ip_forward_before:-}"
 		printf 'nat_backend=%s\n' "${nat_backend:-none}"
+		printf 'ap_interface=%s\n' "${ap_interface:-lapis-ap0}"
+		printf 'firewalld_masquerade_added=%s\n' "${firewalld_masquerade_added:-0}"
 	} >"$temporary"
 	chmod 0600 "$temporary"
 	mv -f "$temporary" "$state_dir/state"
@@ -273,11 +283,49 @@ EOF
 	fi
 }
 
+firewalld_running()
+{
+	command -v firewall-cmd >/dev/null 2>&1 || return 1
+	firewall-cmd --state >/dev/null 2>&1
+}
+
+setup_firewalld()
+{
+	firewalld_masquerade_added=0
+	firewall-cmd --zone=trusted --add-interface="$ap_interface" >/dev/null ||
+		return 1
+	if firewall-cmd --zone=trusted --query-masquerade >/dev/null 2>&1; then
+		firewalld_masquerade_added=0
+	elif firewall-cmd --zone=trusted --add-masquerade >/dev/null; then
+		firewalld_masquerade_added=1
+	else
+		firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+		return 1
+	fi
+	nat_backend=firewalld
+	return 0
+}
+
 setup_nat()
 {
 	nat_backend=none
+	firewalld_masquerade_added=0
 	ip_forward_before=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null ||
 		printf '0')
+	if firewalld_running; then
+		if setup_firewalld && sysctl -q -w net.ipv4.ip_forward=1; then
+			return 0
+		fi
+		if [[ ${nat_backend:-none} == firewalld ]]; then
+			firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
+				firewall-cmd --zone=trusted --remove-masquerade >/dev/null 2>&1 || true
+			fi
+		fi
+		nat_backend=none
+		log "firewalld did not accept $ap_interface; AP will run without IPv4 forwarding"
+		return 0
+	fi
 	if ! command -v nft >/dev/null 2>&1; then
 		log "nft is unavailable; AP will run without IPv4 forwarding"
 		return 0
@@ -304,6 +352,12 @@ remove_nat()
 {
 	case ${nat_backend:-none} in
 		nft) nft delete table ip lapis_hotspot 2>/dev/null || true ;;
+		firewalld)
+			firewall-cmd --zone=trusted --remove-interface="${ap_interface:-lapis-ap0}" >/dev/null 2>&1 || true
+			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
+				firewall-cmd --zone=trusted --remove-masquerade >/dev/null 2>&1 || true
+			fi
+			;;
 	esac
 	if [[ ${ip_forward_before:-} =~ ^[01]$ ]]; then
 		sysctl -q -w "net.ipv4.ip_forward=$ip_forward_before" 2>/dev/null || true
@@ -347,6 +401,9 @@ stop_hotspot()
 	dnsmasq_pidfile=$(state_value dnsmasq_pidfile)
 	nat_backend=$(state_value nat_backend)
 	ip_forward_before=$(state_value ip_forward_before)
+	ap_interface=$(state_value ap_interface)
+	firewalld_masquerade_added=$(state_value firewalld_masquerade_added)
+	[[ -n $ap_interface ]] || ap_interface=${LAPIS_HOTSPOT_INTERFACE:-lapis-ap0}
 	stop_daemon "${dnsmasq_pidfile:-$state_dir/dnsmasq.pid}"
 	stop_daemon "${hostapd_pidfile:-$state_dir/hostapd.pid}"
 	remove_nat
@@ -429,13 +486,13 @@ start_hotspot()
 		if ! pid_alive "$hostapd_pidfile"; then
 			break
 		fi
-		if iw dev "$ap_interface" info 2>/dev/null | grep -q 'type AP'; then
+		if iw dev "$ap_interface" info 2>/dev/null | grep 'type AP' >/dev/null; then
 			break
 		fi
 		sleep 0.1
 	done
 	if ! pid_alive "$hostapd_pidfile" ||
-		! iw dev "$ap_interface" info 2>/dev/null | grep -q 'type AP'; then
+		! iw dev "$ap_interface" info 2>/dev/null | grep 'type AP' >/dev/null; then
 		cat "$hostapd_log" >&2 2>/dev/null || true
 		stop_daemon "$hostapd_pidfile"
 		cleanup_interface
@@ -474,13 +531,18 @@ list_clients()
 		echo "lapis-hotspot: 0 connected clients"
 		return 0
 	fi
-	local mac lease ip host
+	local mac lease ip host lease_file
 	while IFS= read -r mac; do
 		[[ -n $mac ]] || continue
 		ip=unknown
 		host=
-		if [[ -r /var/lib/misc/dnsmasq.leases ]]; then
-			lease=$(awk -v m="${mac,,}" 'tolower($2) == m { print $3, $4; exit }' /var/lib/misc/dnsmasq.leases 2>/dev/null || true)
+		lease_file=
+		for lease_file in /var/lib/misc/dnsmasq.leases /var/lib/dnsmasq/dnsmasq.leases; do
+			[[ -r $lease_file ]] && break
+			lease_file=
+		done
+		if [[ -n $lease_file ]]; then
+			lease=$(awk -v m="${mac,,}" 'tolower($2) == m { print $3, $4; exit }' "$lease_file" 2>/dev/null || true)
 			if [[ -n $lease ]]; then
 				ip=${lease%% *}
 				host=${lease#* }
