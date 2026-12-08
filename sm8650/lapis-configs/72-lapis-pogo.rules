@@ -13,3 +13,8 @@ ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", \
 ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", \
   ATTRS{name}=="Novatek NT36532E Pen", \
   TAG+="seat", TAG+="uaccess", ENV{ID_SEAT}="seat0"
+# gpio-keys is the volume key and the keyboard-cover hall (SW_LID).
+# Without uaccess, lapis-folio cannot open it and the cover does nothing.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", \
+  ATTRS{name}=="gpio-keys", \
+  TAG+="seat", TAG+="uaccess", ENV{ID_SEAT}="seat0"
