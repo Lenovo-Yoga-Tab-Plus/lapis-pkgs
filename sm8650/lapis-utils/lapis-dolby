@@ -693,7 +693,11 @@ def find_node():
         raw = subprocess.check_output(["pw-dump"], text=True)
     except (OSError, subprocess.CalledProcessError):
         return None
-    for obj in json.loads(raw):
+    try:
+        objects = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    for obj in objects:
         props = (obj.get("info") or {}).get("props") or {}
         if props.get("node.name") == SINK:
             return obj.get("id")
@@ -925,14 +929,21 @@ def print_status(state, as_json=False):
 def reconcile_follow(last):
     sink_name = valid_target_sink(default_sink_name())
     endpoint = endpoint_for(sink_name)
-    current = (endpoint, sink_name)
+    # Include the node id so a PipeWire restart on the same sink name
+    # still pushes the filter again.
+    node = find_node()
+    current = (endpoint, sink_name, node)
     with state_lock():
         state = load_state()
         if not STATE.exists() or not CONF.exists():
             if endpoint:
                 switch_endpoint(state, endpoint)
             apply_state(state, target_sink=sink_name)
-            return (state["endpoint"], resolve_target_sink(state, sink_name))
+            return (
+                state["endpoint"],
+                resolve_target_sink(state, sink_name),
+                find_node(),
+            )
         if endpoint and endpoint != state["endpoint"]:
             previous = chain_targets(state)
             switch_endpoint(state, endpoint)

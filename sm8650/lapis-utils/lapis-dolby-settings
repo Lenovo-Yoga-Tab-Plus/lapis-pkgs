@@ -271,6 +271,7 @@ def main():
             self._tone_want = {}
             self._tone_source = None
             self._editing = False
+            self._tone_dragged = False
             self._poll_id = None
 
         def do_startup(self):
@@ -450,6 +451,7 @@ def main():
             click = Gtk.GestureClick()
             click.connect("pressed", self.on_tone_pressed)
             click.connect("released", self.on_tone_released)
+            click.connect("end", self.on_tone_end)
             scale.add_controller(click)
             row.add_suffix(scale)
             return row, scale
@@ -521,11 +523,18 @@ def main():
 
         def on_tone_pressed(self, _gesture, _n, _x, _y):
             self._editing = True
+            self._tone_dragged = False
 
         def on_tone_released(self, _gesture, _n, _x, _y):
-            self._editing = False
+            if not self._tone_want:
+                self._editing = False
+
+        def on_tone_end(self, _gesture, _sequence):
+            if not self._tone_want:
+                self._editing = False
 
         def on_tone(self, scale, band):
+            self._tone_dragged = True
             value = int(round(scale.get_value()))
             self._tone_rows[band].set_subtitle(str(value))
             if self._suppress or not self._ready:
