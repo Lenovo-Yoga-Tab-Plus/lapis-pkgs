@@ -1,6 +1,6 @@
 pkgname=lapis-adbd
 pkgver=34.0.5
-pkgrel=4
+pkgrel=5
 pkgdesc='ADB gadget on the Lenovo Yoga Tab Plus USB NCM interface'
 arch=('aarch64')
 license=('Apache-2.0' 'BSD-3-Clause')
