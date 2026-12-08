@@ -7,6 +7,7 @@ import fcntl
 import glob
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -30,6 +31,27 @@ KNOWN_SENSORS = {
     "gc13a0": "Rear 13 MP main (GC13A0)",
     "gc13a2": "Front 13 MP (GC13A2)",
     "sc202cs": "Rear 2 MP macro (SC202CS)",
+}
+
+IPA_TUNING_FILES = [
+    Path("/usr/share/libcamera/ipa/simple/gc13a0.yaml"),
+    Path("/usr/share/libcamera/ipa/simple/gc13a2.yaml"),
+    Path("/usr/share/libcamera/ipa/simple/sc202cs.yaml"),
+]
+
+ANTIBANDING_MODES = {
+    "50hz": 10000,
+    "50": 10000,
+    "60hz": 8333,
+    "60": 8333,
+    "off": 0,
+    "0": 0,
+}
+
+FLICKER_LABELS = {
+    10000: "50 Hz (10000 us)",
+    8333: "60 Hz (8333 us)",
+    0: "off (0 us)",
 }
 
 
@@ -137,6 +159,77 @@ def libcamera_list():
     return cameras
 
 
+def read_antibanding():
+    periods = {}
+    for path in IPA_TUNING_FILES:
+        if not path.exists():
+            continue
+        text = read_text(path)
+        match = re.search(r"^\s*flickerPeriod:\s*(\d+)\s*$", text, re.MULTILINE)
+        periods[path.stem] = int(match.group(1)) if match else 0
+    return periods
+
+
+def format_flicker(us):
+    if us in FLICKER_LABELS:
+        return FLICKER_LABELS[us]
+    return f"custom ({us} us)"
+
+
+def cmd_antibanding(mode):
+    if mode is None or mode in ("get", "status"):
+        periods = read_antibanding()
+        if not periods:
+            print("lapis-camera: no libcamera Soft ISP tuning files found", file=sys.stderr)
+            return 1
+        for sensor, us in periods.items():
+            print(f"{sensor}: {format_flicker(us)}")
+        return 0
+
+    key = mode.strip().lower()
+    if key not in ANTIBANDING_MODES:
+        print("lapis-camera: antibanding must be one of: 50hz, 60hz, off", file=sys.stderr)
+        return 2
+
+    period = ANTIBANDING_MODES[key]
+    if os.geteuid() != 0:
+        print("lapis-camera: root required to change anti-banding (run with sudo)", file=sys.stderr)
+        return 1
+
+    updated = 0
+    for path in IPA_TUNING_FILES:
+        if not path.exists():
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"^\s*flickerPeriod:\s*\d+\s*$", text, re.MULTILINE):
+            new_text = re.sub(
+                r"^(\s*flickerPeriod:\s*)\d+(\s*)$",
+                rf"\g<1>{period}\g<2>",
+                text,
+                flags=re.MULTILINE,
+            )
+        elif re.search(r"^\s*-\s*Agc:\s*$", text, re.MULTILINE):
+            new_text = re.sub(
+                r"^(\s*-\s*Agc:\s*)$",
+                rf"\1\n      flickerPeriod: {period}",
+                text,
+                flags=re.MULTILINE,
+            )
+        else:
+            continue
+        tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+        tmp.write_text(new_text, encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+        updated += 1
+
+    if not updated:
+        print("lapis-camera: no libcamera Soft ISP tuning files updated", file=sys.stderr)
+        return 1
+    print(f"anti-banding={format_flicker(period)} (updated {updated} tuning files; restart camera app to apply)")
+    return 0
+
+
 def cmd_status(as_json=False):
     sensors, lens = find_subdevs()
     focus = None
@@ -149,6 +242,7 @@ def cmd_status(as_json=False):
     torch = led_info(["/sys/class/leds/*torch*", "/sys/class/leds/*flash*"])
     privacy = led_info(["/sys/class/leds/*privacy*"])
     cams = libcamera_list()
+    antibanding = read_antibanding()
 
     info = {
         "sensors": sensors,
@@ -160,6 +254,7 @@ def cmd_status(as_json=False):
         } if lens else None,
         "torch": torch,
         "privacy_led": privacy,
+        "antibanding_us": antibanding,
         "libcamera": cams,
     }
     if as_json:
@@ -191,6 +286,11 @@ def cmd_status(as_json=False):
         for led in privacy:
             state = "on" if led["brightness"] > 0 else "off"
             print(f"  {led['name']}: {state} ({led['brightness']}/{led['max_brightness']})")
+
+    if antibanding:
+        print("Anti-banding:")
+        for sensor, us in antibanding.items():
+            print(f"  {sensor}: {format_flicker(us)}")
 
     if cams:
         print("libcamera:")
@@ -258,6 +358,9 @@ def main():
     torch_p = sub.add_parser("torch", help="control rear camera torch")
     torch_p.add_argument("args", nargs=argparse.REMAINDER, help="on [1-100] | off | toggle [1-100] | status")
 
+    ab_p = sub.add_parser("antibanding", help="get or set Soft ISP anti-banding (50hz, 60hz, off)")
+    ab_p.add_argument("mode", nargs="?", help="status | 50hz | 60hz | off")
+
     args = parser.parse_args()
     cmd = args.cmd or "status"
     if cmd == "status":
@@ -266,6 +369,8 @@ def main():
         return cmd_focus(args.target)
     if cmd == "torch":
         return cmd_torch(args.args)
+    if cmd == "antibanding":
+        return cmd_antibanding(args.mode)
     return 2
 
 
