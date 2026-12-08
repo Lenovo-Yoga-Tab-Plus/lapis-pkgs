@@ -1,8 +1,8 @@
 pkgbase=libcamera-lapis
 pkgname=('libcamera' 'libcamera-ipa' 'libcamera-tools' 'gst-plugin-libcamera')
 pkgver=0.7.2
-pkgrel=10
-pkgdesc='Patched libcamera with TB520FU sensor helpers and Soft ISP 50/60 Hz anti-banding'
+pkgrel=11
+pkgdesc='Patched libcamera with TB520FU sensor helpers, CDAF autofocus, and 50/60 Hz anti-banding'
 arch=('aarch64')
 url='https://libcamera.org/'
 license=('LGPL-2.1-or-later' 'GPL-2.0-or-later')
@@ -38,7 +38,11 @@ prepare() {
   for p in \
     "$startdir/patches/0001-gc13-sensor-helper-and-faster-agc.patch" \
     "$startdir/patches/0002-sc202cs-sensor-helper-and-properties.patch" \
-    "$startdir/patches/0003-soft-isp-agc-antibanding.patch"; do
+    "$startdir/patches/0003-soft-isp-agc-antibanding.patch" \
+    "$startdir/patches/0004-pipeline-simple-add-native-manual-focus-control.patch" \
+    "$startdir/patches/0005-libcamera-camera_lens-power-actuator-while-streaming.patch" \
+    "$startdir/patches/0006-software-isp-report-focus-figure-of-merit.patch" \
+    "$startdir/patches/0007-pipeline-simple-add-contrast-detect-autofocus.patch"; do
     patch -p1 < "$p"
   done
 }

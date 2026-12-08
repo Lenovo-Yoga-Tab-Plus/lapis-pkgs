@@ -26,6 +26,18 @@ ISP does not fall back to uncalibrated defaults.
    - Adds optional `Agc.flickerPeriod` (in µs, e.g. `10000` for 50 Hz mains, `8333` for 60 Hz)
    - Quantizes Soft ISP exposure to integer multiples of `flickerPeriod` once exposure reaches one period, absorbing the remainder in analogue gain to stop indoor rolling-shutter banding
 
+4. `patches/0004-pipeline-simple-add-native-manual-focus-control.patch`
+   - Adds `controls::draft::FocusAbsolute` for native V4L2 lens actuator manual focus
+
+5. `patches/0005-libcamera-camera_lens-power-actuator-while-streaming.patch`
+   - Keeps the VCM actuator subdev closed while idle and powers it only while streaming, restoring focus position on start
+
+6. `patches/0006-software-isp-report-focus-figure-of-merit.patch`
+   - Computes luminance-normalized horizontal gradient Focus Figure of Merit (`FocusFoM`) in the centre half of the Soft ISP stats window
+
+7. `patches/0007-pipeline-simple-add-contrast-detect-autofocus.patch`
+   - Implements coarse+fine Contrast-Detect Autofocus (CDAF) in the `simple` pipeline handler (`AfModeContinuous` default, `AfModeAuto`, `AfModeManual`)
+
 Apply all patches in order on top of upstream `v0.7.2`, rebuild `libcamera` +
 `libcamera-ipa`, and re-sign the IPA modules with the distro key (or the
 package will isolate them).

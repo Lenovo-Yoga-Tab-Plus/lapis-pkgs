@@ -1,8 +1,8 @@
 Name:           libcamera
 Epoch:          1
 Version:        0.7.2
-Release:        1%{?dist}
-Summary:        Patched libcamera with TB520FU sensor helpers and Soft ISP anti-banding
+Release:        2%{?dist}
+Summary:        Patched libcamera with TB520FU sensor helpers, CDAF autofocus, and anti-banding
 License:        LGPL-2.1-or-later AND GPL-2.0-or-later
 URL:            https://libcamera.org/
 ExclusiveArch:  aarch64
@@ -15,8 +15,9 @@ Requires:       %{name}-ipa%{?_isa} = %{epoch}:%{version}-%{release}
 
 %description
 libcamera 0.7.2 built for the Lenovo Yoga Tab Plus (TB520FU) with GC13A0,
-GC13A2, and SC202CS sensor helpers, faster Soft ISP AGC convergence, and
-50/60 Hz anti-banding exposure quantization.
+GC13A2, and SC202CS sensor helpers, faster Soft ISP AGC convergence, 50/60 Hz
+anti-banding exposure quantization, on-demand VCM actuator power, Soft ISP
+focus figure of merit, and contrast-detect autofocus (CDAF).
 
 %package ipa
 Summary:        Signed IPA modules for patched libcamera
@@ -44,7 +45,11 @@ Command-line camera test tools (cam) built against patched libcamera.
 for p in \
     %{lapis_sourcedir}/patches/0001-gc13-sensor-helper-and-faster-agc.patch \
     %{lapis_sourcedir}/patches/0002-sc202cs-sensor-helper-and-properties.patch \
-    %{lapis_sourcedir}/patches/0003-soft-isp-agc-antibanding.patch; do
+    %{lapis_sourcedir}/patches/0003-soft-isp-agc-antibanding.patch \
+    %{lapis_sourcedir}/patches/0004-pipeline-simple-add-native-manual-focus-control.patch \
+    %{lapis_sourcedir}/patches/0005-libcamera-camera_lens-power-actuator-while-streaming.patch \
+    %{lapis_sourcedir}/patches/0006-software-isp-report-focus-figure-of-merit.patch \
+    %{lapis_sourcedir}/patches/0007-pipeline-simple-add-contrast-detect-autofocus.patch; do
     patch -p1 < "$p"
 done
 
