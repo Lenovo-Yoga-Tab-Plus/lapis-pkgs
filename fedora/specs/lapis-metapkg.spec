@@ -1,6 +1,6 @@
 Name:           lapis-metapkg
 Version:        1.0
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        Lenovo Yoga Tab Plus support meta package
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -21,6 +21,7 @@ Requires:       lapis-fingerprint
 Requires:       fprintd
 Requires:       fprintd-pam
 Requires:       libcamera
+Requires:       pipewire-plugin-libcamera
 Requires:       qrtr
 Requires:       hexagonrpc
 Requires:       iio-sensor-proxy
