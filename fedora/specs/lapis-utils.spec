@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        31%{?dist}
+Release:        37%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -52,6 +52,9 @@ install -Dm755 %{lapis_sourcedir}/lapis-charge %{buildroot}/usr/bin/lapis-charge
 install -Dm755 %{lapis_sourcedir}/lapis-camera %{buildroot}/usr/bin/lapis-camera
 install -Dm755 %{lapis_sourcedir}/lapis-flashlight %{buildroot}/usr/bin/lapis-flashlight
 install -Dm755 %{lapis_sourcedir}/lapis-autobright %{buildroot}/usr/bin/lapis-autobright
+install -Dm755 %{lapis_sourcedir}/lapis-kwin-autobright %{buildroot}/usr/bin/lapis-kwin-autobright
+install -Dm644 %{lapis_sourcedir}/lapis-kwin-autobright.desktop \
+    %{buildroot}/etc/xdg/autostart/lapis-kwin-autobright.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-clock %{buildroot}/usr/bin/lapis-clock
 install -Dm644 %{lapis_sourcedir}/lapis-flash.conf \
     %{buildroot}/usr/lib/modules-load.d/lapis-flash.conf
@@ -135,6 +138,9 @@ install -Dm755 %{lapis_sourcedir}/lapis-folio \
     %{buildroot}/usr/bin/lapis-folio
 install -Dm644 %{lapis_sourcedir}/lapis-folio.service \
     %{buildroot}/usr/lib/systemd/user/lapis-folio.service
+install -Dm755 %{lapis_sourcedir}/lapis-osk-sync %{buildroot}/usr/bin/lapis-osk-sync
+install -Dm644 %{lapis_sourcedir}/lapis-osk-sync.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-osk-sync.service
 install -Dm755 %{lapis_sourcedir}/lapis-extensions \
     %{buildroot}/usr/bin/lapis-extensions
 install -Dm644 %{lapis_sourcedir}/lapis-extensions.service \
@@ -180,8 +186,20 @@ ln -s ../lapis-qdcm.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 ln -s ../lapis-folio.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
+ln -s ../lapis-osk-sync.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
 ln -s ../lapis-extensions.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
+install -Dm755 %{lapis_sourcedir}/lapis-pen-session \
+    %{buildroot}/usr/bin/lapis-pen-session
+install -Dm644 %{lapis_sourcedir}/lapis-pen-session.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-pen-session.service
+ln -s ../lapis-pen-session.service \
+    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service
+install -Dm644 %{lapis_sourcedir}/plasma/org.lapis.controls/metadata.json \
+    %{buildroot}/usr/share/plasma/plasmoids/org.lapis.controls/metadata.json
+install -Dm644 %{lapis_sourcedir}/plasma/org.lapis.controls/contents/ui/main.qml \
+    %{buildroot}/usr/share/plasma/plasmoids/org.lapis.controls/contents/ui/main.qml
 
 %post
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -216,6 +234,8 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-camera
 /usr/bin/lapis-flashlight
 /usr/bin/lapis-autobright
+/usr/bin/lapis-kwin-autobright
+/etc/xdg/autostart/lapis-kwin-autobright.desktop
 /usr/bin/lapis-clock
 /usr/bin/lapis-pen-button
 /usr/bin/lapis-pen-settings
@@ -224,7 +244,9 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-qdcm
 /usr/bin/lapis-pen-sync-bt
 /usr/bin/lapis-folio
+/usr/bin/lapis-osk-sync
 /usr/bin/lapis-extensions
+/usr/bin/lapis-pen-session
 /usr/lib/modules-load.d/lapis-flash.conf
 /usr/lib/systemd/system/mnt-persist.mount
 /usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
@@ -241,7 +263,10 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service
 /usr/lib/systemd/user/lapis-folio.service
+/usr/lib/systemd/user/lapis-osk-sync.service
 /usr/lib/systemd/user/lapis-extensions.service
+/usr/lib/systemd/user/lapis-pen-session.service
+/usr/share/plasma/plasmoids/org.lapis.controls
 /usr/share/polkit-1/actions/org.lapis.flashlight.policy
 /usr/share/polkit-1/actions/org.lapis.charge.policy
 /usr/share/gnome-shell/extensions/torch@lapis
@@ -265,4 +290,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service
