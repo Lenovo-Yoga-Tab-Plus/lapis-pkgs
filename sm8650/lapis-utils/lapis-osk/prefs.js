@@ -23,25 +23,12 @@ export default class LapisOskPreferences extends ExtensionPreferences {
         });
         window.add(page);
 
-        const layout = new Adw.PreferencesGroup({
-            title: _('Layout'),
-            description: _('Full desktop keyboard or compact tablet layout'),
-        });
+        const layout = new Adw.PreferencesGroup({title: _('Keyboard')});
         page.add(layout);
-
-        const styleRow = this._combo(
-            settings,
-            signalIds,
-            'layout-style',
-            _('Layout style'),
-            _('Full: numbers, shifted punctuation, arrows, Ctrl, Alt, Caps'),
-            ['full', 'samsung', 'number-row', 'stock'],
-            [_('Full keyboard'), _('Compact (Samsung / Gboard)'), _('Number row'), _('Stock')]);
-        layout.add(styleRow);
 
         layout.add(this._switch(settings, 'enable-toolbar',
             _('Toolbar'),
-            _('Paste, emoji, language badge, cursor arrows, layout toggle, one-handed, settings, hide')));
+            _('Paste, emoji, language badge, one-handed, settings, hide')));
 
         const size = new Adw.PreferencesGroup({title: _('Size')});
         page.add(size);
@@ -63,15 +50,13 @@ export default class LapisOskPreferences extends ExtensionPreferences {
         size.add(landscapeRow);
 
         const syncSizeSensitivity = () => {
-            const active = settings.get_boolean('compact-height') ||
-                settings.get_string('layout-style') === 'full';
+            const active = settings.get_boolean('compact-height');
             portraitRow.sensitive = active;
             landscapeRow.sensitive = active;
         };
         syncSizeSensitivity();
         signalIds.push(
-            settings.connect('changed::compact-height', syncSizeSensitivity),
-            settings.connect('changed::layout-style', syncSizeSensitivity));
+            settings.connect('changed::compact-height', syncSizeSensitivity));
 
         const handed = new Adw.PreferencesGroup({title: _('One-handed mode')});
         page.add(handed);

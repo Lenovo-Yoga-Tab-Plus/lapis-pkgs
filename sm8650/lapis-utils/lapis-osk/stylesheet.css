@@ -29,10 +29,6 @@
   border-radius: 9px;
 }
 
-#keyboard.lapis-osk.lapis-layout-samsung .keyboard-key {
-  font-size: 1.8em;
-}
-
 #keyboard.lapis-osk .keyboard-key:hover {
   background-color: #48484a;
 }
@@ -98,10 +94,6 @@
   icon-size: 1.45em;
 }
 
-#keyboard.lapis-osk.lapis-layout-samsung .keyboard-key StIcon {
-  icon-size: 1.65em;
-}
-
 /* Dual-label keycaps (letters+digits in compact mode, base+shifted in full mode) */
 #keyboard.lapis-osk .lapis-key-stack {
   spacing: 0;
@@ -121,10 +113,6 @@
   color: #f2f2f7;
   padding: 0;
   margin: 0;
-}
-
-#keyboard.lapis-osk.lapis-layout-samsung .lapis-key-primary {
-  font-size: 16pt;
 }
 
 #keyboard.lapis-osk .keyboard-key.lapis-number-key {
@@ -285,4 +273,14 @@
 #keyboard.lapis-osk.lapis-osk-light .word-suggestions,
 #keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton {
   color: #1c1c1e;
+}
+
+/* PC keys */
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-fn-key {
+  font-size: 0.9em;
+}
+
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-caps-on {
+  background-color: #0a84ff;
+  color: #ffffff;
 }

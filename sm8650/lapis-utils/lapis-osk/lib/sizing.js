@@ -13,9 +13,9 @@ const FILL_RATIO = 48;
 
 /**
  * Compact sizing, one-handed docking, auto light/dark theming, full-width keys,
- * and safe level reveal / key decoration.
+ * and safe level reveal.
  */
-export function installSizingPatches(injectionManager, settings, onLevelRevealed) {
+export function installSizingPatches(injectionManager, settings) {
     const ifaceSettings = new Gio.Settings({schema_id: INTERFACE_SCHEMA});
     const patchedContainers = new Set();
     let patchedProto = null;
@@ -59,13 +59,7 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
         else if (mode === 'right')
             keyboard.add_style_class_name('lapis-one-handed-right');
 
-        const style = settings.get_string('layout-style');
-        for (const s of ['full', 'samsung', 'number-row', 'stock']) {
-            if (s === style)
-                keyboard.add_style_class_name(`lapis-layout-${s}`);
-            else
-                keyboard.remove_style_class_name(`lapis-layout-${s}`);
-        }
+        keyboard.add_style_class_name('lapis-layout-full');
     };
 
     const installFillAllocate = ac => {
@@ -190,9 +184,8 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
         original => {
             return function () {
                 const monitor = Main.layoutManager.keyboardMonitor;
-                const full = settings.get_string('layout-style') === 'full';
                 const compact = settings.get_boolean('compact-height');
-                if (!monitor || (!compact && !full)) {
+                if (!monitor || !compact) {
                     original.call(this);
                     applyStyle(this);
                     applyFillWidth(this);
@@ -206,8 +199,6 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
                 const panel = Main.layoutManager.panelBox?.height ?? 0;
                 const available = Math.max(160, monitor.height - panel - 8);
                 let frac = isLandscape ? landscapeFrac : portraitFrac;
-                if (full)
-                    frac = Math.max(frac, isLandscape ? 0.42 : 0.36);
 
                 let width = monitor.width;
                 const mode = settings.get_string('one-handed-mode');
@@ -258,11 +249,6 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
             applyFillWidth(keyboard);
         } catch (e) {
             console.debug(`lapis-osk: fill-width: ${e}`);
-        }
-        try {
-            onLevelRevealed?.(keyboard);
-        } catch (e) {
-            console.debug(`lapis-osk: decorateKeys: ${e}`);
         }
     };
 
@@ -324,7 +310,6 @@ export function installSizingPatches(injectionManager, settings, onLevelRevealed
         'height-landscape',
         'one-handed-mode',
         'theme-style',
-        'layout-style',
     ].map(key => settings.connect(`changed::${key}`, onChanged));
 
     const colorSchemeId = ifaceSettings.connect('changed::color-scheme', onChanged);

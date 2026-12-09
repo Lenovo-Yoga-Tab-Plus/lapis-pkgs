@@ -2,7 +2,7 @@ import Gio from 'gi://Gio';
 import {Extension, InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {installLayoutPatches, decorateKeys} from './lib/layout.js';
+import {installLayoutPatches, installLevelPatches} from './lib/layout.js';
 import {installSizingPatches} from './lib/sizing.js';
 import {installToolbar} from './lib/toolbar.js';
 
@@ -16,18 +16,16 @@ export default class LapisOskExtension extends Extension {
         this._cleanups = [];
 
         // Layout transformation — installed before any keyboard rebuild.
-        installLayoutPatches(this._injectionManager, this._settings);
+        this._cleanups.push(installLayoutPatches(this._injectionManager));
 
-        // Sizing, theme classes, level reveal + keycap decoration.
+        // Sizing and theme classes.
         this._cleanups.push(
-            installSizingPatches(
-                this._injectionManager,
-                this._settings,
-                keyboard => decorateKeys(keyboard, this._settings)));
+            installSizingPatches(this._injectionManager, this._settings));
+        this._cleanups.push(installLevelPatches());
 
         // Top quick-action toolbar strip.
         this._cleanups.push(
-            installToolbar(this._injectionManager, this));
+            installToolbar(this));
 
         // Optional: force a11y OSK on (off by default so Touchshell can manage it).
         this._a11y = new Gio.Settings({schema_id: A11Y_SCHEMA});
@@ -35,7 +33,6 @@ export default class LapisOskExtension extends Extension {
         this._syncA11y();
         this._settings.connectObject(
             'changed::force-enable-a11y-osk', () => this._syncA11y(),
-            'changed::layout-style', () => this._rebuildLiveKeyboard(),
             this);
 
         // Rebuild the live keyboard so layout and theme apply immediately.
@@ -78,9 +75,6 @@ export default class LapisOskExtension extends Extension {
                 'lapis-one-handed-left',
                 'lapis-one-handed-right',
                 'lapis-layout-full',
-                'lapis-layout-samsung',
-                'lapis-layout-number-row',
-                'lapis-layout-stock',
             ])
                 kb.remove_style_class_name(cls);
 
@@ -90,6 +84,9 @@ export default class LapisOskExtension extends Extension {
                     child.destroy();
             }
             try {
+                kb._lapisCaps = false;
+                kb._modifiers?.clear();
+                kb._modifierKeys = new Map();
                 kb._updateKeys?.();
                 kb._relayout?.();
             } catch (e) {

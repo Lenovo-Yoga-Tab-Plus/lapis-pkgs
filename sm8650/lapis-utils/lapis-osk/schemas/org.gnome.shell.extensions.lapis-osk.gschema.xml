@@ -3,16 +3,10 @@
   <schema id="org.gnome.shell.extensions.lapis-osk"
           path="/org/gnome/shell/extensions/lapis-osk/">
 
-    <key name="layout-style" type="s">
-      <default>"full"</default>
-      <summary>Layout style</summary>
-      <description>full: desktop layout with number row, Tab, Caps, Shift, Ctrl, Alt, arrows. samsung: compact phone/tablet layout with long-press digits on top letters. number-row: stock layout with dedicated number row. stock: theme/toolbar only.</description>
-    </key>
-
     <key name="enable-toolbar" type="b">
       <default>true</default>
       <summary>Show toolbar</summary>
-      <description>Paste, emoji, language badge, cursor arrows, layout toggle, one-handed mode, settings, and hide above the keys.</description>
+      <description>Paste, emoji, language badge, one-handed mode, settings, and hide above the keys.</description>
     </key>
 
     <key name="compact-height" type="b">
@@ -22,13 +16,13 @@
     </key>
 
     <key name="height-portrait" type="d">
-      <default>0.28</default>
+      <default>0.32</default>
       <summary>Portrait height fraction</summary>
       <description>Keyboard height as a fraction of monitor height in portrait orientation.</description>
     </key>
 
     <key name="height-landscape" type="d">
-      <default>0.42</default>
+      <default>0.46</default>
       <summary>Landscape height fraction</summary>
       <description>Keyboard height as a fraction of monitor height in landscape orientation.</description>
     </key>

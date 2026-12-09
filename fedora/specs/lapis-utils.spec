@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        40%{?dist}
+Release:        41%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs

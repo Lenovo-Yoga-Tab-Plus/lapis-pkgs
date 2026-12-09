@@ -4,10 +4,8 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/keyboard.js';
+import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 import {getInputSourceManager} from 'resource:///org/gnome/shell/ui/status/keyboard.js';
-
-const KEYVAL_LEFT = 0xff51;
-const KEYVAL_RIGHT = 0xff53;
 
 function makeIconButton(iconName, accessibleName) {
     const btn = new St.Button({
@@ -48,8 +46,6 @@ export class LapisToolbar {
         this._actor = null;
         this._emojiBtn = null;
         this._langBtn = null;
-        this._cursorBox = null;
-        this._layoutBtn = null;
         this._oneHandedBtn = null;
         this._clipboard = St.Clipboard.get_default();
         this._settingsChangedId = 0;
@@ -89,29 +85,10 @@ export class LapisToolbar {
         this._langBtn.connect('clicked', () => this._cycleLanguage());
         this._actor.add_child(this._langBtn);
 
-        // Quick cursor navigation arrows (shown in compact modes where the
-        // grid has no dedicated arrow cluster).
-        this._cursorBox = new St.BoxLayout({
-            style_class: 'lapis-toolbar-cursor',
-            orientation: Clutter.Orientation.HORIZONTAL,
-            y_align: Clutter.ActorAlign.CENTER,
-        });
-        const leftBtn = makeIconButton('go-previous-symbolic', 'Move cursor left');
-        leftBtn.connect('clicked', () => this._sendKeyval(KEYVAL_LEFT));
-        const rightBtn = makeIconButton('go-next-symbolic', 'Move cursor right');
-        rightBtn.connect('clicked', () => this._sendKeyval(KEYVAL_RIGHT));
-        this._cursorBox.add_child(leftBtn);
-        this._cursorBox.add_child(rightBtn);
-        this._actor.add_child(this._cursorBox);
-
         this._actor.add_child(new St.Widget({
             style_class: 'lapis-toolbar-spacer',
             x_expand: true,
         }));
-
-        this._layoutBtn = makeTextButton('Full', 'Switch keyboard layout');
-        this._layoutBtn.connect('clicked', () => this._toggleLayoutMode());
-        this._actor.add_child(this._layoutBtn);
 
         this._oneHandedBtn = makeIconButton('go-last-symbolic', 'One-handed mode');
         this._oneHandedBtn.connect('clicked', () => this._cycleOneHanded());
@@ -167,8 +144,6 @@ export class LapisToolbar {
         this._actor = null;
         this._emojiBtn = null;
         this._langBtn = null;
-        this._cursorBox = null;
-        this._layoutBtn = null;
         this._oneHandedBtn = null;
         if (!actor)
             return;
@@ -195,7 +170,6 @@ export class LapisToolbar {
     _syncAll() {
         this._syncVisibility();
         this._syncLanguageLabel();
-        this._syncLayoutButton();
         this._syncOneHandedIcon();
         this.syncEmojiState();
     }
@@ -235,26 +209,6 @@ export class LapisToolbar {
         }
     }
 
-    _syncLayoutButton() {
-        if (!this._layoutBtn || !this._cursorBox)
-            return;
-        try {
-            const style = this._settings.get_string('layout-style');
-            const isFull = style === 'full';
-            this._cursorBox.visible = !isFull;
-
-            const lbl = this._layoutBtn.get_child();
-            if (lbl instanceof St.Label)
-                lbl.text = isFull ? 'Full' : (style === 'samsung' ? 'Mini' : style === 'number-row' ? '123' : 'Stock');
-            if (isFull)
-                this._layoutBtn.add_style_pseudo_class('checked');
-            else
-                this._layoutBtn.remove_style_pseudo_class('checked');
-        } catch {
-            // ignore
-        }
-    }
-
     _syncOneHandedIcon() {
         if (!this._oneHandedBtn)
             return;
@@ -283,11 +237,6 @@ export class LapisToolbar {
         }
     }
 
-    _toggleLayoutMode() {
-        const cur = this._settings.get_string('layout-style');
-        this._settings.set_string('layout-style', cur === 'full' ? 'samsung' : 'full');
-    }
-
     _cycleOneHanded() {
         const cur = this._settings.get_string('one-handed-mode');
         const next = cur === 'off' ? 'right' : cur === 'right' ? 'left' : 'off';
@@ -306,18 +255,6 @@ export class LapisToolbar {
             ism.activateInputSource(next, true);
         } catch (e) {
             console.debug(`lapis-osk: language cycle: ${e}`);
-        }
-    }
-
-    _sendKeyval(keyval) {
-        const controller = this._keyboard?._keyboardController;
-        if (!controller)
-            return;
-        try {
-            controller.keyvalPress(keyval);
-            controller.keyvalRelease(keyval);
-        } catch (e) {
-            console.debug(`lapis-osk: sendKeyval: ${e}`);
         }
     }
 
@@ -362,7 +299,8 @@ export class LapisToolbar {
     }
 }
 
-export function installToolbar(injectionManager, extension) {
+export function installToolbar(extension) {
+    const injectionManager = new InjectionManager();
     const entries = new Map();
 
     const attach = keyboard => {
@@ -421,6 +359,7 @@ export function installToolbar(injectionManager, extension) {
                 tb.disable();
             }
             entries.clear();
+            injectionManager.clear();
         },
     };
 }

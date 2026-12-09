@@ -1,11 +1,11 @@
 {
   "uuid": "osk@lapis",
   "name": "Lapis OSK",
-  "description": "Tablet-optimized GNOME on-screen keyboard for Lenovo Yoga Tab Plus: full desktop layout with shifted punctuation and dual-label keycaps, Samsung/Gboard compact layout with long-press digits, auto light/dark theming, one-handed docking, and a quick-action toolbar.",
+  "description": "Full PC on-screen keyboard for tablets: function row, number row, sticky Ctrl/Super/Alt, Caps Lock, navigation keys and arrows, light/dark theme and one-handed docking.",
   "shell-version": ["47", "48", "49", "50", "51", "52"],
   "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.lapis-osk",
   "gettext-domain": "lapis-osk",
   "url": "https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs",
-  "version": 3
+  "version": 4
 }
