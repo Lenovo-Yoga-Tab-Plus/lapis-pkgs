@@ -1,6 +1,6 @@
 pkgname=lapis-hotspot
 pkgver=1.0
-pkgrel=5
+pkgrel=6
 pkgdesc='Concurrent Wi-Fi hotspot for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')

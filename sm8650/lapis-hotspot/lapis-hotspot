@@ -61,7 +61,9 @@ ensure_passphrase()
 	fi
 	# 12 bytes of hex, no pipe, so pipefail cannot see SIGPIPE.
 	HOTSPOT_PASSPHRASE=$(od -An -tx1 -N 12 /dev/urandom | tr -d ' \n')
-	log "generated passphrase: $HOTSPOT_PASSPHRASE"
+	# The value is stored mode 0600 in the state file. Do not print it:
+	# this process's stdout is the service journal.
+	log "generated a passphrase"
 	[[ ${#HOTSPOT_PASSPHRASE} -ge 8 && ${#HOTSPOT_PASSPHRASE} -le 63 ]] ||
 		die "failed to generate a hotspot passphrase"
 }
@@ -227,6 +229,7 @@ write_state()
 		printf 'ap_interface=%s\n' "${ap_interface:-lapis-ap0}"
 		printf 'firewalld_masquerade_added=%s\n' "${firewalld_masquerade_added:-0}"
 		printf 'firewalld_masquerade_zone=%s\n' "${firewalld_masquerade_zone:-}"
+		printf 'passphrase=%s\n' "$HOTSPOT_PASSPHRASE"
 	} >"$temporary"
 	chmod 0600 "$temporary"
 	mv -f "$temporary" "$state_dir/state"
@@ -378,9 +381,10 @@ remove_nat()
 		firewalld)
 			firewall-cmd --zone=trusted --remove-interface="${ap_interface:-lapis-ap0}" >/dev/null 2>&1 || true
 			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
-				local zone=${firewalld_masquerade_zone:-}
-				[[ -n $zone ]] || zone=$(firewall-cmd --get-zone-of-interface="${upstream_interface:-}" 2>/dev/null || true)
-				[[ -n $zone && $zone != no\ zone ]] || zone=public
+				# A state file from before the zone was recorded added
+				# masquerade on trusted. Do not guess the upstream zone:
+				# that removes a masquerade this process did not add.
+				local zone=${firewalld_masquerade_zone:-trusted}
 				firewall-cmd --zone="$zone" --remove-masquerade >/dev/null 2>&1 || true
 			fi
 			;;
@@ -598,6 +602,14 @@ status_hotspot()
 	clients=$(iw dev "$ap_interface" station dump 2>/dev/null | grep -c '^Station ' || true)
 	echo "lapis-hotspot: interface=$ap_interface ap_mac=$ap_mac parent=$parent channel=$channel upstream=$upstream"
 	echo "lapis-hotspot: SSID=$HOTSPOT_SSID nat=$(state_value nat_backend) clients=${clients:-0}"
+	# A terminal can show the secret. A service capturing stdout cannot.
+	if [[ -t 1 ]]; then
+		local passphrase
+		passphrase=${HOTSPOT_PASSPHRASE:-$(state_value passphrase)}
+		if [[ -n $passphrase ]]; then
+			echo "lapis-hotspot: passphrase=$passphrase"
+		fi
+	fi
 	if ! pid_alive "$(state_value hostapd_pidfile)" ||
 		! pid_alive "$(state_value dnsmasq_pidfile)"; then
 		echo "lapis-hotspot: daemon failure (run stop then start)" >&2

@@ -1,6 +1,6 @@
 Name:           lapis-hotspot
 Version:        1.0
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        Concurrent Wi-Fi hotspot for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
