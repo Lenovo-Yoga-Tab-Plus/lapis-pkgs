@@ -7,10 +7,13 @@ event-hall-lid, label "Keyboard Cover Hall Switch", EV_SW / SW_LID on
 TLMM 200. Ambient light is an IIO illuminance channel when the kernel
 exports one, otherwise iio-sensor-proxy when HasAmbientLight is true.
 This does not name a light chip: the tablet DTS has no ALS node, and the
-downstream sensor hub parts are not claimed here. If either sensor is
-missing, the process exits 0. The hall node is root:input until logind
-applies the uaccess tag, so an early open is retried and a lasting
-permission error exits 1 for systemd to restart.
+downstream sensor hub parts are not claimed here.
+
+logind must leave HandleLidSwitch=ignore (lapis-configs logind.conf) so
+this process owns suspend. Without a hall switch the process exits 0.
+If the hall is present but ALS is not ready yet, exit 1 so systemd
+restarts. The hall node is root:input until logind applies the uaccess
+tag, so an early open is retried and a lasting permission error exits 1.
 """
 
 import errno
@@ -26,6 +29,7 @@ EVENT = struct.calcsize("qqHHi")
 EV_SW = 0x05
 SW_LID = 0
 COVERED_LUX = 20.0
+SENSOR_WAIT_SEC = 120.0
 
 
 def _ior(nr, size):
@@ -163,13 +167,32 @@ def lock_and_suspend():
     subprocess.run(["systemctl", "suspend"], check=False)
 
 
+def wait_for_sensors():
+    """Return (event_path, iio_tuple_or_None). Exit codes via exceptions aren't used;
+    returns None event when hall is absent; raises SystemExit(1) if ALS stays missing.
+    """
+    deadline = time.monotonic() + SENSOR_WAIT_SEC
+    saw_hall = False
+    while True:
+        event = sw_lid_event()
+        iio = iio_lux_path()
+        proxy_ok = iio is None and proxy_has_light()
+        if event is not None:
+            saw_hall = True
+            if iio is not None or proxy_ok:
+                return event, iio
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(1.0)
+    if not saw_hall:
+        print("lapis-folio: hall switch is absent", flush=True)
+        raise SystemExit(0)
+    print("lapis-folio: ambient light is not ready yet", flush=True)
+    raise SystemExit(1)
+
+
 def main():
-    event = sw_lid_event()
-    iio = iio_lux_path()
-    proxy_ok = iio is None and proxy_has_light()
-    if event is None or (iio is None and not proxy_ok):
-        print("lapis-folio: hall or ambient light is absent", flush=True)
-        return 0
+    event, iio = wait_for_sensors()
     deadline = time.monotonic() + 15.0
     while True:
         try:
