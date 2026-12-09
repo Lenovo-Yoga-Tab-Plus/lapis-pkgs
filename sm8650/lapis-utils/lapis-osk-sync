@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Hide Plasma's virtual keyboard while the folio keyboard is attached.
+
+KWin modes (org.kde.kwin.VirtualKeyboard mode):
+  0 Never          — never auto-show the OSK
+  1 NonMouseInput  — show on touch/pen focus (default without folio)
+  2 AnyInput       — show for any focus (old Lapis default; wrong with folio)
+
+The folio exposes itself as "Lenovo TB520FU Keyboard" on the pogo UART.
+While that device is present, mode is forced to Never. When it goes away,
+mode returns to NonMouseInput so touch typing still gets an OSK.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+
+FOLIO_NAME = "Lenovo TB520FU Keyboard"
+MODE_NEVER = 0
+MODE_TOUCH = 1
+POLL_S = 1.0
+
+
+def folio_attached() -> bool:
+    try:
+        with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        return False
+    needle = f'Name="{FOLIO_NAME}"'
+    return needle in text
+
+
+def set_mode(mode: int) -> bool:
+    bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not bus:
+        runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        bus = f"unix:path={runtime}/bus"
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = bus
+    try:
+        result = subprocess.run(
+            [
+                "busctl", "--user", "set-property",
+                "org.kde.KWin", "/VirtualKeyboard",
+                "org.kde.kwin.VirtualKeyboard", "mode", "i", str(mode),
+            ],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def get_mode() -> int | None:
+    try:
+        result = subprocess.run(
+            [
+                "busctl", "--user", "get-property",
+                "org.kde.KWin", "/VirtualKeyboard",
+                "org.kde.kwin.VirtualKeyboard", "mode",
+            ],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    parts = result.stdout.split()
+    if len(parts) >= 2 and parts[0] == "i":
+        try:
+            return int(parts[1])
+        except ValueError:
+            return None
+    return None
+
+
+def hide_if_visible() -> None:
+    subprocess.run(
+        [
+            "busctl", "--user", "set-property",
+            "org.kde.KWin", "/VirtualKeyboard",
+            "org.kde.kwin.VirtualKeyboard", "active", "b", "false",
+        ],
+        capture_output=True, text=True, timeout=3,
+    )
+
+
+def apply(want: int, reason: str) -> None:
+    cur = get_mode()
+    if cur == want:
+        return
+    if set_mode(want):
+        if want == MODE_NEVER:
+            hide_if_visible()
+        print(f"virtual keyboard mode {cur} -> {want} ({reason})", flush=True)
+    else:
+        print(f"failed to set mode {want} ({reason})", flush=True)
+
+
+def main() -> int:
+    stop = False
+
+    def on_stop(*_args):
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, on_stop)
+    signal.signal(signal.SIGINT, on_stop)
+
+    last = None
+    # Wait for KWin's VirtualKeyboard object after login.
+    for _ in range(60):
+        if stop:
+            return 0
+        if get_mode() is not None:
+            break
+        time.sleep(0.5)
+
+    while not stop:
+        attached = folio_attached()
+        if attached != last:
+            if attached:
+                apply(MODE_NEVER, "folio keyboard attached")
+            else:
+                apply(MODE_TOUCH, "folio keyboard detached")
+            last = attached
+        else:
+            # Re-assert in case Settings or another client flipped the mode.
+            want = MODE_NEVER if attached else MODE_TOUCH
+            cur = get_mode()
+            if cur is not None and cur != want:
+                apply(want, "re-assert")
+        time.sleep(POLL_S)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
