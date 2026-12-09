@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 
 CONFIG = os.path.expanduser("~/.config/kwinoutputconfig.json")
 
@@ -223,6 +224,17 @@ def main(argv):
         return 0
     if cmd == "seed":
         force = "--force" in argv[2:]
+        # Autostart can run before KWin has written a panel block. Wait
+        # instead of exiting with nothing seeded.
+        deadline = time.monotonic() + 60.0
+        while True:
+            panels = [entry for entry in (output_blocks(load()) or []) if is_panel(entry)]
+            if panels or time.monotonic() >= deadline:
+                break
+            time.sleep(1.0)
+        if not panels:
+            print("no KWin panel block yet", flush=True)
+            return 0
         n = mutate(enable=None, force_seed=force)
         print(f"seeded {n} output(s)", flush=True)
         if n:

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import gi
 
@@ -100,29 +101,22 @@ def spectacle_shot() -> None:
 
 def overview() -> None:
     # Plasma 6 Overview shortcut via kglobalaccel when available.
-    for dest, path, method in (
-        (
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
             "org.kde.kglobalaccel",
             "/component/kwin",
-            "org.kde.kglobalaccel.Component.invokeShortcut",
-        ),
-    ):
-        try:
-            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            bus.call_sync(
-                dest,
-                path,
-                method.rsplit(".", 1)[0] if False else "org.kde.kglobalaccel.Component",
-                "invokeShortcut",
-                GLib.Variant("(s)", ("Overview",)),
-                None,
-                Gio.DBusCallFlags.NONE,
-                2000,
-                None,
-            )
-            return
-        except GLib.Error:
-            continue
+            "org.kde.kglobalaccel.Component",
+            "invokeShortcut",
+            GLib.Variant("(s)", ("Overview",)),
+            None,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+        return
+    except GLib.Error:
+        pass
     if which("qdbus6"):
         run(
             [
@@ -284,11 +278,56 @@ class PenService:
             )
 
 
+def desktop_blob() -> str:
+    return ":".join(
+        os.environ.get(key, "")
+        for key in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+    ).upper()
+
+
+def name_on_bus(name: str) -> bool:
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        reply = bus.call_sync(
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            GLib.Variant("(s)", (name,)),
+            GLib.VariantType.new("(b)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+        )
+        return bool(reply.unpack()[0])
+    except GLib.Error:
+        return False
+
+
+def plasma_pen_host() -> bool:
+    """Own org.lapis.Pen only on Plasma.
+
+    GNOME hosts the same interface on org.gnome.Shell. User services often
+    start with an empty XDG_CURRENT_DESKTOP, so the bus is the fallback.
+    """
+    blob = desktop_blob()
+    if "GNOME" in blob and "KDE" not in blob and "PLASMA" not in blob:
+        return False
+    if "KDE" in blob or "PLASMA" in blob:
+        return True
+    for _ in range(20):
+        if name_on_bus("org.gnome.Shell") and not name_on_bus("org.kde.KWin"):
+            return False
+        if name_on_bus("org.kde.KWin"):
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def main() -> int:
-    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
     # GNOME hosts /org/lapis/Pen on org.gnome.Shell via pen@lapis.
-    if "GNOME" in desktop and "KDE" not in desktop:
-        log("GNOME session; Shell extension owns pen UI")
+    if not plasma_pen_host():
+        log("not a Plasma session; Shell extension owns pen UI")
         return 0
 
     service = PenService()

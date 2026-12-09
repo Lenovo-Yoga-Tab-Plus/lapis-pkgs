@@ -25,6 +25,52 @@ MODE_TOUCH = 1
 POLL_S = 1.0
 
 
+def desktop_blob() -> str:
+    return ":".join(
+        os.environ.get(key, "")
+        for key in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
+    ).upper()
+
+
+def session_has(name: str) -> bool:
+    try:
+        result = subprocess.run(
+            [
+                "busctl", "--user", "call",
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "NameHasOwner", "s", name,
+            ],
+            capture_output=True, text=True, timeout=2,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip().endswith("true")
+
+
+def plasma_session() -> bool:
+    """True only when this user session is Plasma.
+
+    User services often start without XDG_CURRENT_DESKTOP. A GNOME session
+    must exit instead of polling KWin for the life of the login.
+    """
+    blob = desktop_blob()
+    if "GNOME" in blob and "KDE" not in blob and "PLASMA" not in blob:
+        return False
+    if "KDE" in blob or "PLASMA" in blob:
+        return True
+    if session_has("org.gnome.Shell") and not session_has("org.kde.KWin"):
+        return False
+    if session_has("org.kde.KWin"):
+        return True
+    for _ in range(10):
+        if session_has("org.gnome.Shell") and not session_has("org.kde.KWin"):
+            return False
+        if get_mode() is not None:
+            return True
+        time.sleep(0.5)
+    return False
+
+
 def folio_attached() -> bool:
     try:
         with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as handle:
@@ -110,6 +156,10 @@ def main() -> int:
 
     signal.signal(signal.SIGTERM, on_stop)
     signal.signal(signal.SIGINT, on_stop)
+
+    if not plasma_session():
+        print("not a Plasma session", flush=True)
+        return 0
 
     last = None
     # Wait for KWin's VirtualKeyboard object after login.
