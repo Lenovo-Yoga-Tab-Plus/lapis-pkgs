@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+"""Seed and toggle KWin automatic brightness for the Yoga Tab Plus.
+
+Plasma 6.8 owns auto-brightness in KWin (kwinoutputconfig.json). The stock
+curve on this tablet collapsed to a few lux points in the dark-room noise
+band, so the panel hunted between ~4% and ~10%. This tool writes the Android
+lux→backlight curve Lapis uses on GNOME and keeps automaticBrightness on.
+
+Commands:
+  status   print on/off and the active curve
+  on       enable automatic brightness (and reseed if the curve is empty/tiny)
+  off      disable automatic brightness
+  seed     write the Android curve; leave the on/off flag alone unless missing
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+
+CONFIG = os.path.expanduser("~/.config/kwinoutputconfig.json")
+
+# Lux → logical brightness (0..1), from config_autoBrightnessLevels /
+# config_autoBrightnessDisplayValuesNits plus the panel screenBrightnessMap.
+ANDROID_CURVE = [
+    [0.0, 0.0438],
+    [5.0, 0.0438],
+    [15.0, 0.1025],
+    [40.0, 0.1633],
+    [100.0, 0.1963],
+    [180.0, 0.2183],
+    [400.0, 0.2513],
+    [550.0, 0.2760],
+    [1000.0, 0.2982],
+    [1500.0, 0.3358],
+    [2000.0, 0.3729],
+    [2500.0, 0.4104],
+    [3000.0, 0.4363],
+    [4000.0, 0.4639],
+    [5000.0, 0.5079],
+]
+
+
+def load():
+    try:
+        with open(CONFIG, encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError):
+        data = []
+    if not isinstance(data, list):
+        data = []
+    return data
+
+
+def save(data):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    raw = json.dumps(data, indent=4)
+    # Keep trailing newline; KWin is fine either way.
+    fd, tmp = tempfile.mkstemp(
+        prefix="kwinoutputconfig.", suffix=".json",
+        dir=os.path.dirname(CONFIG) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(raw)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, CONFIG)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def output_blocks(data):
+    for block in data:
+        if not isinstance(block, dict):
+            continue
+        if block.get("name") != "outputs":
+            continue
+        entries = block.get("data")
+        if isinstance(entries, list):
+            return entries
+    return None
+
+
+def ensure_outputs(data):
+    entries = output_blocks(data)
+    if entries is not None:
+        return entries
+    block = {"name": "outputs", "data": []}
+    data.append(block)
+    return block["data"]
+
+
+def is_panel(entry):
+    if not isinstance(entry, dict):
+        return False
+    name = str(entry.get("connectorName", ""))
+    if name.startswith("DSI") or name.startswith("eDP"):
+        return True
+    # Stale mode entries still carry the Lenovo EDID marker.
+    edid = str(entry.get("edidIdentifier", ""))
+    return "LNV" in edid or "21007" in edid
+
+
+def curve_span(curve):
+    if not isinstance(curve, list) or len(curve) < 2:
+        return 0.0
+    luxes = []
+    for point in curve:
+        if isinstance(point, list) and len(point) >= 1:
+            try:
+                luxes.append(float(point[0]))
+            except (TypeError, ValueError):
+                pass
+        elif isinstance(point, (int, float)):
+            luxes.append(float(point))
+    if len(luxes) < 2:
+        return 0.0
+    return max(luxes) - min(luxes)
+
+
+def needs_seed(entry):
+    curve = entry.get("autoBrightnessCurve")
+    # Dark-room-only curves (< ~50 lux span) hunt on this tablet's ALS noise.
+    return curve_span(curve) < 50.0
+
+
+def apply_seed(entry, enable=None):
+    entry["autoBrightnessCurve"] = [list(point) for point in ANDROID_CURVE]
+    if enable is None:
+        if "automaticBrightness" not in entry:
+            entry["automaticBrightness"] = True
+    else:
+        entry["automaticBrightness"] = bool(enable)
+    # Match the curve floor so the first sample does not jump.
+    if enable is not False:
+        entry["brightness"] = ANDROID_CURVE[0][1]
+
+
+def mutate(enable=None, force_seed=False):
+    data = load()
+    entries = ensure_outputs(data)
+    touched = 0
+    for entry in entries:
+        if not is_panel(entry):
+            continue
+        # Seed every DSI/eDP block (including stale mode ghosts) so a
+        # setup that points at either index still gets a sane curve.
+        if force_seed or needs_seed(entry) or enable is not None:
+            apply_seed(entry, enable=enable)
+            touched += 1
+    if touched == 0 and enable is not None:
+        # No panel block yet — create a minimal DSI-1 stub KWin will merge.
+        stub = {
+            "connectorName": "DSI-1",
+            "automaticBrightness": bool(enable),
+            "autoBrightnessCurve": [list(point) for point in ANDROID_CURVE],
+            "brightness": ANDROID_CURVE[0][1],
+        }
+        entries.append(stub)
+        touched = 1
+    if touched:
+        save(data)
+    return touched
+
+
+def status_text():
+    data = load()
+    entries = output_blocks(data) or []
+    panels = [e for e in entries if is_panel(e)]
+    if not panels:
+        return "missing\n"
+    lines = []
+    for entry in panels:
+        on = bool(entry.get("automaticBrightness"))
+        curve = entry.get("autoBrightnessCurve") or []
+        name = entry.get("connectorName", "?")
+        uuid = str(entry.get("uuid", ""))[:8]
+        lines.append(
+            f"{'on' if on else 'off'} connector={name} uuid={uuid}… "
+            f"points={len(curve)} span={curve_span(curve):.0f}lux"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def reload_kwin():
+    """Pick up kwinoutputconfig.json without ending the session.
+
+    A clean kwin_wayland --replace exits the old compositor first, and that
+    exit path writes the *in-memory* curve back over our seeded file. Hard-
+    kill the compositor only; plasma-kwin_wayland's wrapper respawns it and
+    the new process reads the file we just wrote.
+    """
+    import signal
+    import subprocess
+    try:
+        out = subprocess.check_output(["pgrep", "-x", "kwin_wayland"], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+    killed = False
+    for pid in out.split():
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+            killed = True
+        except (OSError, ValueError):
+            pass
+    return killed
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "status"
+    if cmd in ("-h", "--help", "help"):
+        print(__doc__.strip(), file=sys.stderr)
+        return 0
+    if cmd == "status":
+        sys.stdout.write(status_text())
+        return 0
+    if cmd == "seed":
+        force = "--force" in argv[2:]
+        n = mutate(enable=None, force_seed=force)
+        print(f"seeded {n} output(s)", flush=True)
+        if n:
+            reload_kwin()
+        return 0
+    if cmd == "on":
+        n = mutate(enable=True, force_seed=True)
+        print(f"on ({n} output(s))", flush=True)
+        if n:
+            reload_kwin()
+        return 0
+    if cmd == "off":
+        n = mutate(enable=False, force_seed=False)
+        print(f"off ({n} output(s))", flush=True)
+        if n:
+            reload_kwin()
+        return 0
+    print(f"unknown command: {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

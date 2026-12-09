@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Lapis KWin auto-brightness seed
+Comment=Repair a truncated KWin auto-brightness curve on the Yoga Tab Plus
+Exec=/usr/bin/lapis-kwin-autobright seed
+X-KDE-AutostartCondition=kde
+OnlyShowIn=KDE;
+X-GNOME-Autostart-enabled=false
+NoDisplay=true
