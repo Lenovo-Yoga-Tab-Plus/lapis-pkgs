@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        28%{?dist}
+Release:        29%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -74,8 +74,8 @@ install -Dm644 %{lapis_sourcedir}/waydroid-tb520fu.prop \
     %{buildroot}/usr/share/lapis/waydroid/tb520fu.prop
 install -Dm755 %{lapis_sourcedir}/lapis-waydroid-identity \
     %{buildroot}/usr/bin/lapis-waydroid-identity
-install -Dm644 %{lapis_sourcedir}/plasma-keyboard.env \
-    %{buildroot}/usr/lib/environment.d/90-plasma-keyboard.conf
+install -Dm644 %{lapis_sourcedir}/plasma-keyboard.sh \
+    %{buildroot}/etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh
 install -Dm644 %{lapis_sourcedir}/plasma-kwinrc \
     %{buildroot}/etc/xdg/kwinrc
 
@@ -142,5 +142,5 @@ fi
 /usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
 /usr/share/lapis/waydroid/tb520fu.prop
 /usr/bin/lapis-waydroid-identity
-/usr/lib/environment.d/90-plasma-keyboard.conf
+/etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh
 %config(noreplace) /etc/xdg/kwinrc
