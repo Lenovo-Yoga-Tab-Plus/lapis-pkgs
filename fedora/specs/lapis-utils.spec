@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        37%{?dist}
+Release:        38%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -196,9 +196,9 @@ install -Dm644 %{lapis_sourcedir}/lapis-pen-session.service \
     %{buildroot}/usr/lib/systemd/user/lapis-pen-session.service
 ln -s ../lapis-pen-session.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service
-install -Dm644 %{lapis_sourcedir}/plasma/org.lapis.controls/metadata.json \
+install -Dm644 %{lapis_sourcedir}/plasma-controls-metadata.json \
     %{buildroot}/usr/share/plasma/plasmoids/org.lapis.controls/metadata.json
-install -Dm644 %{lapis_sourcedir}/plasma/org.lapis.controls/contents/ui/main.qml \
+install -Dm644 %{lapis_sourcedir}/plasma-controls-main.qml \
     %{buildroot}/usr/share/plasma/plasmoids/org.lapis.controls/contents/ui/main.qml
 
 %post

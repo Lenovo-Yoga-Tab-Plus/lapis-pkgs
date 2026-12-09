@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=37
+pkgrel=38
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -82,8 +82,8 @@ source=(
   'lapis-pen-session.service'
   'lapis-kwin-autobright'
   'lapis-kwin-autobright.desktop'
-  'plasma/org.lapis.controls/metadata.json'
-  'plasma/org.lapis.controls/contents/ui/main.qml'
+  'plasma-controls-metadata.json'
+  'plasma-controls-main.qml'
 )
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
@@ -240,8 +240,8 @@ package() {
     "$pkgdir/usr/lib/systemd/user/lapis-pen-session.service"
   ln -s ../lapis-pen-session.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service"
-  install -Dm644 plasma/org.lapis.controls/metadata.json \
+  install -Dm644 plasma-controls-metadata.json \
     "$pkgdir/usr/share/plasma/plasmoids/org.lapis.controls/metadata.json"
-  install -Dm644 plasma/org.lapis.controls/contents/ui/main.qml \
+  install -Dm644 plasma-controls-main.qml \
     "$pkgdir/usr/share/plasma/plasmoids/org.lapis.controls/contents/ui/main.qml"
 }
