@@ -1,0 +1,15 @@
+diff --git a/hexagonrpcd/apps_std.c b/hexagonrpcd/apps_std.c
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -135,6 +135,11 @@ static uint32_t apps_std_fseek(void *data,
+ 	int ret;
+ 	int whence;
+ 
++	if (first_in->whence >=
++	    sizeof(apps_std_whence_table) / sizeof(apps_std_whence_table[0])) {
++		fprintf(stderr, "Rejecting fseek whence %u\n", first_in->whence);
++		return AEE_EBADPARM;
++	}
+ 	whence = apps_std_whence_table[first_in->whence];
+ 
+ 	ret = hexagonfs_lseek(ctx->fds, first_in->fd, first_in->pos, whence);

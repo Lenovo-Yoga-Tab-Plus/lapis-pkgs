@@ -3,7 +3,7 @@
 Name:           hexagonrpc
 Epoch:          1
 Version:        0.4.0
-Release:        5%{?dist}
+Release:        6%{?dist}
 Summary:        FastRPC file server for the TB520FU ADSP sensor process
 License:        GPL-3.0-only
 URL:            https://github.com/linux-msm/hexagonrpc
@@ -20,7 +20,8 @@ FastRPC file server for the ADSP sensor process on the Lenovo Yoga Tab
 Plus, plus the resume and iio-sensor-proxy drop-ins this port uses.
 
 %prep
-%autosetup -n hexagonrpc-%{commit}
+%autosetup -N -n hexagonrpc-%{commit}
+patch -p1 < %{lapis_sourcedir}/0001-apps_std-reject-fseek-whence-past-the-table.patch
 
 %build
 meson setup build --prefix=%{_prefix} --libexecdir=lib

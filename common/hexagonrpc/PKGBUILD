@@ -1,6 +1,6 @@
 pkgname=hexagonrpc
 pkgver=0.4.0
-pkgrel=4
+pkgrel=5
 _commit=40e50412812adce9dddc2be9a4510ebce05eef89
 pkgdesc='FastRPC file server for the TB520FU ADSP sensor process'
 arch=('aarch64')
@@ -13,8 +13,14 @@ source=("git+https://github.com/linux-msm/hexagonrpc.git#commit=${_commit}"
         'hexagonrpcd-sleep.conf'
         'lapis-ssc-resume.service'
         'iio-sensor-proxy-ssc.conf'
-        '90-lapis-ssc.rules')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        '90-lapis-ssc.rules'
+        '0001-apps_std-reject-fseek-whence-past-the-table.patch')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd hexagonrpc
+  patch -p1 < ../0001-apps_std-reject-fseek-whence-past-the-table.patch
+}
 
 build() {
   cd hexagonrpc
