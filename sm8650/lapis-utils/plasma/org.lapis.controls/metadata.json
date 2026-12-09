@@ -1,0 +1,21 @@
+{
+  "KPlugin": {
+    "Id": "org.lapis.controls",
+    "Name": "Lapis",
+    "Description": "Torch, Dolby, conservation charge, and CABC for the Yoga Tab Plus",
+    "Icon": "tablet",
+    "Authors": [
+      {
+        "Name": "Lapis"
+      }
+    ],
+    "Category": "System Information",
+    "License": "GPL-2.0-only",
+    "Version": "1.0",
+    "Website": "https://github.com/Lenovo-Yoga-Tab-Plus"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0",
+  "X-Plasma-NotificationArea": "true",
+  "X-Plasma-NotificationAreaCategory": "Hardware"
+}

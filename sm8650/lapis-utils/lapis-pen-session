@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Session D-Bus peer for Tab Pen Pro actions (org.lapis.Pen).
+
+GNOME hosts this interface inside pen@lapis. On Plasma (and as a fallback)
+this user service owns the same name so lapis-pen-button keeps working.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+IFACE = "org.lapis.Pen"
+PATH = "/org/lapis/Pen"
+NAME = "org.lapis.Pen"
+
+NOTE_FALLBACKS = [
+    "com.github.flxzt.rnote.desktop",
+    "com.github.xournalpp.xournalpp.desktop",
+    "org.kde.kate.desktop",
+    "org.gnome.TextEditor.desktop",
+]
+EASYJOT_FALLBACKS = [
+    "com.github.flxzt.rnote.desktop",
+    "com.github.xournalpp.xournalpp.desktop",
+    "org.kde.kolourpaint.desktop",
+    "org.gimp.GIMP.desktop",
+]
+
+INTROSPECTION_XML = f"""
+<node>
+  <interface name="{IFACE}">
+    <method name="ShowToolbox"/>
+    <method name="RunAction">
+      <arg type="s" direction="in" name="name"/>
+    </method>
+    <method name="Dismiss"/>
+    <method name="SetActive">
+      <arg type="b" direction="in" name="active"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def log(msg: str) -> None:
+    print(f"lapis-pen-session: {msg}", flush=True)
+
+
+def which(cmd: str) -> str | None:
+    return shutil.which(cmd)
+
+
+def run(argv: list[str]) -> None:
+    subprocess.Popen(argv, start_new_session=True)
+
+
+def launch_desktop(name: str) -> bool:
+    if which("gtk-launch"):
+        run(["gtk-launch", name])
+        return True
+    if which("kioclient"):
+        run(["kioclient", "exec", f"applications:{name}"])
+        return True
+    return False
+
+
+def first_desktop(candidates: list[str]) -> str | None:
+    data_dirs = [
+        os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
+        *os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"),
+    ]
+    for desktop in candidates:
+        for root in data_dirs:
+            path = os.path.join(root, "applications", desktop)
+            if os.path.isfile(path):
+                return desktop
+    return candidates[0] if candidates else None
+
+
+def spectacle_shot() -> None:
+    if which("spectacle"):
+        # Background rectangular region is closest to a quick pen capture.
+        run(["spectacle", "-b", "-r"])
+        return
+    if which("gnome-screenshot"):
+        run(["gnome-screenshot", "-i"])
+        return
+    log("no screenshot tool")
+
+
+def overview() -> None:
+    # Plasma 6 Overview shortcut via kglobalaccel when available.
+    for dest, path, method in (
+        (
+            "org.kde.kglobalaccel",
+            "/component/kwin",
+            "org.kde.kglobalaccel.Component.invokeShortcut",
+        ),
+    ):
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+            bus.call_sync(
+                dest,
+                path,
+                method.rsplit(".", 1)[0] if False else "org.kde.kglobalaccel.Component",
+                "invokeShortcut",
+                GLib.Variant("(s)", ("Overview",)),
+                None,
+                Gio.DBusCallFlags.NONE,
+                2000,
+                None,
+            )
+            return
+        except GLib.Error:
+            continue
+    if which("qdbus6"):
+        run(
+            [
+                "qdbus6",
+                "org.kde.kglobalaccel",
+                "/component/kwin",
+                "org.kde.kglobalaccel.Component.invokeShortcut",
+                "Overview",
+            ]
+        )
+        return
+    log("overview unavailable")
+
+
+def magnifier() -> None:
+    # Best-effort: toggle KWin zoom if the effect is present.
+    if which("qdbus6"):
+        run(
+            [
+                "qdbus6",
+                "org.kde.KWin",
+                "/Effects",
+                "org.kde.kwin.Effects.toggleEffect",
+                "zoom",
+            ]
+        )
+        return
+    log("magnifier unavailable")
+
+
+def notify(summary: str, body: str) -> None:
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        bus.call_sync(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            GLib.Variant(
+                "(susssasa{sv}i)",
+                ("Pen", 0, "input-tablet", summary, body, [], {}, 4000),
+            ),
+            None,
+            Gio.DBusCallFlags.NONE,
+            2000,
+            None,
+        )
+    except GLib.Error as exc:
+        log(f"notify: {exc}")
+
+
+def toolbox_menu() -> None:
+    if which("kdialog"):
+        result = subprocess.run(
+            [
+                "kdialog",
+                "--title",
+                "Tab Pen Pro",
+                "--menu",
+                "Choose an action",
+                "screenshot",
+                "Screenshot",
+                "easyjot",
+                "Easy Jot",
+                "note",
+                "New note",
+                "magnifier",
+                "Magnifier",
+                "overview",
+                "Overview",
+                "settings",
+                "Pen settings",
+            ],
+            check=False,
+            text=True,
+            capture_output=True,
+        )
+        choice = (result.stdout or "").strip()
+        if result.returncode == 0 and choice:
+            run_action(choice)
+        return
+    notify("Tab Pen Pro", "Open Pen settings from the Lapis tray applet.")
+    launch_desktop("page.lapis.Pen.desktop")
+
+
+def run_action(name: str) -> None:
+    log(f"action {name}")
+    if name == "screenshot":
+        spectacle_shot()
+    elif name == "note":
+        desktop = first_desktop(NOTE_FALLBACKS)
+        if desktop:
+            launch_desktop(desktop)
+    elif name == "easyjot":
+        desktop = first_desktop(EASYJOT_FALLBACKS)
+        if desktop:
+            launch_desktop(desktop)
+    elif name == "magnifier":
+        magnifier()
+    elif name == "overview":
+        overview()
+    elif name == "settings":
+        if not launch_desktop("page.lapis.Pen.desktop"):
+            run(["lapis-pen-settings"])
+    else:
+        log(f"unknown action {name}")
+
+
+class PenService:
+    def __init__(self) -> None:
+        self._active = False
+        self._node = Gio.DBusNodeInfo.new_for_xml(INTROSPECTION_XML)
+        self._id = 0
+
+    def on_bus(self, connection: Gio.DBusConnection, name: str) -> None:
+        self._id = connection.register_object(
+            PATH,
+            self._node.interfaces[0],
+            self._method_call,
+            None,
+            None,
+        )
+        log(f"owned {name}")
+
+    def _method_call(
+        self,
+        connection: Gio.DBusConnection,
+        sender: str,
+        object_path: str,
+        interface_name: str,
+        method_name: str,
+        parameters: GLib.Variant,
+        invocation: Gio.DBusMethodInvocation,
+    ) -> None:
+        try:
+            if method_name == "ShowToolbox":
+                toolbox_menu()
+                invocation.return_value(None)
+            elif method_name == "RunAction":
+                run_action(parameters.unpack()[0])
+                invocation.return_value(None)
+            elif method_name == "Dismiss":
+                invocation.return_value(None)
+            elif method_name == "SetActive":
+                self._active = bool(parameters.unpack()[0])
+                invocation.return_value(None)
+            else:
+                invocation.return_error_literal(
+                    Gio.DBusError.quark(),
+                    Gio.DBusError.UNKNOWN_METHOD,
+                    method_name,
+                )
+        except Exception as exc:  # noqa: BLE001
+            log(f"{method_name}: {exc}")
+            invocation.return_error_literal(
+                Gio.DBusError.quark(),
+                Gio.DBusError.FAILED,
+                str(exc),
+            )
+
+
+def main() -> int:
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "")
+    # GNOME hosts /org/lapis/Pen on org.gnome.Shell via pen@lapis.
+    if "GNOME" in desktop and "KDE" not in desktop:
+        log("GNOME session; Shell extension owns pen UI")
+        return 0
+
+    service = PenService()
+    owner = Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        NAME,
+        Gio.BusNameOwnerFlags.NONE,
+        service.on_bus,
+        None,
+        lambda *_: log("name lost"),
+    )
+    loop = GLib.MainLoop()
+    try:
+        loop.run()
+    finally:
+        Gio.bus_unown_name(owner)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

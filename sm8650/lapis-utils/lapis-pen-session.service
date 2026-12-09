@@ -1,0 +1,13 @@
+[Unit]
+Description=Lapis Tab Pen Pro session actions (org.lapis.Pen)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-pen-session
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
