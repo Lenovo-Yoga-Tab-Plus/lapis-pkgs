@@ -1,0 +1,4 @@
+[Wayland]
+InputMethod=/usr/share/applications/org.kde.plasma.keyboard.desktop
+# 1 = NonMouseInput: OSK on touch/pen focus. Folio attach is handled by lapis-osk-sync (mode 0).
+VirtualKeyboardMode=1

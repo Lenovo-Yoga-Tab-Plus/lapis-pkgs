@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=24
+pkgrel=28
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -32,8 +32,12 @@ source=(
   'lapis-performance.tuned.conf'
   'lapis-powersave.tuned.conf'
   '90-lapis-wifi-regdom.rules'
+  'waydroid-tb520fu.prop'
+  'lapis-waydroid-identity'
+  'plasma-keyboard.env'
+  'plasma-kwinrc'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -85,6 +89,14 @@ package() {
     "$pkgdir/usr/lib/tuned/profiles/lapis-performance/tuned.conf"
   install -Dm644 lapis-powersave.tuned.conf \
     "$pkgdir/usr/lib/tuned/profiles/lapis-powersave/tuned.conf"
+  install -Dm644 waydroid-tb520fu.prop \
+    "$pkgdir/usr/share/lapis/waydroid/tb520fu.prop"
+  install -Dm755 lapis-waydroid-identity \
+    "$pkgdir/usr/bin/lapis-waydroid-identity"
+  install -Dm644 plasma-keyboard.env \
+    "$pkgdir/usr/lib/environment.d/90-plasma-keyboard.conf"
+  install -Dm644 plasma-kwinrc \
+    "$pkgdir/etc/xdg/kwinrc"
 
   install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.

@@ -1,0 +1,71 @@
+# Lenovo Yoga Tab Plus (TB520FU / lapis) identity for Waydroid.
+# Taken from stock ZUI ROW vendor props and the matching build fingerprint.
+# Games such as PUBG Mobile gate high FPS on these strings.
+#
+# Waydroid remaps ro.product.waydroid.* onto the Build fields apps read.
+# Do NOT set ro.board.platform / ro.hardware.* / ro.soc.* — those steer
+# Android toward pineapple HALs that the mainline Waydroid image does not
+# ship, and system_server never finishes booting.
+
+ro.product.waydroid.brand=Lenovo
+ro.product.waydroid.manufacturer=LENOVO
+ro.product.waydroid.model=TB520FU
+ro.product.waydroid.device=TB520FU
+ro.product.waydroid.name=TB520FU
+
+ro.product.brand=Lenovo
+ro.product.manufacturer=LENOVO
+ro.product.model=TB520FU
+ro.product.device=TB520FU
+ro.product.name=TB520FU
+ro.product.marketname=Lenovo Yoga Tab Plus
+ro.product.model_for_attestation=TB520FU
+ro.product.brand_for_attestation=Lenovo
+
+ro.product.vendor.brand=Lenovo
+ro.product.vendor.manufacturer=LENOVO
+ro.product.vendor.model=TB520FU
+ro.product.vendor.device=TB520FU
+ro.product.vendor.name=TB520FU
+
+ro.product.system.brand=Lenovo
+ro.product.system.manufacturer=LENOVO
+ro.product.system.model=TB520FU
+ro.product.system.device=TB520FU
+ro.product.system.name=TB520FU
+
+ro.product.product.brand=Lenovo
+ro.product.product.manufacturer=LENOVO
+ro.product.product.model=TB520FU
+ro.product.product.device=TB520FU
+ro.product.product.name=TB520FU
+
+ro.product.odm.brand=Lenovo
+ro.product.odm.manufacturer=LENOVO
+ro.product.odm.model=TB520FU
+ro.product.odm.device=TB520FU
+ro.product.odm.name=TB520FU
+
+ro.product.system_ext.brand=Lenovo
+ro.product.system_ext.manufacturer=LENOVO
+ro.product.system_ext.model=TB520FU
+ro.product.system_ext.device=TB520FU
+ro.product.system_ext.name=TB520FU
+
+ro.build.product=TB520FU
+ro.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.system.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.system_ext.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.vendor.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.product.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.odm.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.bootimage.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.build.description=TB520FU-user 17 CQ2A.260712.001 37 release-keys
+
+ro.vendor.config.lgsi.market_name=Lenovo Yoga Tab Plus
+ro.vendor.config.lgsi.short_market_name=Lenovo Yoga Tab Plus
+ro.vendor.config.lgsi.hw.version=TB520FU
+ro.vendor.config.lgsi.project=lapis
+ro.vendor.config.lgsi.device.type=pad
+ro.vendor.config.lgsi.device.nettype=wifi
+ro.config.lgsi.device.type=pad

@@ -1,0 +1,175 @@
+#!/bin/bash
+# Apply the Lenovo Yoga Tab Plus (TB520FU) identity to Waydroid so games
+# that gate high FPS on the model string (PUBG Mobile, etc.) see this tablet.
+
+set -euo pipefail
+
+PROP_SRC="${LAPIS_WAYDROID_PROP:-/usr/share/lapis/waydroid/tb520fu.prop}"
+BASE_PROP=/var/lib/waydroid/waydroid_base.prop
+CFG=/var/lib/waydroid/waydroid.cfg
+
+usage() {
+	cat <<'EOF'
+Usage: lapis-waydroid-identity [apply|status|help]
+
+  apply   Write the TB520FU / Yoga Tab Plus props into Waydroid and restart
+          the container if it is running.
+  status  Show the identity Waydroid currently reports.
+  help    This text.
+EOF
+}
+
+need_root() {
+	if [ "$(id -u)" -ne 0 ]; then
+		echo "Run as root (sudo lapis-waydroid-identity $*)" >&2
+		exit 1
+	fi
+}
+
+need_waydroid() {
+	if [ ! -d /var/lib/waydroid ]; then
+		echo "Waydroid is not initialized. Run: sudo waydroid init" >&2
+		exit 1
+	fi
+	if [ ! -f "$PROP_SRC" ]; then
+		echo "Missing property file: $PROP_SRC" >&2
+		exit 1
+	fi
+}
+
+merge_cfg_properties() {
+	# Persist in waydroid.cfg. waydroid upgrade -o regenerates waydroid_base.prop.
+	[ -f "$CFG" ] || {
+		echo "Missing $CFG. Run: sudo waydroid init" >&2
+		exit 1
+	}
+	python3 - "$CFG" "$PROP_SRC" <<'PY'
+import sys
+from pathlib import Path
+
+cfg_path, prop_path = Path(sys.argv[1]), Path(sys.argv[2])
+text = cfg_path.read_text() if cfg_path.exists() else ""
+props = {}
+for line in prop_path.read_text().splitlines():
+    line = line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    k, _, v = line.partition("=")
+    props[k.strip()] = v.strip()
+
+# Drop the old single-key market-name override if present; the TB520FU
+# model string is what PUBG matches.
+props.setdefault("ro.product.waydroid.model", "TB520FU")
+
+# These steer HAL discovery toward pineapple/qcom paths that Waydroid's
+# mainline vendor image does not provide. Strip them even if an older
+# apply left them in waydroid.cfg.
+drop_keys = {
+    "ro.product.board",
+    "ro.board.platform",
+    "ro.hardware.chipname",
+    "ro.soc.model",
+    "ro.soc.manufacturer",
+    "ro.vendor.config.lgsi.platform",
+}
+
+lines = text.splitlines()
+out = []
+i = 0
+seen_props = False
+while i < len(lines):
+    line = lines[i]
+    if line.strip() == "[properties]":
+        seen_props = True
+        out.append(line)
+        i += 1
+        while i < len(lines) and not lines[i].strip().startswith("["):
+            cur = lines[i]
+            key = cur.split("=", 1)[0].strip() if "=" in cur else ""
+            if key in props or key in drop_keys:
+                i += 1
+                continue
+            out.append(cur)
+            i += 1
+        for k, v in props.items():
+            if k in drop_keys:
+                continue
+            out.append(f"{k} = {v}")
+        continue
+    out.append(line)
+    i += 1
+
+if not seen_props:
+    if out and out[-1].strip() != "":
+        out.append("")
+    out.append("[properties]")
+    for k, v in props.items():
+        out.append(f"{k} = {v}")
+    out.append("")
+
+cfg_path.write_text("\n".join(out).rstrip() + "\n")
+PY
+}
+
+container_running() {
+	waydroid status 2>/dev/null | grep -qi 'Container:\s*RUNNING'
+}
+
+apply_identity() {
+	need_root "$@"
+	need_waydroid
+	merge_cfg_properties
+	echo "Wrote TB520FU identity into $CFG"
+	# Rebuild waydroid_base.prop from the cfg (edits to base.prop alone are lost on upgrade).
+	waydroid session stop >/dev/null 2>&1 || true
+	waydroid upgrade --offline
+	echo "Regenerated $BASE_PROP"
+	if grep -q 'ro.product.waydroid.model=TB520FU' "$BASE_PROP" \
+		&& grep -q 'ro.product.model=TB520FU' "$BASE_PROP"; then
+		echo "Identity is in place: model TB520FU, market Lenovo Yoga Tab Plus"
+	else
+		echo "Warning: expected props missing from $BASE_PROP" >&2
+		grep -E 'ro\.product\.(waydroid\.)?(model|brand|marketname)=' "$BASE_PROP" || true
+	fi
+	echo "Start a session: waydroid session start"
+}
+
+show_status() {
+	need_waydroid
+	echo "Source: $PROP_SRC"
+	if [ -f "$CFG" ] && grep -q 'ro.product.waydroid.model *= *TB520FU' "$CFG"; then
+		echo "waydroid.cfg: TB520FU present"
+	else
+		echo "waydroid.cfg: TB520FU missing (run: sudo lapis-waydroid-identity apply)"
+	fi
+	if [ -f "$BASE_PROP" ]; then
+		echo "waydroid_base.prop:"
+		grep -E 'ro\.product\.(waydroid\.)?(brand|manufacturer|model|device|name|marketname)=|ro\.build\.fingerprint=|ro\.vendor\.config\.lgsi\.market_name=' "$BASE_PROP" || true
+	fi
+	if command -v waydroid >/dev/null && container_running; then
+		echo "Live props:"
+		for p in \
+			ro.product.brand \
+			ro.product.manufacturer \
+			ro.product.model \
+			ro.product.device \
+			ro.product.marketname \
+			ro.product.waydroid.model \
+			ro.build.fingerprint \
+			ro.vendor.config.lgsi.market_name \
+			ro.board.platform \
+			ro.soc.model; do
+			printf '  %s=%s\n' "$p" "$(waydroid prop get "$p" 2>/dev/null || echo '?')"
+		done
+	else
+		echo "Live props: container not running"
+	fi
+}
+
+cmd=${1:-apply}
+case "$cmd" in
+	apply) apply_identity ;;
+	status) show_status ;;
+	help|-h|--help) usage ;;
+	*) usage >&2; exit 1 ;;
+esac

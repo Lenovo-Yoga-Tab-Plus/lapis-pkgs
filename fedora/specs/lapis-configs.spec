@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        24%{?dist}
+Release:        28%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -9,10 +9,12 @@ BuildArch:      noarch
 Requires:       glib2
 Requires:       iw
 Requires:       systemd
+Requires:       python3
 
 %description
-USB gadget address, Wi-Fi MAC policy, camera rules, logind, and the
-sleep configuration for the Lenovo Yoga Tab Plus (TB520FU).
+USB gadget address, Wi-Fi MAC policy, camera rules, logind, the
+sleep configuration, and the Waydroid TB520FU identity helper for the
+Lenovo Yoga Tab Plus (TB520FU).
 
 %prep
 
@@ -68,6 +70,14 @@ install -Dm644 %{lapis_sourcedir}/lapis-performance.tuned.conf \
     %{buildroot}/usr/lib/tuned/profiles/lapis-performance/tuned.conf
 install -Dm644 %{lapis_sourcedir}/lapis-powersave.tuned.conf \
     %{buildroot}/usr/lib/tuned/profiles/lapis-powersave/tuned.conf
+install -Dm644 %{lapis_sourcedir}/waydroid-tb520fu.prop \
+    %{buildroot}/usr/share/lapis/waydroid/tb520fu.prop
+install -Dm755 %{lapis_sourcedir}/lapis-waydroid-identity \
+    %{buildroot}/usr/bin/lapis-waydroid-identity
+install -Dm644 %{lapis_sourcedir}/plasma-keyboard.env \
+    %{buildroot}/usr/lib/environment.d/90-plasma-keyboard.conf
+install -Dm644 %{lapis_sourcedir}/plasma-kwinrc \
+    %{buildroot}/etc/xdg/kwinrc
 
 mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
@@ -130,3 +140,7 @@ fi
 /usr/lib/systemd/sleep.conf.d/10-lapis.conf
 /usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 /usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
+/usr/share/lapis/waydroid/tb520fu.prop
+/usr/bin/lapis-waydroid-identity
+/usr/lib/environment.d/90-plasma-keyboard.conf
+%config(noreplace) /etc/xdg/kwinrc
