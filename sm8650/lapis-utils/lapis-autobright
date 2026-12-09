@@ -14,9 +14,10 @@ is the vendor ramp (0.04 per second, never longer than 3 seconds).
 
 The Settings switch is the on/off control. GNOME's own brightness target
 is ignored (LD_PRELOAD drops SetAutoBrightnessTarget), so this curve is
-the one that runs while the switch is on. On Plasma, KWin owns automatic
-brightness (see lapis-kwin-autobright); this daemon stands down so it does
-not fight KWin's light-sensor loop. On GNOME, a sysfs slider move is kept
+the one that runs while the switch is on. While a Plasma session owns
+PowerDevil, KWin's automatic brightness owns the sensor (see
+lapis-kwin-autobright) and this daemon releases it. When that session
+ends, the Android curve resumes. On GNOME, a sysfs slider move is kept
 as an offset from the Android curve.
 """
 
@@ -36,15 +37,6 @@ SENSOR_PATH = "/net/hadess/SensorProxy"
 PD_DEST = "org.kde.Solid.PowerManagement"
 PD_DISPLAY = "/org/kde/ScreenBrightness/display0"
 PD_IFACE = "org.kde.ScreenBrightness.Display"
-# PowerDevil ScreenBrightness uses a 0..10000 logical scale.
-PD_SCALE = 10000
-# PowerDevil often settles ±2 from the value SetBrightness was given.
-# Treat anything inside this window as our own write, not a finger on the slider.
-PD_MATCH = 20
-# After we SetBrightness, ignore property churn for this long.
-PD_QUIET_S = 0.4
-# Real slider moves must hold before they become an offset.
-SLIDER_HOLD_S = 0.3
 
 
 # Lux points are 0 plus config_autoBrightnessLevels. Nits are
@@ -165,9 +157,9 @@ class AutoBright:
         self.target = self.current
         self.rate = SLOW_PER_S
         self.last_written = self.read_pwm()
-        self.last_written_pd = None
         self.pd_uid = None
-        self.pd_max = PD_SCALE
+        self._plasma = False
+        self._light_claimed = False
         self.last_tick = time.monotonic()
         self.armed_at = self.last_tick + 1.0
         self.slider_ready = False
@@ -177,23 +169,25 @@ class AutoBright:
         self.live_lux_at = 0.0
         self.sessions = None
         self.slider_quiet_until = 0.0
-        self.pd_quiet_until = 0.0
-        self.slider_candidate = None
-        self.slider_candidate_since = None
         self.proxy = None
         self._sensor_owner = None
         self.refresh_powerdevil()
-        # Plasma: KWin's LightSensor owns the ALS. Skip claim so we do not
-        # race ClaimLight with the compositor.
-        if self.pd_uid is not None:
-            return
         bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         self.proxy = Gio.DBusProxy.new_sync(
             bus, Gio.DBusProxyFlags.NONE, None,
             SENSOR, SENSOR_PATH, SENSOR, None)
         self._sensor_owner = self.proxy.get_name_owner()
         self.proxy.connect("notify::g-name-owner", self._on_sensor_owner)
-        self._claim_light()
+        # Plasma: KWin's LightSensor owns the ALS. Do not claim it.
+        if self.pd_uid is not None:
+            self._plasma = True
+            print(
+                "Plasma session: standing down; KWin automatic brightness owns the curve "
+                "(lapis-kwin-autobright)",
+                flush=True,
+            )
+        else:
+            self._claim_light()
 
     def load_offset(self):
         try:
@@ -229,62 +223,48 @@ class AutoBright:
         return self.read_pwm() / self.max_brightness
 
     def _claim_light(self):
-        if self.proxy is None:
+        if self.proxy is None or self._light_claimed or self._plasma:
             return
         try:
             self.proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
+            self._light_claimed = True
             print("claimed the light sensor", flush=True)
         except GLib.Error as exc:
             print(f"light sensor claim failed: {exc}", flush=True)
+
+    def release_light(self):
+        if self.proxy is None or not self._light_claimed:
+            return
+        try:
+            self.proxy.call_sync("ReleaseLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+        except GLib.Error:
+            pass
+        self._light_claimed = False
 
     def _on_sensor_owner(self, proxy, _pspec):
         owner = proxy.get_name_owner()
         restarted = bool(owner) and owner != self._sensor_owner
         self._sensor_owner = owner
         self.live_lux = None
-        if restarted:
+        if restarted and not self._plasma:
+            self._light_claimed = False
             self._claim_light()
 
     def panel_blanked(self):
-        """DPMS blank is not a slider parked at 0."""
+        """DPMS blank is not a slider parked at 0.
+
+        bl_power is 0 while the panel is on. A brightness of 0 is a
+        slider at the floor, and ambient mode has to be able to raise it.
+        """
         try:
             with open(f"{BACKLIGHT}/bl_power") as handle:
-                if int(handle.read().strip()) != 0:
-                    return True
+                return int(handle.read().strip()) != 0
         except (OSError, ValueError):
-            pass
-        try:
-            with open(f"{BACKLIGHT}/actual_brightness") as handle:
-                return int(handle.read().strip()) == 0
-        except (OSError, ValueError):
-            try:
-                return self.read_pwm() == 0
-            except (OSError, ValueError):
-                return False
+            return False
 
     def write_pwm(self, pwm):
         pwm = min(self.max_brightness, max(0, int(pwm)))
-        if self.pd_uid is not None:
-            want_pd = min(
-                self.pd_max,
-                max(0, round((pwm / self.max_brightness) * self.pd_max)),
-            )
-            if (
-                self.last_written_pd is not None
-                and abs(want_pd - self.last_written_pd) <= PD_MATCH
-            ):
-                self.last_written = pwm
-                return
-            if self.kde_set_brightness(self.pd_uid, want_pd):
-                # Trust the value we asked for. A follow-up get-property here
-                # races other busctl calls and used to yank the ramp around.
-                self.last_written_pd = want_pd
-                self.last_written = pwm
-                self.pd_quiet_until = time.monotonic() + PD_QUIET_S
-                self.slider_candidate = None
-                self.slider_candidate_since = None
-            # Never fall through to sysfs while PowerDevil owns the backlight —
-            # a direct sysfs write desyncs the slider and starts a fight.
+        if self._plasma:
             return
         if pwm == self.last_written:
             return
@@ -330,7 +310,7 @@ class AutoBright:
         return self.as_user(uid, ["gsettings", *args])
 
     def refresh_powerdevil(self):
-        """Use PowerDevil when a Plasma session owns ScreenBrightness."""
+        """True while a Plasma session owns ScreenBrightness."""
         for uid in self.session_uids():
             try:
                 result = self.as_user(uid, [
@@ -341,49 +321,9 @@ class AutoBright:
                 continue
             if result.returncode != 0:
                 continue
-            parts = result.stdout.split()
-            if len(parts) >= 2 and parts[0] == "i":
-                try:
-                    self.pd_max = max(1, int(parts[1]))
-                except ValueError:
-                    self.pd_max = PD_SCALE
             self.pd_uid = uid
-            if self.last_written_pd is None:
-                cur = self.kde_get_brightness(uid)
-                if cur is not None:
-                    self.last_written_pd = cur
             return
         self.pd_uid = None
-
-    def kde_get_brightness(self, uid):
-        try:
-            result = self.as_user(uid, [
-                "busctl", "--user", "get-property",
-                PD_DEST, PD_DISPLAY, PD_IFACE, "Brightness",
-            ])
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if result.returncode != 0:
-            return None
-        parts = result.stdout.split()
-        if len(parts) >= 2 and parts[0] == "i":
-            try:
-                return int(parts[1])
-            except ValueError:
-                return None
-        return None
-
-    def kde_set_brightness(self, uid, value):
-        # flags=1: silent (no OSD), matches PowerDevil's silent set path.
-        try:
-            result = self.as_user(uid, [
-                "busctl", "--user", "call",
-                PD_DEST, PD_DISPLAY, PD_IFACE, "SetBrightness",
-                "iu", str(int(value)), "1",
-            ], timeout=3)
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        return result.returncode == 0
 
     def lapis_ambient(self, uid):
         """Optional ~/.config/lapis/autobright (0/1). None if unset."""
@@ -403,10 +343,34 @@ class AutoBright:
             return False
         return None
 
-    def plasma_session(self):
-        """KWin automatic brightness owns the ALS on Plasma — do not fight it."""
+    def sync_desktop(self):
+        """Release the sensor on Plasma and take it back when Plasma leaves."""
         self.refresh_powerdevil()
-        return self.pd_uid is not None
+        plasma = self.pd_uid is not None
+        if plasma:
+            if not self._plasma:
+                self.release_light()
+                self._plasma = True
+                self.anchor = None
+                self.pending_since = None
+                self.slider_ready = False
+                print(
+                    "Plasma session: standing down; KWin automatic brightness owns the curve "
+                    "(lapis-kwin-autobright)",
+                    flush=True,
+                )
+            return True
+        if self._plasma:
+            self._plasma = False
+            self.slider_ready = False
+            self.anchor = None
+            self.pending_since = None
+            self._claim_light()
+            print(
+                "Plasma session ended: resuming the Android curve",
+                flush=True,
+            )
+        return False
 
     def ambient_on(self):
         """Follow the desktop auto-brightness switch. Do not change it."""
@@ -414,9 +378,7 @@ class AutoBright:
         if now < self.next_setting_check:
             return self.ambient
         self.next_setting_check = now + 1.0
-        self.refresh_powerdevil()
-        if self.pd_uid is not None:
-            # Plasma: lapis-kwin-autobright + KWin handle this.
+        if self.sync_desktop():
             self.ambient = False
             return False
         users = self.session_uids()
@@ -457,10 +419,7 @@ class AutoBright:
             self.sessions = users
             self.slider_quiet_until = now + 3.0
 
-        if self.pd_uid is not None:
-            # Plasma: do not learn offsets from PowerDevil's Brightness
-            # property. It changes without a user slider and fed a feedback
-            # loop that fought the lux curve. Manual adjust = auto off.
+        if self._plasma:
             return
 
         actual = self.read_pwm()
@@ -545,18 +504,8 @@ class AutoBright:
             self.last_tick = now
             return
         if not self.slider_ready:
-            if self.pd_uid is not None:
-                cur = self.kde_get_brightness(self.pd_uid)
-                if cur is not None:
-                    self.last_written_pd = cur
-                    self.current = cur / self.pd_max
-                    self.last_written = round(self.current * self.max_brightness)
-                else:
-                    self.last_written = self.read_pwm()
-                    self.current = self.last_written / self.max_brightness
-            else:
-                self.last_written = self.read_pwm()
-                self.current = self.last_written / self.max_brightness
+            self.last_written = self.read_pwm()
+            self.current = self.last_written / self.max_brightness
             self.slider_ready = True
         anchor = self.anchor if self.anchor is not None else lux
         self.note_user_slider(anchor)
@@ -582,40 +531,11 @@ class AutoBright:
         self.write_pwm(round(self.current * self.max_brightness))
 
     def close(self):
-        if self.proxy is None:
-            return
-        try:
-            self.proxy.call_sync("ReleaseLight", None, Gio.DBusCallFlags.NONE, 2000, None)
-        except GLib.Error:
-            pass
+        self.release_light()
 
 
 def main():
     bright = AutoBright()
-    if bright.plasma_session():
-        # Release the ALS so KWin's LightSensor can drive automaticBrightness.
-        bright.close()
-        print(
-            "Plasma session: standing down; KWin automatic brightness owns the curve "
-            "(lapis-kwin-autobright)",
-            flush=True,
-        )
-        loop = GLib.MainLoop()
-
-        def recheck():
-            # Stay alive so a later GNOME login can take over after restart.
-            return True
-
-        def stop():
-            loop.quit()
-            return GLib.SOURCE_REMOVE
-
-        GLib.timeout_add(60000, recheck)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
-        loop.run()
-        return
-
     loop = GLib.MainLoop()
 
     def tick():
