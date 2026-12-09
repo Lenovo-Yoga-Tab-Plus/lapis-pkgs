@@ -41,19 +41,29 @@ load_config()
 
 	[[ $HOTSPOT_SSID != *$'\n'* && ${#HOTSPOT_SSID} -ge 1 && ${#HOTSPOT_SSID} -le 32 ]] ||
 		die "HOTSPOT_SSID must be 1..32 characters without newlines"
-	if [[ -z $HOTSPOT_PASSPHRASE ]]; then
-		# 12 bytes of hex, no pipe, so pipefail cannot see SIGPIPE.
-		HOTSPOT_PASSPHRASE=$(od -An -tx1 -N 12 /dev/urandom | tr -d ' \n')
-		log "generated passphrase: $HOTSPOT_PASSPHRASE"
+	# Passphrase is optional until start; status/clients/stop must not mint one.
+	if [[ -n $HOTSPOT_PASSPHRASE ]]; then
+		[[ $HOTSPOT_PASSPHRASE != *$'\n'* && ${#HOTSPOT_PASSPHRASE} -ge 8 && ${#HOTSPOT_PASSPHRASE} -le 63 ]] ||
+			die "HOTSPOT_PASSPHRASE must be 8..63 characters without newlines"
 	fi
-	[[ $HOTSPOT_PASSPHRASE != *$'\n'* && ${#HOTSPOT_PASSPHRASE} -ge 8 && ${#HOTSPOT_PASSPHRASE} -le 63 ]] ||
-		die "HOTSPOT_PASSPHRASE must be 8..63 characters without newlines"
 	[[ $HOTSPOT_COUNTRY =~ ^[A-Za-z]{2}$ ]] ||
 		die "HOTSPOT_COUNTRY must be an ISO 3166 two-letter code"
 	[[ $HOTSPOT_ADDRESS =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] ||
 		die "HOTSPOT_ADDRESS must be an IPv4 address with prefix"
 	[[ $HOTSPOT_SUBNET =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/[0-9]+$ ]] ||
 		die "HOTSPOT_SUBNET must be an IPv4 network with prefix"
+}
+
+ensure_passphrase()
+{
+	if [[ -n $HOTSPOT_PASSPHRASE ]]; then
+		return 0
+	fi
+	# 12 bytes of hex, no pipe, so pipefail cannot see SIGPIPE.
+	HOTSPOT_PASSPHRASE=$(od -An -tx1 -N 12 /dev/urandom | tr -d ' \n')
+	log "generated passphrase: $HOTSPOT_PASSPHRASE"
+	[[ ${#HOTSPOT_PASSPHRASE} -ge 8 && ${#HOTSPOT_PASSPHRASE} -le 63 ]] ||
+		die "failed to generate a hotspot passphrase"
 }
 
 acquire_lock()
@@ -216,6 +226,7 @@ write_state()
 		printf 'nat_backend=%s\n' "${nat_backend:-none}"
 		printf 'ap_interface=%s\n' "${ap_interface:-lapis-ap0}"
 		printf 'firewalld_masquerade_added=%s\n' "${firewalld_masquerade_added:-0}"
+		printf 'firewalld_masquerade_zone=%s\n' "${firewalld_masquerade_zone:-}"
 	} >"$temporary"
 	chmod 0600 "$temporary"
 	mv -f "$temporary" "$state_dir/state"
@@ -268,6 +279,7 @@ EOF
 
 write_dnsmasq_config()
 {
+	dnsmasq_leasefile=$state_dir/dnsmasq.leases
 	cat >"$dnsmasq_conf" <<EOF
 interface=$ap_interface
 bind-interfaces
@@ -276,6 +288,7 @@ dhcp-range=$HOTSPOT_DHCP_RANGE
 dhcp-authoritative
 dhcp-option=3,${HOTSPOT_ADDRESS%/*}
 dhcp-option=6,${HOTSPOT_ADDRESS%/*}
+dhcp-leasefile=$dnsmasq_leasefile
 no-hosts
 EOF
 	if [[ -f /run/NetworkManager/resolv.conf ]]; then
@@ -291,13 +304,22 @@ firewalld_running()
 
 setup_firewalld()
 {
+	# AP stays in trusted. Masquerade belongs on the egress (upstream) zone
+	# — firewalld's nftables backend applies zone masquerade to that zone's
+	# outbound interfaces.
 	firewalld_masquerade_added=0
+	firewalld_masquerade_zone=
 	firewall-cmd --zone=trusted --add-interface="$ap_interface" >/dev/null ||
 		return 1
-	if firewall-cmd --zone=trusted --query-masquerade >/dev/null 2>&1; then
+	local zone
+	zone=$(firewall-cmd --get-zone-of-interface="$upstream_interface" 2>/dev/null || true)
+	[[ -n $zone && $zone != no\ zone ]] || zone=public
+	if firewall-cmd --zone="$zone" --query-masquerade >/dev/null 2>&1; then
 		firewalld_masquerade_added=0
-	elif firewall-cmd --zone=trusted --add-masquerade >/dev/null; then
+		firewalld_masquerade_zone=$zone
+	elif firewall-cmd --zone="$zone" --add-masquerade >/dev/null; then
 		firewalld_masquerade_added=1
+		firewalld_masquerade_zone=$zone
 	else
 		firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
 		return 1
@@ -310,6 +332,7 @@ setup_nat()
 {
 	nat_backend=none
 	firewalld_masquerade_added=0
+	firewalld_masquerade_zone=
 	ip_forward_before=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null ||
 		printf '0')
 	if firewalld_running; then
@@ -318,8 +341,8 @@ setup_nat()
 		fi
 		if [[ ${nat_backend:-none} == firewalld ]]; then
 			firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
-			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
-				firewall-cmd --zone=trusted --remove-masquerade >/dev/null 2>&1 || true
+			if [[ ${firewalld_masquerade_added:-0} == 1 && -n ${firewalld_masquerade_zone:-} ]]; then
+				firewall-cmd --zone="$firewalld_masquerade_zone" --remove-masquerade >/dev/null 2>&1 || true
 			fi
 		fi
 		nat_backend=none
@@ -355,7 +378,10 @@ remove_nat()
 		firewalld)
 			firewall-cmd --zone=trusted --remove-interface="${ap_interface:-lapis-ap0}" >/dev/null 2>&1 || true
 			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
-				firewall-cmd --zone=trusted --remove-masquerade >/dev/null 2>&1 || true
+				local zone=${firewalld_masquerade_zone:-}
+				[[ -n $zone ]] || zone=$(firewall-cmd --get-zone-of-interface="${upstream_interface:-}" 2>/dev/null || true)
+				[[ -n $zone && $zone != no\ zone ]] || zone=public
+				firewall-cmd --zone="$zone" --remove-masquerade >/dev/null 2>&1 || true
 			fi
 			;;
 	esac
@@ -403,6 +429,8 @@ stop_hotspot()
 	ip_forward_before=$(state_value ip_forward_before)
 	ap_interface=$(state_value ap_interface)
 	firewalld_masquerade_added=$(state_value firewalld_masquerade_added)
+	firewalld_masquerade_zone=$(state_value firewalld_masquerade_zone)
+	upstream_interface=$(state_value upstream)
 	[[ -n $ap_interface ]] || ap_interface=${LAPIS_HOTSPOT_INTERFACE:-lapis-ap0}
 	stop_daemon "${dnsmasq_pidfile:-$state_dir/dnsmasq.pid}"
 	stop_daemon "${hostapd_pidfile:-$state_dir/hostapd.pid}"
@@ -436,6 +464,7 @@ start_hotspot()
 	command -v iw >/dev/null 2>&1 || die "iw is required"
 	command -v hostapd >/dev/null 2>&1 || die "hostapd is required"
 	command -v dnsmasq >/dev/null 2>&1 || die "dnsmasq is required"
+	ensure_passphrase
 
 	parent_interface=
 	channel=
@@ -537,7 +566,10 @@ list_clients()
 		ip=unknown
 		host=
 		lease_file=
-		for lease_file in /var/lib/misc/dnsmasq.leases /var/lib/dnsmasq/dnsmasq.leases; do
+		for lease_file in \
+			"$state_dir/dnsmasq.leases" \
+			/var/lib/misc/dnsmasq.leases \
+			/var/lib/dnsmasq/dnsmasq.leases; do
 			[[ -r $lease_file ]] && break
 			lease_file=
 		done
