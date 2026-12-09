@@ -25,9 +25,12 @@ const pairs = (list, shifted) => list.map(([a, b]) => ({
     hint: shifted ? a : b,
 }));
 
+/* Stock parses keyvals as hex strings and only paints keys it understands. */
+const hex = keyval => `0x${keyval.toString(16)}`;
+
 /* A non-character key. `nav` keys keep Shift held so selection can be extended. */
 const special = (keyval, face, width = 1, extra = {}) => ({
-    action: 'lapis', send: keyval, width, ...face, ...extra,
+    keyval: hex(keyval), width, ...face, ...extra,
 });
 const text = label => ({label});
 const icon = iconName => ({iconName});
@@ -76,7 +79,7 @@ function buildLevel(name, source, shifted, caps) {
         special(0xffff, text('Del'), 1, {fn: true}),
     ];
 
-    const backspace = special(0xff08, icon('osk-delete-symbolic'), 2);
+    const backspace = {action: 'delete', iconName: 'osk-delete-symbolic', width: 2};
     const numberRow = fit([...pairs(NUMBERS, shifted), backspace], 15, backspace);
 
     const topRow = [
@@ -86,9 +89,9 @@ function buildLevel(name, source, shifted, caps) {
     ];
     fit(topRow, 15, topRow.at(-1));
 
-    const enter = special(0xff0d, icon('osk-enter-symbolic'), 2);
+    const enter = {iconName: 'osk-enter-symbolic', keyval: hex(0xff0d), width: 2};
     const homeRow = fit([
-        {action: 'lapis', caps: true, label: 'Caps', width: 2, active: caps},
+        {action: 'caps', caps: true, label: 'Caps', width: 2, active: caps},
         ...home,
         ...latin ? pairs(HOME_PUNCT, shifted) : [],
         enter,
@@ -193,24 +196,20 @@ export function installLayoutPatches(injectionManager) {
         repeatId = 0;
     };
 
-    /* Send on press, then auto-repeat like a hardware key. */
-    const startRepeat = (keyboard, key, shifted, button) => {
-        stopRepeat();
-        const mods = [...keyboard._modifiers].map(Number);
-        if (shifted)
-            mods.push(SHIFT_KEYVAL);
-        sendKey(keyboard, key.send, mods);
-        keyboard._disableAllModifiers();
+    const modifiersDown = keyboard => [...keyboard._modifiers].map(keyval =>
+        typeof keyval === 'number' ? keyval : parseInt(keyval, 16));
 
+    /* Stock sends the first tap on release. Repeat only after the key is held. */
+    const armRepeat = (keyboard, keyval, button) => {
+        stopRepeat();
+        const mods = modifiersDown(keyboard);
         let count = 0;
         const tick = () => {
-            // The cap and checks cover a touch that is cancelled without a release.
-            if (++count > 300 || !button.is_mapped() ||
-                !button.keyButton.has_style_pseudo_class('active')) {
+            if (++count > 300 || !button.is_mapped() || !button.keyButton.pressed) {
                 repeatId = 0;
                 return GLib.SOURCE_REMOVE;
             }
-            sendKey(keyboard, key.send, mods);
+            sendKey(keyboard, keyval, mods);
             return GLib.SOURCE_CONTINUE;
         };
         repeatId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 400, () => {
@@ -234,7 +233,7 @@ export function installLayoutPatches(injectionManager) {
         if (key.active)
             btn.add_style_class_name('lapis-caps-on');
         if (key.hint)
-            applyDualLabel(btn, btn.label, key.hint);
+            applyDualLabel(btn, btn.label || key.hint, key.hint);
 
         if (key.caps) {
             button.connect('released', () => {
@@ -242,18 +241,19 @@ export function installLayoutPatches(injectionManager) {
                 keyboard._latched = false;
                 keyboard._setActiveLevel(shifted ? 'shift' : 'default');
             });
-        } else if (key.send) {
-            button.connect('pressed', () => startRepeat(keyboard, key, shifted, button));
-            button.connect('released', () => {
-                stopRepeat();
-                if (!key.nav)
-                    keyboard._updateLevelFromHints(true);
+        } else if (key.keyval && !key.action) {
+            const keyval = parseInt(key.keyval, 16);
+            btn.connect('notify::pressed', () => {
+                if (btn.pressed)
+                    armRepeat(keyboard, keyval, button);
+                else
+                    stopRepeat();
             });
         } else if (key.keyval === SUPER) {
             // Runs after the stock toggle: a second tap sends Super on its own.
             button.connect('released', () => {
                 if (!keyboard._modifiers.has(SUPER))
-                    sendKey(keyboard, Number(SUPER), []);
+                    sendKey(keyboard, parseInt(SUPER, 16), []);
             });
         }
     };
@@ -293,8 +293,16 @@ export function installLayoutPatches(injectionManager) {
             }
 
             for (const {level, rows} of model.levels) {
-                const buttons = this._layers[level].get_children();
-                rows.flat().forEach((key, i) => wireKey(this, level, key, buttons[i]));
+                const buttons = this._layers[level]?.get_children() ?? [];
+                rows.flat().forEach((key, i) => {
+                    if (!buttons[i])
+                        return;
+                    try {
+                        wireKey(this, level, key, buttons[i]);
+                    } catch (e) {
+                        console.warn(`lapis-osk: key wiring failed: ${e}`);
+                    }
+                });
             }
             return undefined;
         });
