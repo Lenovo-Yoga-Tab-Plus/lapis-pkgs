@@ -1,4 +1,4 @@
-%global lapis_rel 21
+%global lapis_rel 22
 %global karch arm64
 
 Name:           kernel-lapis
