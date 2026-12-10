@@ -1,6 +1,6 @@
 pkgname=lapis-dracut
 pkgver=1.0
-pkgrel=7
+pkgrel=8
 pkgdesc='Dracut modules for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')
@@ -10,9 +10,11 @@ source=(
   'module-setup.sh'
   'lapis.conf'
   'lapis-refresh-initramfs'
+  'lapis-plymouth-splash'
+  '71-lapis-plymouth.rules'
   'lapis-dracut.install'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 module-setup.sh \
@@ -21,4 +23,8 @@ package() {
     "$pkgdir/usr/lib/dracut/dracut.conf.d/10-lapis.conf"
   install -Dm755 lapis-refresh-initramfs \
     "$pkgdir/usr/bin/lapis-refresh-initramfs"
+  install -Dm755 lapis-plymouth-splash \
+    "$pkgdir/usr/bin/lapis-plymouth-splash"
+  install -Dm644 71-lapis-plymouth.rules \
+    "$pkgdir/usr/lib/udev/rules.d/71-lapis-plymouth.rules"
 }

@@ -1,4 +1,3 @@
-# Keep the in-kernel AppLoader debug probe off so failed probe loads never
-# dirty QTEE loader state, and use qcomtee (/dev/tee0) rather than qseecomtee.
+# qseecomtee and qcomtee both bind qcom_qseecom_tee. Waydroid and the
+# fingerprint service use qcomtee (/dev/tee0).
 blacklist qseecomtee
-options qcomtee probe_disable=1

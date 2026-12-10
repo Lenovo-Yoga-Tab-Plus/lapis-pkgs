@@ -24,4 +24,10 @@ install() {
         "/usr/lib/firmware/qcom/gen70900_sqe.fw" \
         "/usr/lib/firmware/qcom/gmu_gen70900.bin" \
         "/usr/lib/firmware/qcom/sm8650/lenovo/tb520fu/gen70900_zap.mbn"
+
+    # Plymouth starts before the DRM device exists and settles on the text
+    # console. The card appears a few seconds later. This reattaches the
+    # spinner to the panel.
+    inst /usr/bin/lapis-plymouth-splash
+    inst_rules /usr/lib/udev/rules.d/71-lapis-plymouth.rules
 }

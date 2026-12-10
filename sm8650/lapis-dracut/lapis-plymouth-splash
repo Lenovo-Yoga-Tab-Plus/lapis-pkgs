@@ -1,0 +1,11 @@
+#!/bin/sh
+# Plymouth starts before /dev/dri/card0 exists and settles on the text
+# console. It does not pick up the panel later. Start a new daemon once
+# the card is there so the spinner is drawn on it.
+[ -e /dev/dri/card0 ] || exit 0
+if /usr/bin/plymouth --ping 2>/dev/null; then
+    /usr/bin/plymouth quit --retain-splash 2>/dev/null || /usr/bin/plymouth quit
+fi
+/usr/bin/plymouthd --mode=boot --pid-file=/run/plymouth/pid --attach-to-session
+/usr/bin/plymouth show-splash
+echo "lapis-plymouth: spinner on card0" >/dev/kmsg
