@@ -8,6 +8,15 @@ BOOT_DIR=/boot
 GRUB_CFG="$BOOT_DIR/grub2/grub.cfg"
 DTB_DIR=dtbs/qcom
 KERNEL_REL=Image
+tmp_cfg=
+
+cleanup_tmp() {
+    if [ -n "$tmp_cfg" ]; then
+        rm -f "$tmp_cfg"
+        tmp_cfg=
+    fi
+}
+trap cleanup_tmp EXIT
 
 log() {
     printf 'lapis-grub-config: %s\n' "$*" >&2
@@ -108,7 +117,7 @@ publish_cfg() {
 }
 
 write_fedora_menu() {
-    local label cmdline initramfs_rel timeout tmp_cfg recovery
+    local label cmdline initramfs_rel timeout recovery
     local dtb title dtb_rel
     local -a dtbs
 
@@ -162,7 +171,11 @@ write_fedora_menu() {
     if ! printf '%s\n' "$cmdline" | grep -q 'qcom_scm\.drop_uefi_rpmb_listener='; then
         cmdline="$cmdline qcom_scm.drop_uefi_rpmb_listener=1"
     fi
-    if ! printf '%s\n' "$cmdline" | grep -q 'boot='; then
+    # /boot's label is the one GRUB searches. A stale /etc/cmdline can
+    # still say boot=LABEL=boot from an older layout.
+    if printf '%s\n' "$cmdline" | grep -q 'boot='; then
+        cmdline="$(printf '%s\n' "$cmdline" | sed "s/boot=[^ ]*/boot=LABEL=${label}/")"
+    else
         cmdline="$(printf '%s\n' "$cmdline" | sed "s/rootwait/rootwait boot=LABEL=${label}/")"
     fi
 
@@ -174,7 +187,6 @@ write_fedora_menu() {
 
     recovery="$(recovery_entries "$GRUB_CFG" || true)"
     tmp_cfg="$(mktemp)"
-    trap 'rm -f "$tmp_cfg"' EXIT
 
     {
         printf 'set default=0\n'
@@ -220,7 +232,7 @@ write_fedora_menu() {
 write_eos_menu() {
     local INITRAMFS_REL=initramfs.img
     local DTB_REL=$DTB_DIR/sm8650-lenovo-tb520fu.dtb
-    local cmdline initramfs_source previous tmp_cfg candidate
+    local cmdline initramfs_source previous candidate
 
     if ! mountpoint -q "$BOOT_DIR"; then
         log "$BOOT_DIR is not a separate mount; refusing to write GRUB config"
@@ -286,7 +298,6 @@ write_eos_menu() {
     done
 
     tmp_cfg="$(mktemp)"
-    trap 'rm -f "$tmp_cfg"' EXIT
     {
         cat <<EOF
 search --no-floppy --set=root --label boot
