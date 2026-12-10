@@ -1,6 +1,6 @@
 pkgname=lapis-grub-config
 pkgver=1.0
-pkgrel=10
+pkgrel=11
 pkgdesc='GRUB config refresh helper for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT')

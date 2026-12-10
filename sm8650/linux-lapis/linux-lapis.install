@@ -23,6 +23,9 @@ refresh_boot_artifacts() {
 
     if [ -x /usr/bin/lapis-refresh-initramfs ]; then
         /usr/bin/lapis-refresh-initramfs
+        if [ -x /usr/bin/lapis-refresh-grub-config ]; then
+            /usr/bin/lapis-refresh-grub-config
+        fi
         return
     fi
 

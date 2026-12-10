@@ -87,16 +87,11 @@ main() {
 
     publish_boot_copies "$kernver" "$initramfs"
 
-    if is_fedora; then
-        log "Fedora GRUB is written at image build; not rewriting it"
-        return 0
-    fi
-
-    if [ -x /usr/bin/lapis-refresh-grub-config ] && mountpoint -q /boot; then
+    if [ -x /usr/bin/lapis-refresh-grub-config ]; then
         log "refreshing GRUB menu"
         LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/bin/lapis-refresh-grub-config
     else
-        log "GRUB refresh helper not installed or /boot is not mounted; skipping"
+        log "GRUB refresh helper not installed; skipping"
     fi
 }
 

@@ -207,6 +207,9 @@ if [ -n "$kernver" ] && [ -d "/usr/lib/modules/$kernver" ]; then
         # shared linuxboot partition. Fedora GRUB loads this file.
         cp -f "$initramfs" /boot/initramfs-linux-lapis.img || :
         cp -f "$initramfs" "/boot/initramfs-${kernver}.img" || :
+        if [ -x /usr/bin/lapis-refresh-grub-config ]; then
+            LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/bin/lapis-refresh-grub-config || :
+        fi
     fi
 fi
 
