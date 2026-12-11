@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=47
+pkgrel=48
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -80,6 +80,8 @@ source=(
   'lapis-waydroid-awake.service'
   'lapis-waydroid-gpu'
   'lapis-waydroid-gpu.service'
+  'lapis-charge-thermal'
+  'lapis-charge-thermal.service'
   'lapis-extensions'
   'lapis-extensions.service'
   'lapis-pen-session'
@@ -89,7 +91,7 @@ source=(
   'plasma-controls-metadata.json'
   'plasma-controls-main.qml'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -247,6 +249,11 @@ package() {
     "$pkgdir/usr/lib/systemd/system/lapis-waydroid-gpu.service"
   ln -s ../lapis-waydroid-gpu.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service"
+  install -Dm755 lapis-charge-thermal "$pkgdir/usr/bin/lapis-charge-thermal"
+  install -Dm644 lapis-charge-thermal.service \
+    "$pkgdir/usr/lib/systemd/system/lapis-charge-thermal.service"
+  ln -s ../lapis-charge-thermal.service \
+    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-charge-thermal.service"
   ln -s ../lapis-extensions.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service"
   install -Dm755 lapis-pen-session "$pkgdir/usr/bin/lapis-pen-session"

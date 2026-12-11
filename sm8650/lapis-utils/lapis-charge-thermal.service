@@ -1,0 +1,12 @@
+[Unit]
+Description=Thermal charge current limiting (stock battery thresholds)
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-charge-thermal
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

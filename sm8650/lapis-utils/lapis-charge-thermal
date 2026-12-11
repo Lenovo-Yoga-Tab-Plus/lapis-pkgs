@@ -1,0 +1,82 @@
+#!/bin/bash
+# Stock battery thermal charge limiting (thermal-engine battery_0):
+# watch the ufs-therm sensor and cap the USB input current limit in
+# steps as it heats up. Stock thresholds/clear points (mC):
+#   40000/37000 -> 6000000 uA, 42000/39000 -> 3000000 uA,
+#   46000/43000 -> 2000000 uA, 52000/49000 -> 500000 uA
+# (levels 9-12 of the stock 12-entry FCC table). Stock enforced this
+# on its battery_charger cooling device; ours writes the battmgr USB
+# input-current-limit instead, which the ADSP applies to the charge
+# path. Restores the contract current when cool or on exit.
+set -u
+
+USB_PSY=/sys/class/power_supply/qcom-battmgr-usb
+ICL=$USB_PSY/input_current_limit
+CMAX=$USB_PSY/current_max
+ONLINE=$USB_PSY/online
+
+THR=(40000 42000 46000 52000)
+CLR=(37000 39000 43000 49000)
+LIM=(6000000 3000000 2000000 500000)
+
+[ -e "$ICL" ] || exit 0
+[ -e "$CMAX" ] || exit 0
+
+zone_temp() {
+    local z
+    for z in /sys/class/thermal/thermal_zone*; do
+        if [ "$(cat "$z/type" 2>/dev/null)" = "ufs-therm" ]; then
+            cat "$z/temp" 2>/dev/null
+            return
+        fi
+    done
+}
+
+current_level=0
+applied=0
+
+apply_level() {
+    local level=$1 want
+    if [ "$level" -gt 0 ]; then
+        want=${LIM[$((level - 1))]}
+    else
+        want=$(cat "$CMAX" 2>/dev/null) || return 0
+    fi
+    if [ "$applied" != "$want" ]; then
+        if echo "$want" > "$ICL" 2>/dev/null; then
+            applied=$want
+        fi
+    fi
+}
+
+restore() {
+    local want
+    want=$(cat "$CMAX" 2>/dev/null) && echo "$want" > "$ICL" 2>/dev/null
+    applied=0
+}
+trap 'restore; exit 0' TERM INT
+
+while true; do
+    temp=$(zone_temp)
+    if [ -z "${temp:-}" ] || ! [ "$temp" -ge 0 ] 2>/dev/null; then
+        sleep 2
+        continue
+    fi
+    # Test hook: LAPIS_CHARGE_THERMAL_FORCE_TEMP overrides the sensor.
+    if [ -n "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
+        temp=$LAPIS_CHARGE_THERMAL_FORCE_TEMP
+    fi
+    while [ "$current_level" -lt 4 ] && [ "$temp" -ge "${THR[$current_level]}" ]; do
+        current_level=$((current_level + 1))
+    done
+    while [ "$current_level" -gt 0 ] && [ "$temp" -lt "${CLR[$((current_level - 1))]}" ]; do
+        current_level=$((current_level - 1))
+    done
+    if [ "$(cat "$ONLINE" 2>/dev/null)" = "1" ]; then
+        apply_level "$current_level"
+    elif [ "$current_level" -gt 0 ]; then
+        restore
+        current_level=0
+    fi
+    sleep 2
+done
