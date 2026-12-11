@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=7
+pkgrel=8
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -22,15 +22,18 @@ install=linux-lapis.install
 source=(
   "https://github.com/torvalds/linux/archive/refs/tags/v${_tag}.tar.gz"
   '0001-lenovo-tb520fu-lapis.patch'
+  '0002-bore-cachy.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
-  'f282f7e4269670e26e7ff1783632a88daea92c4ed1a824e6c6a612feb3683538'
+  'd2010344e846194494cb299976b6e1d3fdaeadd9ba64949a9def67dad0dd53c2'
+  'bc83c35da492aa7dd373a114246a4e27d85d2693f7ed7605c3ebf2483dff6572'
 )
 
 prepare() {
   cd "$srcdir/linux-${_tag}"
   patch -Np1 -i "$srcdir/0001-lenovo-tb520fu-lapis.patch"
+  patch -Np1 -i "$srcdir/0002-bore-cachy.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"

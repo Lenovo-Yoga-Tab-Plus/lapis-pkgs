@@ -1,4 +1,4 @@
-%global lapis_rel 8
+%global lapis_rel 9
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -76,6 +76,7 @@ if [ ! -f %{lapis_sourcedir}/0001-lenovo-tb520fu-lapis.patch ]; then
     exit 1
 fi
 patch -Np1 -i %{lapis_sourcedir}/0001-lenovo-tb520fu-lapis.patch
+patch -Np1 -i %{lapis_sourcedir}/0002-bore-cachy.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO

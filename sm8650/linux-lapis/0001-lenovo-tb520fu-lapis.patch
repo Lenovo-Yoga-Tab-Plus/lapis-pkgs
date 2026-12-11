@@ -3627,7 +3627,7 @@ diff -ruN a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu-simplefb.dts b/arch/a
 diff -ruN a/arch/arm64/configs/lapis_defconfig b/arch/arm64/configs/lapis_defconfig
 --- a/arch/arm64/configs/lapis_defconfig	1970-01-01 02:00:00.000000000 +0200
 +++ b/arch/arm64/configs/lapis_defconfig	2026-12-08 16:20:26.438252443 +0200
-@@ -0,0 +1,1473 @@
+@@ -0,0 +1,1478 @@
 +CONFIG_SYSVIPC=y
 +CONFIG_POSIX_MQUEUE=y
 +CONFIG_AUDIT=y
@@ -4261,6 +4261,11 @@ diff -ruN a/arch/arm64/configs/lapis_defconfig b/arch/arm64/configs/lapis_defcon
 +CONFIG_QCOM_SPMI_TEMP_ALARM=m
 +CONFIG_QCOM_LMH=m
 +CONFIG_QCOM_DDR_CDEV=y
++CONFIG_SCHED_CLASS_EXT=y
++CONFIG_SCHED_BORE=y
++CONFIG_DEBUG_INFO_BTF=y
++CONFIG_TCP_CONG_ADVANCED=y
++CONFIG_TCP_CONG_BBR=y
 +CONFIG_LENOVO_SYS_TEMP=m
 +CONFIG_LENOVO_THERMAL_CONTROL=m
 +CONFIG_WATCHDOG=y
@@ -5087,7 +5092,7 @@ diff -ruN a/arch/arm64/configs/lapis_defconfig b/arch/arm64/configs/lapis_defcon
 +CONFIG_PRINTK_TIME=y
 +CONFIG_DEBUG_KERNEL=y
 +CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
-+CONFIG_DEBUG_INFO_REDUCED=y
++# CONFIG_DEBUG_INFO_REDUCED is not set
 +CONFIG_MAGIC_SYSRQ=y
 +CONFIG_DEBUG_FS=y
 +CONFIG_FTRACE=y
