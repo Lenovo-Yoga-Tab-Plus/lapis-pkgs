@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        29%{?dist}
+Release:        30%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -52,6 +52,8 @@ install -Dm644 %{lapis_sourcedir}/lenovo-yoga-tab-plus.tablet \
     %{buildroot}/usr/share/libwacom/lenovo-yoga-tab-plus.tablet
 install -Dm644 %{lapis_sourcedir}/sleep.conf \
     %{buildroot}/usr/lib/systemd/sleep.conf.d/10-lapis.conf
+install -Dm755 %{lapis_sourcedir}/lapis-wifi-suspend \
+    %{buildroot}/usr/lib/systemd/system-sleep/lapis-wifi-suspend
 install -Dm644 %{lapis_sourcedir}/50-lapis-libcamera-only.conf \
     %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 install -Dm644 %{lapis_sourcedir}/99-lapis-wifi-mac.conf \
@@ -138,6 +140,7 @@ fi
 /usr/share/glib-2.0/schemas/99-lapis-sensors.gschema.override
 /usr/share/libwacom/lenovo-yoga-tab-plus.tablet
 /usr/lib/systemd/sleep.conf.d/10-lapis.conf
+/usr/lib/systemd/system-sleep/lapis-wifi-suspend
 /usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 /usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
 /usr/share/lapis/waydroid/tb520fu.prop

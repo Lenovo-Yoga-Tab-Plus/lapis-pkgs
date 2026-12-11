@@ -1,0 +1,44 @@
+#!/bin/bash
+# ath12k requests an MHI power-on from its suspend path after phy0 is
+# already asleep. The PM core sometimes aborts and comes straight back.
+# When that abort does not finish, the tablet resets and boots again.
+# Take the driver out before the kernel enters s2idle.
+
+log() {
+    printf 'lapis-wifi-suspend: %s\n' "$*" >/dev/kmsg 2>/dev/null || true
+}
+
+unload() {
+    local iface attempt
+
+    for iface in /sys/class/net/*; do
+        if [ -d "$iface/wireless" ] || [ -d "$iface/phy80211" ]; then
+            ip link set "$(basename "$iface")" down 2>/dev/null || true
+        fi
+    done
+
+    attempt=0
+    while [ "$attempt" -lt 5 ]; do
+        if modprobe -r ath12k_wifi7 ath12k; then
+            log "unloaded ath12k"
+            return 0
+        fi
+        attempt=$((attempt + 1))
+        sleep 0.2
+    done
+    log "failed to unload ath12k"
+    return 0
+}
+
+load() {
+    if modprobe ath12k_wifi7; then
+        log "loaded ath12k_wifi7"
+    else
+        log "failed to load ath12k_wifi7"
+    fi
+}
+
+case "${1:-}" in
+    pre) unload ;;
+    post) load ;;
+esac
