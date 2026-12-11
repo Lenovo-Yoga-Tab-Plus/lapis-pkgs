@@ -183,16 +183,6 @@ for pkg in "${PKGS[@]}"; do
     fi
 
     pkg_hash="$(compute_hash "$src_dir" "$spec")"
-    # The kernel spec copies KERNEL_SRC. The tree is mounted from the runner
-    # and owned by another user, so git refuses it unless safe.directory is
-    # set. A failed rev-parse must not reuse the previous RPM.
-    if [ "$pkg" = "kernel-lapis" ] && [ -e "${KERNEL_SRC:-}/.git" ]; then
-        if ! kernel_rev="$(git -c safe.directory="$KERNEL_SRC" -C "$KERNEL_SRC" rev-parse HEAD)"; then
-            echo "Cannot read the kernel revision in $KERNEL_SRC" >&2
-            exit 1
-        fi
-        pkg_hash="$(printf '%s %s\n' "$pkg_hash" "$kernel_rev" | sha256sum | awk '{print $1}')"
-    fi
     if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "${LAPIS_FIRMWARE_ROOT}" ]; then
         firmware_hash="$(
             find "$LAPIS_FIRMWARE_ROOT" -type f -print0 |
@@ -238,11 +228,8 @@ for pkg in "${PKGS[@]}"; do
         --define "_enable_debug_packages 0"
         --define "source_date_epoch_from_changelog 0"
     )
-    if [ -n "${KERNEL_SRC:-}" ]; then
-        rpm_defines+=(--define "kernel_src ${KERNEL_SRC}")
-    fi
-
-    # rpmbuild does not download Source URLs. qrtr and hexagonrpc need that.
+    # rpmbuild does not download Source URLs. qrtr, hexagonrpc, and the
+    # kernel tarball need that.
     while read -r source_url; do
         case "$source_url" in
             http://*|https://*) ;;

@@ -7,9 +7,6 @@ if [ -d /work/common ] || [ -d /work/sm8650 ]; then
     DEFAULT_LOCAL_BUILDER_ROOT="/work"
 fi
 LOCAL_BUILDER_ROOT="${LOCAL_BUILDER_ROOT:-$DEFAULT_LOCAL_BUILDER_ROOT}"
-if [ -d /kernel ]; then
-    export KERNEL_SRC="${KERNEL_SRC:-/kernel}"
-fi
 SOURCE_ROOT="${SOURCE_ROOT:-/src/endeavouros-lapis}"
 FALLBACK_BUILDER_ROOT="$SOURCE_ROOT/lapis-endeavouros-builder"
 CONFIG_DIR="${CONFIG_DIR:-/config}"
@@ -141,18 +138,6 @@ for pkg in "${PKGS[@]}"; do
     cache_file="$CACHE_DIR/$pkg"
 
     pkg_source_hash="$(compute_pkg_source_hash "$pkg_dir")"
-    # The kernel package copies KERNEL_SRC during prepare(), so a new kernel
-    # commit has to miss this cache even when the PKGBUILD is unchanged.
-    # The tree is mounted from the runner and owned by another user. Without
-    # safe.directory, git refuses it and the empty revision used to match the
-    # previous package.
-    if [ "$pkg" = "linux-lapis" ] && [ -e "${KERNEL_SRC:-}/.git" ]; then
-        if ! kernel_rev="$(git -c safe.directory="$KERNEL_SRC" -C "$KERNEL_SRC" rev-parse HEAD)"; then
-            echo "Cannot read the kernel revision in $KERNEL_SRC" >&2
-            exit 1
-        fi
-        pkg_source_hash="$(printf '%s %s\n' "$pkg_source_hash" "$kernel_rev" | sha256sum | awk '{print $1}')"
-    fi
     # lenovo-lapis-firmware copies LAPIS_FIRMWARE_ROOT, which lives outside
     # the package directory. A new blob has to miss this cache.
     if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "$LAPIS_FIRMWARE_ROOT" ]; then

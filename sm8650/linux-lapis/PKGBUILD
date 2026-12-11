@@ -1,39 +1,34 @@
 pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
-pkgver=7.3.0
-pkgrel=22
+# Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
+pkgver=7.4rc6
+pkgrel=1
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
-url='https://github.com/Lenovo-Yoga-Tab-Plus/linux-lapis'
+_tag=7.4-rc6
+url='https://git.kernel.org/torvalds/t/linux-7.4-rc6.tar.gz'
 license=('GPL-2.0-only')
 makedepends=(
-  'bc' 'bison' 'cpio' 'flex' 'git' 'kmod' 'pahole' 'python'
-  'rsync' 'tar' 'xz'
+  'bc' 'bison' 'cpio' 'flex' 'kmod' 'pahole' 'python'
+  'tar' 'xz'
 )
 options=('!strip' '!debug')
 install=linux-lapis.install
-# Sibling checkout of this port. Override with KERNEL_SRC, or mount it at
-# /kernel inside the package builder container.
-_kernel_src="${KERNEL_SRC:-$startdir/../../../linux-tb520fu}"
+# kernel.org 7.4-rc6 plus the lapis port. The patch is the tree that was
+# built and installed from that tarball, including the panel and audio fixes.
+source=(
+  "https://git.kernel.org/torvalds/t/linux-${_tag}.tar.gz"
+  '0001-lenovo-tb520fu-lapis.patch'
+)
+sha256sums=(
+  '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
+  '811faefaf8a088d7633fc2854705137f20db4cd02b9b712f247a8b7299783aa4'
+)
 
 prepare() {
-  if [ ! -f "$_kernel_src/Makefile" ]; then
-    echo "Kernel tree not found at $_kernel_src" >&2
-    echo "Set KERNEL_SRC to the linux-tb520fu checkout." >&2
-    exit 1
-  fi
-  rm -rf "$srcdir/linux"
-  rsync -a \
-    --exclude .git \
-    --exclude '*.o' \
-    --exclude '*.ko' \
-    --exclude '*.mod' \
-    --exclude '*.mod.c' \
-    --exclude '.*.cmd' \
-    --exclude '.tmp_versions' \
-    "$_kernel_src/" "$srcdir/linux/"
-  cd "$srcdir/linux"
+  cd "$srcdir/linux-${_tag}"
+  patch -Np1 -i "$srcdir/0001-lenovo-tb520fu-lapis.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
@@ -66,7 +61,7 @@ prepare() {
 }
 
 build() {
-  cd "$srcdir/linux"
+  cd "$srcdir/linux-${_tag}"
   unset LDFLAGS
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} \
     KBUILD_BUILD_VERSION="${pkgrel}-lapis" \
@@ -78,7 +73,7 @@ package_linux-lapis() {
   depends=('coreutils' 'dracut' 'kmod' 'lenovo-lapis-firmware')
   provides=('linux')
 
-  cd "$srcdir/linux"
+  cd "$srcdir/linux-${_tag}"
   local kernver
   kernver="$(make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} \
     KBUILD_BUILD_VERSION="${pkgrel}-lapis" -s kernelrelease)"
@@ -123,7 +118,7 @@ package_linux-lapis-headers() {
   provides=('linux-headers')
   depends=('pahole')
 
-  cd "$srcdir/linux"
+  cd "$srcdir/linux-${_tag}"
   local kernver builddir
   kernver="$(make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} \
     KBUILD_BUILD_VERSION="${pkgrel}-lapis" -s kernelrelease)"

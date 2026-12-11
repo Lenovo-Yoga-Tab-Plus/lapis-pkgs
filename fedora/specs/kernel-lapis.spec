@@ -1,12 +1,14 @@
-%global lapis_rel 22
+%global lapis_rel 1
 %global karch arm64
+%global kver 7.4-rc6
 
 Name:           kernel-lapis
-Version:        7.3.0
-Release:        %{lapis_rel}%{?dist}
+Version:        7.4.0
+Release:        0.rc6.%{lapis_rel}%{?dist}
 Summary:        Kernel for the Lenovo Yoga Tab Plus (TB520FU)
 License:        GPL-2.0-only
-URL:            https://github.com/Lenovo-Yoga-Tab-Plus/linux-lapis
+URL:            https://git.kernel.org/torvalds/t/linux-%{kver}.tar.gz
+Source0:        https://git.kernel.org/torvalds/t/linux-%{kver}.tar.gz
 ExclusiveArch:  aarch64
 
 Provides:       kernel = %{version}-%{release}
@@ -26,7 +28,7 @@ BuildRequires:  make
 BuildRequires:  kmod
 BuildRequires:  dwarves
 BuildRequires:  python3
-BuildRequires:  rsync
+BuildRequires:  patch
 BuildRequires:  tar
 BuildRequires:  xz
 BuildRequires:  openssl-devel
@@ -66,26 +68,13 @@ Header files and scripts for building out-of-tree modules for the
 TB520FU kernel.
 
 %prep
-kernsrc="%{?kernel_src}"
-if [ -z "$kernsrc" ]; then
-    kernsrc="${KERNEL_SRC:-/kernel}"
-fi
-if [ ! -f "$kernsrc/Makefile" ]; then
-    echo "Kernel tree not found at $kernsrc" >&2
-    echo "Set KERNEL_SRC to the linux-tb520fu checkout." >&2
+%setup -q -n linux-%{kver}
+if [ ! -f %{lapis_sourcedir}/0001-lenovo-tb520fu-lapis.patch ]; then
+    echo "Lapis patch not found next to the linux-lapis PKGBUILD" >&2
     exit 1
 fi
-rm -rf %{_builddir}/linux
-rsync -a \
-    --exclude .git \
-    --exclude '*.o' \
-    --exclude '*.ko' \
-    --exclude '*.mod' \
-    --exclude '*.mod.c' \
-    --exclude '.*.cmd' \
-    --exclude '.tmp_versions' \
-    "$kernsrc/" %{_builddir}/linux/
-cd %{_builddir}/linux
+patch -Np1 -i %{lapis_sourcedir}/0001-lenovo-tb520fu-lapis.patch
+cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
 ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
@@ -107,13 +96,13 @@ make ARCH=%{karch} lapis_defconfig
 make ARCH=%{karch} olddefconfig
 
 %build
-cd %{_builddir}/linux
+cd %{_builddir}/linux-%{kver}
 unset LDFLAGS
 make ARCH=%{karch} KBUILD_BUILD_VERSION="%{lapis_rel}-lapis" -j"$(nproc)" \
     Image Image.gz modules dtbs
 
 %install
-cd %{_builddir}/linux
+cd %{_builddir}/linux-%{kver}
 unset LDFLAGS
 kernver="$(make ARCH=%{karch} KBUILD_BUILD_VERSION="%{lapis_rel}-lapis" -s kernelrelease)"
 modulesdir=%{buildroot}/usr/lib/modules/$kernver
