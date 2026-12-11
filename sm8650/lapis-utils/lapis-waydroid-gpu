@@ -1,0 +1,30 @@
+#!/bin/bash
+# While the Waydroid container runs, hold the GPU devfreq floor at
+# 770 MHz. At the stock 500 MHz floor the governor drops the clock
+# between bursts and ramps back late, which showed up as scattered
+# 17-25 ms frames in PUBG (4.1% of intervals over budget in lobby
+# torture, 1.4% with the floor at 770 MHz). Restores 500 MHz when
+# the container stops so desktop idle draw is unchanged.
+set -u
+
+DEV=/sys/class/devfreq/3d00000.gpu/min_freq
+[ -w "$DEV" ] || exit 0
+
+set_floor() {
+    local want=$1 cur
+    cur=$(cat "$DEV" 2>/dev/null) || return 0
+    if [ "$cur" != "$want" ]; then
+        echo "$want" > "$DEV" 2>/dev/null || true
+    fi
+}
+
+trap 'set_floor 500000000; exit 0' TERM INT
+
+while true; do
+    if pgrep -x lxc-start >/dev/null; then
+        set_floor 770000000
+    else
+        set_floor 500000000
+    fi
+    sleep 2
+done

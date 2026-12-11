@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        46%{?dist}
+Release:        47%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -144,6 +144,9 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk-sync.service \
 install -Dm755 %{lapis_sourcedir}/lapis-waydroid-awake %{buildroot}/usr/bin/lapis-waydroid-awake
 install -Dm644 %{lapis_sourcedir}/lapis-waydroid-awake.service \
     %{buildroot}/usr/lib/systemd/user/lapis-waydroid-awake.service
+install -Dm755 %{lapis_sourcedir}/lapis-waydroid-gpu %{buildroot}/usr/bin/lapis-waydroid-gpu
+install -Dm644 %{lapis_sourcedir}/lapis-waydroid-gpu.service \
+    %{buildroot}/usr/lib/systemd/system/lapis-waydroid-gpu.service
 install -Dm755 %{lapis_sourcedir}/lapis-extensions \
     %{buildroot}/usr/bin/lapis-extensions
 install -Dm644 %{lapis_sourcedir}/lapis-extensions.service \
@@ -193,6 +196,8 @@ ln -s ../lapis-osk-sync.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
 ln -s ../lapis-waydroid-awake.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service
+ln -s ../lapis-waydroid-gpu.service \
+    %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service
 ln -s ../lapis-extensions.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
 install -Dm755 %{lapis_sourcedir}/lapis-pen-session \
@@ -224,6 +229,7 @@ fi
 systemctl enable --now lapis-autobright.service >/dev/null 2>&1 || :
 systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
+systemctl enable --now lapis-waydroid-gpu.service >/dev/null 2>&1 || :
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 
 %postun
@@ -251,6 +257,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-folio
 /usr/bin/lapis-osk-sync
 /usr/bin/lapis-waydroid-awake
+/usr/bin/lapis-waydroid-gpu
 /usr/bin/lapis-extensions
 /usr/bin/lapis-pen-session
 /usr/lib/modules-load.d/lapis-flash.conf
@@ -271,6 +278,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-folio.service
 /usr/lib/systemd/user/lapis-osk-sync.service
 /usr/lib/systemd/user/lapis-waydroid-awake.service
+/usr/lib/systemd/system/lapis-waydroid-gpu.service
 /usr/lib/systemd/user/lapis-extensions.service
 /usr/lib/systemd/user/lapis-pen-session.service
 /usr/share/plasma/plasmoids/org.lapis.controls
@@ -299,5 +307,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service
+/usr/lib/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service

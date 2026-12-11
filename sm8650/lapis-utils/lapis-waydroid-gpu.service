@@ -1,0 +1,12 @@
+[Unit]
+Description=Raise the GPU floor while Waydroid runs
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-waydroid-gpu
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
