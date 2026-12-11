@@ -3,7 +3,7 @@
   "name": "Lapis OSK",
   "description": "Full PC on-screen keyboard for tablets: function row, number row, sticky Ctrl/Super/Alt, Caps Lock, navigation keys and arrows, light/dark theme and one-handed docking.",
   "shell-version": ["47", "48", "49", "50", "51", "52"],
-  "session-modes": ["user", "unlock-dialog"],
+  "session-modes": ["user"],
   "settings-schema": "org.gnome.shell.extensions.lapis-osk",
   "gettext-domain": "lapis-osk",
   "url": "https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs",
