@@ -14,7 +14,7 @@ Pacman repository for the Lenovo Yoga Tab Plus (TB520FU, codename lapis, SM8650P
 
 `scripts/` builds the pacman repo and the Fedora RPM repo, writes both databases, and stages a Pages site. `.github/workflows/publish.yml` runs both builds on an ARM runner. The site goes out when both succeed.
 
-The kernel package builds Linux 7.4-rc6 from the kernel.org tarball and `sm8650/linux-lapis/0001-lenovo-tb520fu-lapis.patch`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
+The kernel package builds Linux 7.4-rc6 from the v7.4-rc6 tag archive and `sm8650/linux-lapis/0001-lenovo-tb520fu-lapis.patch`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
 
 ## Local build
 
@@ -67,5 +67,5 @@ docker run --rm -v "$PWD:/work" -w /work \
   lapis-pkgs-fedora /usr/local/bin/compose-fedora-repo.sh
 ```
 
-`FEDORA_ONLY=lapis-configs,lapis-dracut` builds those packages and leaves the others. The kernel package downloads the 7.4-rc6 tarball during its build.
+`FEDORA_ONLY=lapis-configs,lapis-dracut` builds those packages and leaves the others. The kernel package downloads the v7.4-rc6 tag archive during its build.
 

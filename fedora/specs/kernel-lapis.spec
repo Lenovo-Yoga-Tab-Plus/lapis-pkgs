@@ -7,8 +7,8 @@ Version:        7.4.0
 Release:        0.rc6.%{lapis_rel}%{?dist}
 Summary:        Kernel for the Lenovo Yoga Tab Plus (TB520FU)
 License:        GPL-2.0-only
-URL:            https://git.kernel.org/torvalds/t/linux-%{kver}.tar.gz
-Source0:        https://git.kernel.org/torvalds/t/linux-%{kver}.tar.gz
+URL:            https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz
+Source0:        https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz
 ExclusiveArch:  aarch64
 
 Provides:       kernel = %{version}-%{release}

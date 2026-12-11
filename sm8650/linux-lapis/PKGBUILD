@@ -7,7 +7,7 @@ pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
 _tag=7.4-rc6
-url='https://git.kernel.org/torvalds/t/linux-7.4-rc6.tar.gz'
+url='https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz'
 license=('GPL-2.0-only')
 makedepends=(
   'bc' 'bison' 'cpio' 'flex' 'kmod' 'pahole' 'python'
@@ -15,15 +15,17 @@ makedepends=(
 )
 options=('!strip' '!debug')
 install=linux-lapis.install
-# kernel.org 7.4-rc6 plus the lapis port. The patch is the tree that was
+# v7.4-rc6 tag archive plus the lapis port. The patch is the tree that was
 # built and installed from that tarball, including the panel and audio fixes.
+# GitHub serves the same bytes as the kernel.org snapshot. The package
+# builder could not reach git.kernel.org.
 source=(
-  "https://git.kernel.org/torvalds/t/linux-${_tag}.tar.gz"
+  "https://github.com/torvalds/linux/archive/refs/tags/v${_tag}.tar.gz"
   '0001-lenovo-tb520fu-lapis.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
-  '811faefaf8a088d7633fc2854705137f20db4cd02b9b712f247a8b7299783aa4'
+  'ac0c8f79af347b0e6802880a94cec82f2c83c110e45ad3d056ff573f456ade33'
 )
 
 prepare() {
