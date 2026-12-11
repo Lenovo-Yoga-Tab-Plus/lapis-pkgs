@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        30%{?dist}
+Release:        31%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
