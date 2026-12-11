@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=43
+pkgrel=44
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -76,6 +76,8 @@ source=(
   'lapis-folio.service'
   'lapis-osk-sync'
   'lapis-osk-sync.service'
+  'lapis-waydroid-awake'
+  'lapis-waydroid-awake.service'
   'lapis-extensions'
   'lapis-extensions.service'
   'lapis-pen-session'
@@ -85,7 +87,7 @@ source=(
   'plasma-controls-metadata.json'
   'plasma-controls-main.qml'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -233,6 +235,11 @@ package() {
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service"
   ln -s ../lapis-osk-sync.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service"
+  install -Dm755 lapis-waydroid-awake "$pkgdir/usr/bin/lapis-waydroid-awake"
+  install -Dm644 lapis-waydroid-awake.service \
+    "$pkgdir/usr/lib/systemd/user/lapis-waydroid-awake.service"
+  ln -s ../lapis-waydroid-awake.service \
+    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service"
   ln -s ../lapis-extensions.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service"
   install -Dm755 lapis-pen-session "$pkgdir/usr/bin/lapis-pen-session"

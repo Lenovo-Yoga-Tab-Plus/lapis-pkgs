@@ -1,0 +1,13 @@
+[Unit]
+Description=Keep the screen on while Waydroid is running
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-waydroid-awake
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

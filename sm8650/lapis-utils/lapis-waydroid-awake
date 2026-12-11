@@ -1,0 +1,21 @@
+#!/bin/bash
+# A short press of the power button suspends the tablet. Waydroid then
+# stops Android, the Wi-Fi DNS disappears, and a game such as PUBG comes
+# back with no network. Hold the screen on while the container runs.
+set -u
+
+container_up() {
+    pgrep -x lxc-start >/dev/null
+}
+
+while true; do
+    if container_up; then
+        systemd-inhibit \
+            --what=sleep:idle:handle-power-key:handle-suspend-key \
+            --who=Waydroid \
+            --why="Waydroid is open" \
+            --mode=block \
+            bash -c 'while pgrep -x lxc-start >/dev/null; do sleep 3; done'
+    fi
+    sleep 2
+done
