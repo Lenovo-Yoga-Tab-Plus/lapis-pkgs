@@ -3,8 +3,10 @@
  * the panel for a small change in light. Drop only that call. The Settings
  * switch stays, and lapis-autobright follows it with the Android curve.
  *
- * A dropped call still has to satisfy GLib: the sync path must set *error
- * when it returns NULL, and the async path must complete the callback.
+ * SetAutoBrightnessTarget has no return value. The sync path answers
+ * with the empty tuple a real reply would carry; the async path still
+ * completes with an error (see complete_dropped), which costs one
+ * journal line per call from gsd-power.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -21,8 +23,11 @@ typedef unsigned (*quark_fn)(void);
 typedef void *(*error_new_fn)(unsigned domain, int code, const char *message);
 typedef void (*error_free_fn)(void *error);
 typedef void *(*task_new_fn)(void *source, void *cancellable,
-			     async_ready_fn callback, void *user_data);
+			     async_ready_fn callback, void *task_data,
+			     void (*task_data_destroy)(void *));
 typedef void (*task_return_error_fn)(void *task, void *error);
+typedef void *(*variant_new_tuple_fn)(void *const *children, unsigned long n_children);
+typedef void *(*variant_ref_sink_fn)(void *variant);
 typedef void (*object_unref_fn)(void *object);
 
 static int drop_auto_target(const char *method)
@@ -60,6 +65,25 @@ static void *dropped_error(void)
 	return error_new(quark(), 0, "SetAutoBrightnessTarget dropped");
 }
 
+/* The reply a real SetAutoBrightnessTarget call produces: (). */
+static void *empty_reply(void)
+{
+	static variant_new_tuple_fn new_tuple;
+	static variant_ref_sink_fn ref_sink;
+	void *variant;
+
+	if (!new_tuple)
+		new_tuple = dlsym(RTLD_DEFAULT, "g_variant_new_tuple");
+	if (!ref_sink)
+		ref_sink = dlsym(RTLD_DEFAULT, "g_variant_ref_sink");
+	if (!new_tuple || !ref_sink)
+		return NULL;
+	variant = new_tuple(NULL, 0);
+	if (!variant)
+		return NULL;
+	return ref_sink(variant);
+}
+
 static void free_error(void *error)
 {
 	static error_free_fn error_free;
@@ -72,6 +96,14 @@ static void free_error(void *error)
 		error_free(error);
 }
 
+/*
+ * The async path completes with an error, as it always has. Faking a
+ * successful reply here needs the exact GTask ownership GDBus expects
+ * (the finish function unrefs both the task and the reply variant);
+ * getting it wrong segfaults gsd-power. The error costs one journal
+ * line per call. The sync path below can fake success safely because
+ * it just returns the empty reply tuple directly.
+ */
 /* 1 when the callback was completed (or there was none). */
 static int complete_dropped(void *proxy, void *cancellable,
 			    async_ready_fn callback, void *user_data)
@@ -95,7 +127,7 @@ static int complete_dropped(void *proxy, void *cancellable,
 	err = dropped_error();
 	if (!err)
 		return 0;
-	task = task_new(proxy, cancellable, callback, user_data);
+	task = task_new(proxy, cancellable, callback, user_data, NULL);
 	if (!task) {
 		free_error(err);
 		return 0;
@@ -131,10 +163,16 @@ void *g_dbus_proxy_call_sync(void *proxy, const char *method, void *params,
 {
 	static proxy_call_sync_fn real;
 	void *err;
+	void *reply;
 
 	if (!real)
 		real = dlsym(RTLD_NEXT, "g_dbus_proxy_call_sync");
 	if (drop_auto_target(method)) {
+		reply = empty_reply();
+		if (reply) {
+			release_params(params);
+			return reply;
+		}
 		err = dropped_error();
 		if (!err)
 			return real(proxy, method, params, flags, timeout,
