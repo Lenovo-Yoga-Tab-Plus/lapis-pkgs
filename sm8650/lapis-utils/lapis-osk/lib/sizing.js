@@ -183,6 +183,9 @@ export function installSizingPatches(injectionManager, settings) {
         '_relayout',
         original => {
             return function () {
+                if (Main.sessionMode?.currentMode === 'unlock-dialog')
+                    return original.call(this);
+
                 const monitor = Main.layoutManager.keyboardMonitor;
                 const compact = settings.get_boolean('compact-height');
                 if (!monitor || !compact) {
@@ -257,6 +260,8 @@ export function installSizingPatches(injectionManager, settings) {
         '_setActiveLevel',
         original => {
             return function (activeLevel) {
+                if (Main.sessionMode?.currentMode === 'unlock-dialog')
+                    return original.call(this, activeLevel);
                 if (this._touchupDead)
                     return undefined;
                 try {
@@ -286,6 +291,8 @@ export function installSizingPatches(injectionManager, settings) {
         original => {
             return function (...args) {
                 const result = original.apply(this, args);
+                if (Main.sessionMode?.currentMode === 'unlock-dialog')
+                    return result;
                 applyStyle(this);
                 applyFillWidth(this);
                 return result;

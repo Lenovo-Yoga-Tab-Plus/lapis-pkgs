@@ -7,6 +7,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/keyboard.js';
 import {InjectionManager} from 'resource:///org/gnome/shell/extensions/extension.js';
 
@@ -266,6 +267,15 @@ export function installLayoutPatches(injectionManager) {
             // Stock never forgets destroyed modifier keys across rebuilds.
             this._modifiers?.clear();
             this._modifierKeys = new Map();
+
+            // The lock screen only needs the stock keyboard. Building the
+            // full PC layout there is what makes the shield heavy after wake.
+            if (Main.sessionMode?.currentMode === 'unlock-dialog') {
+                this._lapisCaps = false;
+                this._modifiers?.clear();
+                this._modifierKeys = new Map();
+                return original.call(this, groupName, purpose);
+            }
 
             const {InputContentPurpose: P} = Clutter;
             let model = null;

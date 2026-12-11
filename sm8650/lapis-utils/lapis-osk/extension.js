@@ -38,10 +38,16 @@ export default class LapisOskExtension extends Extension {
         // Rebuild the live keyboard so layout and theme apply immediately.
         this._rebuildLiveKeyboard();
 
+        this._sessionId = Main.sessionMode.connect('updated', () => this._onSessionMode());
+
         console.debug('lapis-osk: enabled');
     }
 
     disable() {
+        if (this._sessionId) {
+            Main.sessionMode.disconnect(this._sessionId);
+            this._sessionId = 0;
+        }
         this._settings?.disconnectObject(this);
 
         for (const c of this._cleanups ?? []) {
@@ -118,10 +124,26 @@ export default class LapisOskExtension extends Extension {
         }
     }
 
+    _onSessionMode() {
+        this._rebuildLiveKeyboard();
+    }
+
     _rebuildLiveKeyboard() {
         const kb = Main.keyboard?._keyboard;
         if (!kb)
             return;
+        const locked = Main.sessionMode?.currentMode === 'unlock-dialog';
+        if (locked) {
+            kb._lapisCaps = false;
+            for (const cls of [
+                'lapis-osk',
+                'lapis-osk-light',
+                'lapis-one-handed-left',
+                'lapis-one-handed-right',
+                'lapis-layout-full',
+            ])
+                kb.remove_style_class_name(cls);
+        }
         try {
             kb._updateKeys?.();
             kb._relayout?.();

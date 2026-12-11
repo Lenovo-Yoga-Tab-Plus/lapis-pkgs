@@ -189,6 +189,8 @@ export class LapisToolbar {
         if (!this._settingsBtn)
             return;
         const locked = Main.sessionMode?.currentMode === 'unlock-dialog';
+        if (this._actor)
+            this._actor.visible = !locked && this._settings.get_boolean('enable-toolbar');
         this._settingsBtn.visible = !locked;
     }
 
