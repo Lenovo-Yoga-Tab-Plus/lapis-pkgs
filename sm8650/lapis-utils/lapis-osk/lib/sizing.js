@@ -419,9 +419,10 @@ export function installSizingPatches(injectionManager, settings) {
         const kb = km?._keyboard;
         if (kb && !kb._currentPage)
             kb._updateKeys?.();
-        if (seatTouchMode() && kb && !kb._keyboardVisible &&
-            (Main.inputMethod?.currentFocus || textFocused()))
-            kb.open(true);
+        // Do not open the keyboard just because the extension loaded:
+        // with a text widget focused at login that popped the OSK up
+        // unprompted on every login. holdKeyboard still opens it when
+        // focus actually moves to a text field during the session.
     } catch (e) {
         console.warn(`lapis-osk: keep-alive: ${e}`);
     }
