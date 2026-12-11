@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=6
+pkgrel=7
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -25,7 +25,7 @@ source=(
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
-  '007c2bf9f4614cc0e374b0a2a9018e98613ac211d123055b65951b4fb4db7973'
+  'f282f7e4269670e26e7ff1783632a88daea92c4ed1a824e6c6a612feb3683538'
 )
 
 prepare() {
