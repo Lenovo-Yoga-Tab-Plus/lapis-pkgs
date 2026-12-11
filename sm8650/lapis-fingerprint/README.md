@@ -10,7 +10,9 @@ GNOME (`fprintd` / GDM) unlock for the Lenovo Yoga Tab Plus (TB520FU, `lapis`).
   resident `keymaster64` TA.
 - **`lapis-qtee.service`:** Runs `qtee_supplicant` providing RPMB
   (`/dev/bsg/*`) and GPFS/FS secure-storage listeners
-  (`/var/lib/qtee_supplicant/vendor/tzstorage`).
+  (`/var/lib/qtee_supplicant/vendor/tzstorage`). `librpmbservice` retries
+  an RPMB read when the UFS device reports a unit attention.
+  `rpmb-unit-attention.patch` is that change.
 - **Enrollment & Authentication:**
   - Initializes the TA (`set_hmac_key` `2/0x6d`, `1000`, `1001`, series-46
     ASP/palm models via `1113`, `1005`, `1014` `set_active_group`).
