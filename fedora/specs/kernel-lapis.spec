@@ -1,4 +1,4 @@
-%global lapis_rel 1
+%global lapis_rel 2
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -11,7 +11,10 @@ URL:            https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar
 Source0:        https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar.gz
 ExclusiveArch:  aarch64
 
-Provides:       kernel = %{version}-%{release}
+# Do not Provides: kernel. DNF treats that provide as installonly and
+# keeps the previous kernel-lapis installed. This image has one
+# /boot/Image, so the old modules pin blocks the upgrade and offline
+# updates reboot without changing the kernel.
 Requires:       kernel-lapis-modules = %{version}-%{release}
 Requires:       coreutils
 Requires:       dracut
@@ -60,7 +63,6 @@ Kernel modules for the Lenovo Yoga Tab Plus kernel.
 Summary:        Headers for building modules against the TB520FU kernel
 Requires:       kernel-lapis-modules = %{version}-%{release}
 Requires:       dwarves
-Provides:       kernel-devel = %{version}-%{release}
 AutoReqProv:    no
 
 %description devel
