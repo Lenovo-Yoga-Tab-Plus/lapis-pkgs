@@ -54,3 +54,39 @@ sudo install -m644 config/optional/90-lapis-double-tap-wake.rules /etc/udev/rule
 
 Remove that rule to restore the default on future boots. To disable wake
 immediately as well, write `disabled` as above with the screen on.
+
+## TB520FU thermal policy
+
+Lenovo's vendor init service starts thermal-engine-v2. The stock kernel's
+125 °C passive placeholders on quiet-therm do not describe the operating
+limits. The vendor thermal_user_case.conf maps case 0 to
+thermal-engine_cpu_0.conf and thermal-engine_gpu_0.conf. Both sample
+quiet-therm, with a 2 °C gap between each set point and its clear point.
+The CPU sampling period is 1 second and the GPU period is 2 seconds.
+
+| quiet-therm | A720 policies 2 and 5 (MHz) | X4 policy 7 (MHz) | GPU (MHz) |
+| --- | ---: | ---: | ---: |
+| 40 °C | 2630.4 | 2688 | — |
+| 42 °C | 2323.2 | 2246.4 | — |
+| 44 °C | 1920 | 1824 | 834 |
+| 46 °C | 1612.8 | 1478.4 | 720 |
+| 48 °C | 1190.4 | 1017.6 | 629 |
+| 50 °C | 1190.4 | 1017.6 | 500 |
+
+Linux uses these values as cooling range endpoints. The step_wise governor
+adjusts states with temperature trends and polls every 250 ms during
+passive cooling. Expect different timing from Android. To audit CPU state
+indices, count down from the highest entry in each policy's stats/time_in_state,
+including disabled boost entries. On the tested tablet policy 7 includes
+3302400 kHz at state 0. State 7 selects 2688000 kHz.
+
+Case 200 starts CPU mitigation at 42 °C on quiet-therm. Cases 100, 300
+and 700 use 60 and 62 °C on USER_BACK_TEMP for the CPU. Only case 700
+also switches GPU control to that sensor. Lenovo's model takes the larger
+of the left and right back estimates computed from multiple sensors.
+Those set points cannot be transferred to the raw quiet thermistor.
+The case table alone does not establish which case a game selects.
+
+The Linux Waydroid helper uses the first CPU trip and clear point to
+release and rearm its optional performance-profile GPU floor. This is a
+local frame-pacing policy independent of the kernel's cooling devices.
