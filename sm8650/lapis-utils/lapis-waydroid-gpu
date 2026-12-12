@@ -1,30 +1,75 @@
 #!/bin/bash
-# While the Waydroid container runs, hold the GPU devfreq floor at
-# 770 MHz. At the stock 500 MHz floor the governor drops the clock
-# between bursts and ramps back late, which showed up as scattered
-# 17-25 ms frames in PUBG (4.1% of intervals over budget in lobby
-# torture, 1.4% with the floor at 770 MHz). Restores 500 MHz when
-# the container stops so desktop idle draw is unchanged.
+# A 770 MHz floor reduced frame misses in the PUBG lobby. Reserve it for
+# cool, running Waydroid sessions on the 500 MHz performance profile.
 set -u
 
-DEV=/sys/class/devfreq/3d00000.gpu/min_freq
-[ -w "$DEV" ] || exit 0
+gpu=/sys/class/devfreq/3d00000.gpu
+thermal=/sys/class/thermal
+profile=/etc/tuned/active_profile
+boosted=0
+cool=0
+zone=
 
-set_floor() {
-    local want=$1 cur
-    cur=$(cat "$DEV" 2>/dev/null) || return 0
-    if [ "$cur" != "$want" ]; then
-        echo "$want" > "$DEV" 2>/dev/null || true
+release_floor() {
+    (( boosted )) || return 0
+    local floor cap
+    read -r floor < "$gpu/min_freq" || return 1
+    read -r cap < "$gpu/max_freq" || return 1
+    # devfreq reports the effective minimum, possibly clipped by cooling.
+    # Leave independent TuneD changes alone.
+    if [[ $floor == 770000000 ]] || (( floor == cap && cap < 770000000 )); then
+        echo 500000000 > "$gpu/min_freq" || return 1
+    fi
+    boosted=0
+}
+
+can_boost() {
+    local path temp cap
+    if [[ -z $zone || $(<"$zone/type") != quiet-therm ]]; then
+        zone=
+        cool=0
+        for path in "$thermal"/thermal_zone*; do
+            [[ -r $path/type && $(<"$path/type") == quiet-therm ]] || continue
+            zone=$path
+            break
+        done
+    fi
+    if [[ -z $zone || $(<"$zone/mode") != enabled ]] ||
+       ! read -r temp < "$zone/temp" || [[ ! $temp =~ ^[0-9]+$ ]]; then
+        cool=0
+        return 1
+    fi
+    # Use the first case-0 CPU trip and clear point for boost hysteresis.
+    if (( temp >= 40000 )); then cool=0
+    elif (( temp < 38000 )); then cool=1
+    fi
+    (( cool )) || return 1
+    read -r cap < "$gpu/max_freq" && (( cap >= 770000000 )) || return 1
+    [[ -r $profile && $(<"$profile") == lapis-performance ]] || return 1
+    [[ $(timeout 1 lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH 2>/dev/null) == RUNNING ]]
+}
+
+update_floor() {
+    local floor
+    if ! can_boost; then
+        release_floor
+        return
+    fi
+    read -r floor < "$gpu/min_freq" || return 1
+    if [[ $floor == 500000000 ]]; then
+        boosted=1
+        echo 770000000 > "$gpu/min_freq"
+    elif [[ $floor != 770000000 ]]; then
+        boosted=0
     fi
 }
 
-trap 'set_floor 500000000; exit 0' TERM INT
-
-while true; do
-    if pgrep -x lxc-start >/dev/null; then
-        set_floor 770000000
-    else
-        set_floor 500000000
-    fi
-    sleep 2
-done
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    [[ -w $gpu/min_freq ]] || exit 0
+    trap release_floor EXIT
+    trap 'exit 0' TERM INT
+    while true; do
+        update_floor
+        sleep 2
+    done
+fi
