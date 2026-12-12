@@ -9,3 +9,37 @@ The config is `arch/arm64/configs/lapis_defconfig`, with `LOCALVERSION` set to `
 ```bash
 makepkg -s
 ```
+
+## Experimental double-tap wake
+
+Arch release 11 and Fedora release 12 of the 7.4-rc6 packages include the
+NT36532E gesture driver. It starts **disabled**. When enabled, the panel
+retains power for touch scanning while the backlight is off. Standby drain,
+folio behavior and physical wake still need measurements on each panel variant.
+Other touch IRQs may wake the SoC before the driver can filter the packet.
+
+For a supervised test, leave the folio open, keep the power button accessible
+and start with the screen on. In a terminal on the tablet, run
+
+```bash
+touchdev=/sys/bus/spi/devices/spi0.0
+cat "$touchdev/gesture_stats" "$touchdev/power/wakeup"
+echo enabled | sudo tee "$touchdev/power/wakeup"
+```
+
+Blank the screen first. From another machine over SSH, check that
+`gesture_stats` reports `armed=1`. Double-tap the screen. Verify that the
+display lights up, `double_taps` increases, `armed` returns to zero, and
+touch and pen still work. Repeat from suspend, then compare against a single
+tap and a power-button wake. A system resume alone does not prove a double tap
+was recognized. Check `touch_stats` for new SPI or firmware startup errors.
+
+With the screen back on, restore normal sleep before testing battery drain.
+
+```bash
+echo disabled | sudo tee "$touchdev/power/wakeup"
+```
+
+The setting lasts until driver reload or reboot. If the gesture counter is
+missing, the loaded driver lacks this feature. Install the matching kernel
+and modules together.
