@@ -1,18 +1,19 @@
 Name:           lapis-dracut
 Version:        1.0
-Release:        9%{?dist}
+Release:        10%{?dist}
 Summary:        Dracut modules for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 BuildArch:      noarch
 
 Requires:       dracut
+Requires:       systemd
+Requires:       lapis-grub-config >= 1.0-12
 Requires:       lenovo-lapis-firmware
 
 %description
-Dracut configuration for the Lenovo Yoga Tab Plus (TB520FU). The panel
-firmware is copied into the initramfs. The rest of the drivers stay out
-of it because they are built into the kernel.
+Dracut configuration for the Lenovo Yoga Tab Plus (TB520FU). The initramfs
+includes DSP, GPU and video firmware for built-in drivers.
 
 %prep
 
@@ -34,9 +35,6 @@ install -Dm644 %{lapis_sourcedir}/71-lapis-plymouth.rules \
 if [ -e /usr/local/bin/lapis-refresh-initramfs ] && \
    [ ! -L /usr/local/bin/lapis-refresh-initramfs ]; then
     rm -f /usr/local/bin/lapis-refresh-initramfs
-fi
-if [ -x /usr/bin/lapis-refresh-initramfs ]; then
-    /usr/bin/lapis-refresh-initramfs >/dev/null 2>&1 || :
 fi
 
 %files

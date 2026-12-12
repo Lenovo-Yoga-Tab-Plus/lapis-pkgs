@@ -1,17 +1,14 @@
-refresh_initramfs() {
+remove_legacy_helper() {
   if [ -e /usr/local/bin/lapis-refresh-initramfs ] && \
      [ ! -L /usr/local/bin/lapis-refresh-initramfs ]; then
     rm -f /usr/local/bin/lapis-refresh-initramfs
   fi
-  if [ -x /usr/bin/lapis-refresh-initramfs ]; then
-    /usr/bin/lapis-refresh-initramfs >/dev/null 2>&1 || true
-  fi
 }
 
 post_install() {
-  refresh_initramfs
+  remove_legacy_helper
 }
 
 post_upgrade() {
-  refresh_initramfs
+  remove_legacy_helper
 }

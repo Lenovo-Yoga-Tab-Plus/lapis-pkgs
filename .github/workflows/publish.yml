@@ -14,7 +14,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify kernel inputs and boot upgrades
+        run: |
+          bash tests/kernel-inputs.sh
+          bash tests/boot-update.sh
+
   pacman:
+    needs: verify
     name: Build pacman packages
     runs-on: ubuntu-24.04-arm
     steps:
@@ -104,6 +114,7 @@ jobs:
           retention-days: 1
 
   fedora:
+    needs: verify
     name: Build Fedora packages
     runs-on: ubuntu-24.04-arm
     steps:

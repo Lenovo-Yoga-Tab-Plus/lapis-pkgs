@@ -1,98 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-log() {
-    printf 'lapis-refresh-initramfs: %s\n' "$*" >&2
-}
-
-is_fedora() {
-    [ -f /etc/os-release ] && grep -qE '^(ID=fedora|ID_LIKE=.*fedora)' /etc/os-release
-}
-
-ensure_tmpdir() {
-    local tmpdir="${TMPDIR:-/tmp}"
-
-    mkdir -p /tmp /var/tmp
-    chmod 1777 /tmp /var/tmp 2>/dev/null || true
-
-    if [ ! -d "$tmpdir" ] || [ ! -w "$tmpdir" ]; then
-        tmpdir=/tmp
-    fi
-
-    export TMPDIR="$tmpdir"
-}
-
-find_lapis_kernel() {
-    local release_file=/usr/share/kernel/lenovo-lapis/kernel.release
-
-    if [ -f "$release_file" ]; then
-        tr -d '\n' < "$release_file"
-        return 0
-    fi
-
-    shopt -s nullglob
-    local lapis_modules=(/usr/lib/modules/*lapis*)
-    shopt -u nullglob
-    if [ "${#lapis_modules[@]}" -eq 0 ]; then
-        return 1
-    fi
-
-    basename "$(printf '%s\n' "${lapis_modules[@]}" | xargs -r ls -1dt | head -n1)"
-}
-
-publish_boot_copies() {
-    local kernver="$1"
-    local initramfs="$2"
-
-    if [ ! -d /boot ]; then
-        return 0
-    fi
-
-    cp -f "$initramfs" "/boot/initramfs-${kernver}.img"
-    if is_fedora; then
-        # linuxboot is shared with EndeavourOS. /boot/initramfs.img is the
-        # EOS image; Fedora GRUB loads initramfs-linux-lapis.img.
-        cp -f "$initramfs" /boot/initramfs-linux-lapis.img
-        log "published /boot/initramfs-linux-lapis.img"
-    else
-        cp -f "$initramfs" /boot/initramfs.img
-        log "published /boot/initramfs.img"
-    fi
-}
-
-main() {
-    local kernver=
-    local module_dir=
-    local initramfs=
-
-    ensure_tmpdir
-
-    if ! kernver="$(find_lapis_kernel)"; then
-        log "no installed lapis kernel found; skipping dracut rebuild"
-        return 0
-    fi
-
-    module_dir="/usr/lib/modules/$kernver"
-    initramfs="$module_dir/initramfs-$kernver.img"
-
-    if [ ! -d "$module_dir" ]; then
-        log "missing module directory: $module_dir"
-        return 0
-    fi
-
-    log "building initramfs for $kernver"
-    dracut --force --no-hostonly --no-kernel --add plymouth \
-        --omit "firmware kernel-modules kernel-modules-extra kernel-network-modules bluetooth crypt systemd-cryptsetup dm lvm mdraid multipath nfs nbd iscsi fcoe fips cifs qemu qemu-net hwdb resume qcom-adsp devicetree-firmware" \
-        --kver "$kernver" "$initramfs"
-
-    publish_boot_copies "$kernver" "$initramfs"
-
-    if [ -x /usr/bin/lapis-refresh-grub-config ]; then
-        log "refreshing GRUB menu"
-        LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/bin/lapis-refresh-grub-config
-    else
-        log "GRUB refresh helper not installed; skipping"
-    fi
-}
-
-main "$@"
+# The image builders explicitly assemble their own /boot after package install.
+if systemd-detect-virt --chroot && [[ ! -e /etc/systemd/system-generators/lapis-boot-mount ]]; then
+    exit 0
+fi
+kernver=$(cat /usr/share/kernel/lenovo-lapis/kernel.release)
+[[ $kernver == *lapis* && $kernver != */* && -d /usr/lib/modules/$kernver ]] ||
+    { echo "Missing lapis modules for $kernver" >&2; exit 1; }
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+# 10-lapis.conf supplies the firmware module and common omit list.
+dracut --force --no-hostonly --no-kernel --add plymouth --kver "$kernver" "$tmp/initramfs.img"
+[[ -s $tmp/initramfs.img ]] || { echo "Empty dracut output" >&2; exit 1; }
+/usr/bin/lapis-refresh-grub-config --publish "$tmp/initramfs.img"

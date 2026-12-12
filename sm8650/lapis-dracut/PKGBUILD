@@ -1,10 +1,10 @@
 pkgname=lapis-dracut
 pkgver=1.0
-pkgrel=8
+pkgrel=9
 pkgdesc='Dracut modules for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')
-depends=('lenovo-lapis-firmware' 'dracut')
+depends=('systemd' 'lapis-grub-config>=1.0-12' 'lenovo-lapis-firmware' 'dracut')
 install='lapis-dracut.install'
 source=(
   'module-setup.sh'

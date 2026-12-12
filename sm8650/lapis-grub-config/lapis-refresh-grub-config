@@ -1,335 +1,206 @@
 #!/usr/bin/env bash
-# Rewrite the Yoga Tab Plus GRUB menu from the kernel on /boot.
-# Every run writes the menu again. A kernel install calls this from the
-# package transaction, and so does lapis-refresh-initramfs.
+# Publish a complete boot set, then switch GRUB. Image builders stage separately.
 set -euo pipefail
-
-BOOT_DIR=/boot
-GRUB_CFG="$BOOT_DIR/grub2/grub.cfg"
-DTB_DIR=dtbs/qcom
-KERNEL_REL=Image
-tmp_cfg=
-
-cleanup_tmp() {
-    if [ -n "$tmp_cfg" ]; then
-        rm -f "$tmp_cfg"
-        tmp_cfg=
-    fi
+boot=/boot
+cfg=$boot/grub2/grub.cfg
+source_dir=/usr/share/kernel/lenovo-lapis/boot
+dtb=sm8650-lenovo-tb520fu
+stage=
+unpublished=
+tmp=
+esp=
+fail() { echo "lapis-grub-config: $*" >&2; exit 1; }
+cleanup() {
+    if [[ -n $unpublished ]]; then rm -rf -- "$unpublished"; fi
+    if [[ -n $tmp ]]; then rm -f -- "$tmp"; fi
+    if [[ -n $stage ]]; then rm -rf -- "$stage"; fi
 }
-trap cleanup_tmp EXIT
+trap cleanup EXIT
 
-log() {
-    printf 'lapis-grub-config: %s\n' "$*" >&2
-}
+case ${1:-} in
+    --transaction)
+        # Installing just the menu helper has no staged kernel to publish.
+        [[ -d $source_dir ]] || exit 0
+        exec /usr/bin/lapis-refresh-initramfs ;;
+    --preserve|--publish) ;;
+    '') exec /usr/bin/lapis-refresh-initramfs ;;
+    *) fail "unknown action $1" ;;
+esac
 
-is_fedora_family() {
-    [ -f /etc/os-release ] && grep -qE '^(ID=fedora|ID_LIKE=.*fedora)' /etc/os-release
-}
-
-is_fedora() {
-    [ -f /etc/os-release ] && grep -q '^ID=fedora$' /etc/os-release
-}
-
-root_spec() {
-    local source label uuid
-    source="$(findmnt -n -o SOURCE / 2>/dev/null || true)"
-    if [ -n "$source" ]; then
-        label="$(lsblk -n -o LABEL "$source" 2>/dev/null | head -n1 || true)"
-        if [ -n "$label" ]; then
-            printf 'LABEL=%s' "$label"
-            return 0
-        fi
-    fi
-    uuid="$(findmnt -n -o UUID / 2>/dev/null || true)"
-    if [ -n "$uuid" ]; then
-        printf 'UUID=%s' "$uuid"
-        return 0
-    fi
-    if is_fedora_family; then
-        printf 'LABEL=fedora-lapis'
-    else
-        printf 'LABEL=eos-lapis'
-    fi
-}
-
-read_cmdline() {
-    local file="$1"
-    tr '\n' ' ' < "$file" | sed -e 's/[[:space:]]\+/ /g' -e 's/^ //' -e 's/ $//'
-}
-
-boot_label() {
-    local label
-    label="$(findmnt -n -o LABEL "$BOOT_DIR" 2>/dev/null | head -n1 || true)"
-    printf '%s' "${label:-linuxboot}"
-}
-
-# Menu entries that boot a saved Image.N stay as they are. Regenerating
-# them would drop the #19 recovery kernel or point Image.18 at the wrong DTB.
-recovery_entries() {
-    local cfg="$1"
-    [ -f "$cfg" ] || return 0
-    awk '
-        function flush() {
-            if (keep && block != "")
-                printf "%s\n", block
-            block = ""
-            keep = 0
-            inentry = 0
-        }
-        /^menuentry[ \t]/ {
-            flush()
-            inentry = 1
-            block = $0
-            next
-        }
-        inentry {
-            block = block "\n" $0
-            if ($1 == "linux" && $2 != "/Image")
-                keep = 1
-            if ($0 ~ /^}/)
-                flush()
-            next
-        }
-        END { flush() }
-    ' "$cfg"
-}
-
-publish_cfg() {
-    local src="$1"
-    local dest
-
-    install -Dm644 "$src" "$GRUB_CFG"
-    log "wrote $GRUB_CFG"
-
-    # EndeavourOS keeps a full menu on the ESP. Fedora's shim file is only
-    # a configfile stub, so leave that stub alone and update an ESP menu
-    # only when it already has entries.
-    shopt -s nullglob
-    for dest in /boot/efi/EFI/*/grub.cfg; do
-        [ -f "$dest" ] || continue
-        if is_fedora_family && ! grep -q 'menuentry' "$dest"; then
-            continue
-        fi
-        install -Dm644 "$src" "$dest"
-        log "wrote $dest"
-    done
-    shopt -u nullglob
-}
-
-write_fedora_menu() {
-    local label cmdline initramfs_rel timeout recovery
-    local dtb title dtb_rel
-    local -a dtbs
-
-    if ! mountpoint -q "$BOOT_DIR" && [ ! -f "$GRUB_CFG" ]; then
-        log "$BOOT_DIR is not mounted; skipping GRUB refresh"
-        exit 0
-    fi
-    if [ ! -f "$BOOT_DIR/$KERNEL_REL" ]; then
-        log "missing $BOOT_DIR/$KERNEL_REL"
-        exit 1
-    fi
-
-    label="$(boot_label)"
-    if [ -f "$BOOT_DIR/initramfs-linux-lapis.img" ] || is_fedora; then
-        initramfs_rel=initramfs-linux-lapis.img
-    else
-        initramfs_rel=initramfs.img
-    fi
-    if [ -n "${LAPIS_INITRAMFS_SOURCE:-}" ] && [ -f "${LAPIS_INITRAMFS_SOURCE}" ]; then
-        if [ "$(realpath -m "$LAPIS_INITRAMFS_SOURCE")" != "$(realpath -m "$BOOT_DIR/$initramfs_rel")" ]; then
-            cp -f "$LAPIS_INITRAMFS_SOURCE" "$BOOT_DIR/$initramfs_rel"
-        fi
-    fi
-    if [ ! -f "$BOOT_DIR/$initramfs_rel" ]; then
-        log "missing $BOOT_DIR/$initramfs_rel"
-        exit 1
-    fi
-
-    dtbs=()
-    for dtb in sm8650-lenovo-tb520fu sm8650-lenovo-tb520fu-simplefb sm8650-lenovo-tb520fu-kms; do
-        if [ -f "$BOOT_DIR/$DTB_DIR/$dtb.dtb" ]; then
-            dtbs+=("$dtb")
-        fi
-    done
-    if [ "${#dtbs[@]}" -eq 0 ]; then
-        log "missing $BOOT_DIR/$DTB_DIR/sm8650-lenovo-tb520fu.dtb"
-        exit 1
-    fi
-
-    if [ -f /etc/cmdline ]; then
-        cmdline="$(read_cmdline /etc/cmdline)"
-    elif [ -f "$BOOT_DIR/cmdline.txt" ]; then
-        cmdline="$(read_cmdline "$BOOT_DIR/cmdline.txt")"
-    else
-        cmdline="root=$(root_spec) rw rootwait boot=LABEL=${label} console=tty0 quiet splash plymouth.force-scale=2 mem_sleep_default=s2idle qcom_scm.drop_uefi_rpmb_listener=1"
-    fi
-    cmdline="${cmdline//plymouth.force-scale=1/plymouth.force-scale=2}"
-    if ! printf '%s\n' "$cmdline" | grep -q 'plymouth.force-scale='; then
-        cmdline="$cmdline plymouth.force-scale=2"
-    fi
-    if ! printf '%s\n' "$cmdline" | grep -q 'qcom_scm\.drop_uefi_rpmb_listener='; then
-        cmdline="$cmdline qcom_scm.drop_uefi_rpmb_listener=1"
-    fi
-    # /boot's label is the one GRUB searches. A stale /etc/cmdline can
-    # still say boot=LABEL=boot from an older layout.
-    if printf '%s\n' "$cmdline" | grep -q 'boot='; then
-        cmdline="$(printf '%s\n' "$cmdline" | sed "s/boot=[^ ]*/boot=LABEL=${label}/")"
-    else
-        cmdline="$(printf '%s\n' "$cmdline" | sed "s/rootwait/rootwait boot=LABEL=${label}/")"
-    fi
-
-    timeout=15
-    if ! is_fedora && [ -f "$GRUB_CFG" ]; then
-        timeout="$(sed -n 's/^set timeout=\([0-9][0-9]*\).*/\1/p' "$GRUB_CFG" | head -n1)"
-        timeout="${timeout:-15}"
-    fi
-
-    recovery="$(recovery_entries "$GRUB_CFG" || true)"
-    tmp_cfg="$(mktemp)"
-
-    {
-        printf 'set default=0\n'
-        printf 'set timeout=%s\n\n' "$timeout"
-        printf 'insmod part_gpt\n'
-        printf 'insmod ext2\n'
-        printf 'insmod gzio\n\n'
-        printf 'search --no-floppy --label %s --set=root\n\n' "$label"
-
-        for dtb in "${dtbs[@]}"; do
-            case "$dtb" in
-                sm8650-lenovo-tb520fu) title="NT36532" ;;
-                sm8650-lenovo-tb520fu-simplefb) title="SimpleFB" ;;
-                sm8650-lenovo-tb520fu-kms) title="KMS" ;;
-                *) title="$dtb" ;;
-            esac
-            dtb_rel="$DTB_DIR/$dtb.dtb"
-            printf 'menuentry "Fedora (Yoga Tab Plus) - %s" {\n' "$title"
-            printf '    search --no-floppy --label %s --set=root\n' "$label"
-            printf '    linux /%s %s\n' "$KERNEL_REL" "$cmdline"
-            printf '    initrd /%s\n' "$initramfs_rel"
-            printf '    devicetree /%s\n' "$dtb_rel"
-            printf '}\n\n'
-        done
-
-        if is_fedora; then
-            printf 'menuentry "Fedora (userdata fallback)" {\n'
-            printf '    search --no-floppy --label %s --set=root\n' "$label"
-            printf '    linux /%s %s\n' "$KERNEL_REL" "$(printf '%s\n' "$cmdline" | sed 's/root=[^ ]*/root=LABEL=fedora-old/')"
-            printf '    initrd /%s\n' "$initramfs_rel"
-            printf '    devicetree /%s/sm8650-lenovo-tb520fu.dtb\n' "$DTB_DIR"
-            printf '}\n\n'
-        fi
-
-        if [ -n "$recovery" ]; then
-            printf '%s\n' "$recovery"
-        fi
-    } > "$tmp_cfg"
-
-    publish_cfg "$tmp_cfg"
-}
-
-write_eos_menu() {
-    local INITRAMFS_REL=initramfs.img
-    local DTB_REL=$DTB_DIR/sm8650-lenovo-tb520fu.dtb
-    local cmdline initramfs_source previous candidate
-
-    if ! mountpoint -q "$BOOT_DIR"; then
-        log "$BOOT_DIR is not a separate mount; refusing to write GRUB config"
-        exit 0
-    fi
-    if [ ! -f "$BOOT_DIR/$KERNEL_REL" ]; then
-        log "missing $BOOT_DIR/$KERNEL_REL"
-        exit 1
-    fi
-    if [ ! -f "$BOOT_DIR/$DTB_REL" ]; then
-        log "missing $BOOT_DIR/$DTB_REL"
-        exit 1
-    fi
-
-    initramfs_source=
-    if [ -n "${LAPIS_INITRAMFS_SOURCE:-}" ] && [ -f "${LAPIS_INITRAMFS_SOURCE}" ]; then
-        initramfs_source="${LAPIS_INITRAMFS_SOURCE}"
-    elif [ -f "$BOOT_DIR/$INITRAMFS_REL" ]; then
-        initramfs_source="$BOOT_DIR/$INITRAMFS_REL"
-    else
-        shopt -s nullglob
-        local initramfs_candidates=(/usr/lib/modules/*/initramfs-*.img)
-        shopt -u nullglob
-        if [ "${#initramfs_candidates[@]}" -gt 0 ]; then
-            initramfs_source="$(printf '%s\n' "${initramfs_candidates[@]}" | xargs -r ls -1t | head -n1)"
-        fi
-    fi
-    if [ -z "$initramfs_source" ]; then
-        log "no initramfs image found"
-        exit 1
-    fi
-    if [ "$(realpath -m "$initramfs_source")" != "$(realpath -m "$BOOT_DIR/$INITRAMFS_REL")" ]; then
-        cp -f "$initramfs_source" "$BOOT_DIR/$INITRAMFS_REL"
-    fi
-
-    cmdline=
-    if [ -f /etc/cmdline ]; then
-        cmdline="$(read_cmdline /etc/cmdline)"
-    elif [ -f "$BOOT_DIR/cmdline.txt" ]; then
-        cmdline="$(read_cmdline "$BOOT_DIR/cmdline.txt")"
-    fi
-    if [ -z "$cmdline" ]; then
-        cmdline="root=$(root_spec) rw rootwait console=tty0 quiet splash plymouth.force-scale=2 mem_sleep_default=s2idle qcom_scm.drop_uefi_rpmb_listener=1"
-    elif ! printf '%s\n' "$cmdline" | grep -q 'qcom_scm\.drop_uefi_rpmb_listener='; then
-        cmdline="$cmdline qcom_scm.drop_uefi_rpmb_listener=1"
-    fi
-
-    previous=
-    for candidate in "$BOOT_DIR"/Image.*; do
-        [ -f "$candidate" ] || continue
-        case "$candidate" in
-            *.txt|*.small|*/Image.booted) continue ;;
-        esac
-        if [ "$(stat -c '%s' "$candidate")" -lt 8000000 ]; then
-            continue
-        fi
-        if [ "$(sha256sum < "$candidate" | awk '{print $1}')" = \
-             "$(sha256sum < "$BOOT_DIR/$KERNEL_REL" | awk '{print $1}')" ]; then
-            continue
-        fi
-        previous="${candidate#"$BOOT_DIR"/}"
-        break
-    done
-
-    tmp_cfg="$(mktemp)"
-    {
-        cat <<EOF
-search --no-floppy --set=root --label boot
-set timeout=10
-set timeout_style=menu
-set default=0
-
-menuentry 'EndeavourOS' {
-  search --no-floppy --set=root --label boot
-  linux /$KERNEL_REL $cmdline
-  devicetree /$DTB_REL
-  initrd /$INITRAMFS_REL
-}
-EOF
-        if [ -n "$previous" ]; then
-            cat <<EOF
-
-menuentry 'EndeavourOS (previous kernel)' {
-  search --no-floppy --set=root --label boot
-  linux /$previous $cmdline
-  devicetree /$DTB_REL
-  initrd /$INITRAMFS_REL
-}
-EOF
-        fi
-    } > "$tmp_cfg"
-
-    publish_cfg "$tmp_cfg"
-}
-
-if is_fedora_family; then
-    write_fedora_menu
+label=$(findmnt -n -o LABEL --mountpoint "$boot") || fail "mount /boot first"
+case $label in boot|linuxboot) ;; *) fail "unexpected /boot label: $label" ;; esac
+exec 9>"$boot/.lapis-update.lock"
+flock -x 9
+if grep -qE '^(ID=fedora|ID_LIKE=.*fedora)' /etc/os-release; then
+    family=fedora
+    title='Fedora (Yoga Tab Plus)'
+    initrd=initramfs-linux-lapis.img
+    root_label=fedora-lapis
 else
-    write_eos_menu
+    family=eos
+    title=EndeavourOS
+    initrd=initramfs.img
+    root_label=eos-lapis
+    # Fedora's ESP contains UUID-based stubs. Only EOS owns this full menu.
+    esp="$boot/efi/EFI/BOOT/grub.cfg"
+    [[ $(findmnt -n -o LABEL --mountpoint "$boot/efi") == EOSLAPIS ]] ||
+        fail "mount the EOSLAPIS ESP before upgrading"
+    [[ -f $esp ]] && grep -qE "^menuentry ['\"]EndeavourOS" "$esp" ||
+        fail "unrecognized ESP menu"
+fi
+
+base=lapis/$family
+mkdir -p "$boot/$base" "$boot/grub2"
+current=
+previous=
+if [[ -f $cfg ]]; then
+    current=$(sed -n 's/^# lapis-current-'"$family"' //p' "$cfg")
+    previous=$(sed -n 's/^# lapis-previous-'"$family"' //p' "$cfg")
+fi
+for id in "$current" "$previous"; do
+    [[ -z $id || $id =~ ^[0-9a-f]{64}$ ]] || fail "invalid boot set identifier"
+done
+
+if [[ $1 == --preserve ]]; then
+    # Before replacing a legacy package, pin its files by hard link on ext4.
+    if [[ -n $current ]]; then
+        (cd "$boot/$base/$current" && sha256sum --quiet -c SHA256SUMS)
+        if [[ -n $esp ]] && ! cmp -s "$cfg" "$esp"; then
+            fail "boot and ESP menus differ, refresh them before upgrading"
+        fi
+        exit 0
+    fi
+    source_dir=$boot
+    image=$boot/$initrd
+else
+    image=${2:?missing initramfs path}
+fi
+[[ -s $source_dir/Image && -s $source_dir/dtbs/qcom/$dtb.dtb && -s $image ]] ||
+    fail "incomplete kernel, DTB or initramfs"
+
+stage=$(mktemp -d "$boot/$base/.new.XXXXXXXX")
+chmod 755 "$stage"
+put() {
+    # Reuse unchanged files on the small single-boot volume.
+    if [[ -n $current && -f $boot/$base/$current/$2 ]] &&
+       cmp -s "$1" "$boot/$base/$current/$2"; then
+        ln -- "$boot/$base/$current/$2" "$stage/$2"
+    elif [[ $1 == "$boot/"* ]]; then
+        ln -- "$1" "$stage/$2"
+    else
+        install -m644 "$1" "$stage/$2"
+    fi
+}
+put "$source_dir/Image" Image
+put "$image" initramfs.img
+for file in "$source_dir/dtbs/qcom/$dtb"*.dtb; do
+    put "$file" "${file##*/}"
+done
+(cd "$stage" && sha256sum Image initramfs.img *.dtb > SHA256SUMS)
+id=$(sha256sum "$stage/SHA256SUMS")
+id=${id%% *}
+dest=$boot/$base/$id
+if [[ -d $dest ]]; then
+    cmp "$stage/SHA256SUMS" "$dest/SHA256SUMS"
+    (cd "$dest" && sha256sum --quiet -c SHA256SUMS)
+else
+    mv -T "$stage" "$dest"
+    stage=
+    unpublished=$dest
+fi
+if [[ $1 == --preserve ]]; then
+    # Until the first reboot there is no lapis_set on the running command line.
+    echo "$id" > "$boot/$base/legacy"
+fi
+if [[ $current != "$id" ]]; then
+    old=$previous
+    previous=$current
+else
+    old=
+fi
+# Keep the last booted set across repeated updates before a reboot.
+running=$(sed -nE "s/.* lapis_set=$family-([a-f0-9]{64})( |$).*/\\1/p" /proc/cmdline)
+if [[ -z $running && -f $boot/$base/legacy ]]; then
+    running=$(cat "$boot/$base/legacy")
+fi
+if [[ -n $running && $running != "$id" && $running == "$old" ]]; then
+    old=$previous
+    previous=$running
+fi
+
+cmdline="root=LABEL=$root_label rw rootwait console=tty0 quiet splash plymouth.force-scale=2 mem_sleep_default=s2idle"
+for file in /etc/cmdline "$boot/cmdline.txt"; do
+    if [[ -s $file ]]; then
+        cmdline=$(tr '\n' ' ' < "$file")
+        break
+    fi
+done
+cmdline=$(awk '{for(i=1;i<=NF;i++) if ($i !~ /^(boot|lapis_set)=/) printf "%s ",$i}' <<< "$cmdline")
+cmdline+="boot=LABEL=$label"
+[[ " $cmdline " == *" qcom_scm.drop_uefi_rpmb_listener="* ]] || cmdline+=" qcom_scm.drop_uefi_rpmb_listener=1"
+cmdline=${cmdline//plymouth.force-scale=1/plymouth.force-scale=2}
+
+entry() {
+    local set=$1 name=$2 tree=$3 args=$4 path=$base/$1
+    [[ -s $boot/$path/Image && -s $boot/$path/initramfs.img && -s $boot/$path/$tree.dtb ]] ||
+        fail "incomplete boot set $set"
+    cat <<EOF
+menuentry '$name' {
+  search --no-floppy --set=root --label $label
+  linux /$path/Image $args lapis_set=$family-$set
+  devicetree /$path/$tree.dtb
+  initrd /$path/initramfs.img
+}
+EOF
+}
+
+menu() {
+    echo "# lapis-current-$family $id"
+    if [[ -n $previous ]]; then echo "# lapis-previous-$family $previous"; fi
+    echo "search --no-floppy --set=root --label $label"
+    local timeout=15
+    if [[ -f $cfg ]]; then
+        timeout=$(sed -n 's/^set timeout=\([0-9][0-9]*\)$/\1/p' "$cfg")
+    fi
+    echo "set timeout=${timeout:-15}"
+    echo 'set timeout_style=menu'
+    echo 'set default=0'
+    entry "$id" "$title" "$dtb" "$cmdline"
+    if [[ $family == fedora ]]; then
+        for variant in simplefb kms; do
+            if [[ -s $dest/$dtb-$variant.dtb ]]; then
+                entry "$id" "$title - $variant" "$dtb-$variant" "$cmdline"
+            fi
+        done
+        entry "$id" "Fedora (userdata fallback)" "$dtb" "$(sed -E 's/(^| )root=[^ ]+/\1root=LABEL=fedora-old/' <<< "$cmdline")"
+    fi
+    if [[ -n $previous && $previous != "$id" ]]; then
+        entry "$previous" "$title (previous kernel)" "$dtb" "$cmdline"
+    fi
+    # Preserve explicitly saved recovery entries with their own DTB and initrd.
+    if [[ -f $cfg ]]; then
+        awk '/^menuentry / {block=$0; keep=0; next}
+             block {block=block ORS $0; if ($1=="linux" && $2 ~ /^\/Image\./) keep=1}
+             /^}/ {if (keep) print block; block=""; keep=0}' "$cfg"
+    fi
+}
+
+tmp=$(mktemp "$cfg.XXXXXXXX")
+menu > "$tmp"
+chmod 644 "$tmp"
+sync -f "$boot"
+# Once the first menu is visible its target must survive all later failures.
+unpublished=
+mv -fT "$tmp" "$cfg"
+tmp=
+if [[ -n $esp ]]; then
+    tmp=$(mktemp "$esp.XXXXXXXX")
+    cat "$cfg" > "$tmp"
+    mv -fT "$tmp" "$esp"
+    tmp=
+    sync -f "$esp"
+fi
+sync -f "$boot"
+if [[ -n $old && $old != "$id" && $old != "$previous" && $old != "$running" ]]; then
+    rm -rf -- "$boot/$base/$old"
 fi

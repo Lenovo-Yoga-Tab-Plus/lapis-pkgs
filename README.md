@@ -69,3 +69,24 @@ docker run --rm -v "$PWD:/work" -w /work \
 
 `FEDORA_ONLY=lapis-configs,lapis-dracut` builds those packages and leaves the others. The kernel package downloads the v7.4-rc6 tag archive during its build.
 
+
+## Boot updates
+
+Build and deploy the matching image builders before publishing the staged kernel
+packages. Both builders accept older packages too. The kernel installs files in
+`/usr/share/kernel/lenovo-lapis/boot`. The image builders copy those files into
+their initial boot volumes. On an installed tablet the upgrade helper checks
+the mounted boot label and preserves the legacy set before package replacement.
+EndeavourOS also needs the EOSLAPIS ESP mounted at `/boot/efi`.
+
+The post-transaction publisher builds a fresh initramfs and places the matching
+kernel and DTBs in a content-addressed directory under `/boot/lapis/eos` or
+`/boot/lapis/fedora`. It replaces the menu after the files are complete.
+The previous entry covers boot files only. Package upgrades can remove modules
+from the root filesystem, so it does not restore the entire operating system.
+If publication fails, correct the reported error and run
+`lapis-refresh-initramfs` again before rebooting.
+
+Run `bash tests/kernel-inputs.sh` and `bash tests/boot-update.sh` from the
+repository root. The upgrade tests use temporary directories and simulated
+mounts and dracut output.

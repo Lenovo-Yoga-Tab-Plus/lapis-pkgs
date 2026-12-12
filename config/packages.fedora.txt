@@ -6,8 +6,8 @@ alsa-ucm-conf-sm8650
 lapis-sound-conf
 lapis-configs
 lapis-hotspot
-lapis-dracut
 lapis-grub-config
+lapis-dracut
 lapis-utils
 lapis-adbd
 lapis-fingerprint

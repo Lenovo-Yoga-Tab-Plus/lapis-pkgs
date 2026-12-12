@@ -3,9 +3,10 @@ Type = Package
 Operation = Install
 Operation = Upgrade
 Target = linux-lapis
-Target = linux
+Target = lapis-dracut
+Target = lapis-grub-config
 
 [Action]
-Description = Refreshing Yoga Tab Plus GRUB menu
+Description = Publishing Yoga Tab Plus kernel, DTB and initramfs
 When = PostTransaction
-Exec = /usr/bin/lapis-refresh-grub-config
+Exec = /usr/bin/lapis-refresh-grub-config --transaction

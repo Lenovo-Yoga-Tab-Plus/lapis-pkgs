@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=9
+pkgrel=10
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -26,7 +26,7 @@ source=(
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
-  '1e7ad214c8753e8ec35acff76c6d40ef82790fbe25ee63d0a5c1178ea6a6c504'
+  '0940ca5734af2bf222d0eb34a98427b9a794b545c5032bebfaa565509b60cefa'
   'bc83c35da492aa7dd373a114246a4e27d85d2693f7ed7605c3ebf2483dff6572'
 )
 
@@ -48,9 +48,9 @@ prepare() {
   ./scripts/config --file .config -m REGULATOR_WL2868C
   ./scripts/config --file .config -m CHARGER_LENOVO_TB520FU_PEN
   # Fingerprint: Goodix sensor + QTEE / QSEECOM loader for goodixfp64.
-  ./scripts/config --file .config -m QCOMTEE
+  ./scripts/config --file .config -e QCOMTEE
   ./scripts/config --file .config -m TEE_QSEECOM
-  ./scripts/config --file .config -m INPUT_GOODIX_FP_SPI
+  ./scripts/config --file .config -e INPUT_GOODIX_FP_SPI
   ./scripts/config --file .config -e QCOM_MDT_LOADER
   # Waydroid creates binder, vndbinder, and hwbinder through binderfs.
   # A built-in devices string would also create those nodes under /dev and
@@ -63,6 +63,9 @@ prepare() {
   # kernel image itself stays without one.
   ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} olddefconfig
+  for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS; do
+    grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
+  done
 }
 
 build() {
@@ -75,7 +78,7 @@ build() {
 
 package_linux-lapis() {
   pkgdesc='The Linux kernel and modules for the Lenovo Yoga Tab Plus'
-  depends=('coreutils' 'dracut' 'kmod' 'lenovo-lapis-firmware')
+  depends=('coreutils' 'lapis-dracut>=1.0-9' 'lapis-grub-config>=1.0-12' 'dracut' 'kmod' 'lenovo-lapis-firmware')
   provides=('linux')
 
   cd "$srcdir/linux-${_tag}"
@@ -92,20 +95,20 @@ package_linux-lapis() {
 
   rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
 
-  mkdir -p "$pkgdir/boot/dtbs/qcom" "$modulesdir/devicetree"
-  # /boot/Image is what the image builder copies into the boot partition.
+  mkdir -p "$pkgdir/usr/share/kernel/lenovo-lapis/boot/dtbs/qcom" "$modulesdir/devicetree"
+  # Stage artifacts on root so upgrades never overwrite the running set.
   # vmlinuz-$kernver is the packaged compressed image.
-  install -Dm644 arch/arm64/boot/Image.gz "$pkgdir/boot/vmlinuz-$kernver"
-  install -Dm644 arch/arm64/boot/Image "$pkgdir/boot/Image"
-  install -Dm644 System.map "$pkgdir/boot/System.map-$kernver"
-  install -Dm644 .config "$pkgdir/boot/config-$kernver"
+  install -Dm644 arch/arm64/boot/Image.gz "$pkgdir/usr/share/kernel/lenovo-lapis/boot/vmlinuz-$kernver"
+  install -Dm644 arch/arm64/boot/Image "$pkgdir/usr/share/kernel/lenovo-lapis/boot/Image"
+  install -Dm644 System.map "$pkgdir/usr/share/kernel/lenovo-lapis/boot/System.map-$kernver"
+  install -Dm644 .config "$pkgdir/usr/share/kernel/lenovo-lapis/boot/config-$kernver"
 
   local dtb
   for dtb in sm8650-lenovo-tb520fu.dtb \
              sm8650-lenovo-tb520fu-kms.dtb \
              sm8650-lenovo-tb520fu-simplefb.dtb; do
     if [ -f "arch/arm64/boot/dts/qcom/$dtb" ]; then
-      install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" "$pkgdir/boot/dtbs/qcom/$dtb"
+      install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" "$pkgdir/usr/share/kernel/lenovo-lapis/boot/dtbs/qcom/$dtb"
       install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" "$modulesdir/devicetree/$dtb"
     fi
   done

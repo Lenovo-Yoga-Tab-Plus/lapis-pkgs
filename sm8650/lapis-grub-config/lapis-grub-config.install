@@ -20,7 +20,6 @@ migrate_cmdline() {
 
 post_install() {
   migrate_cmdline
-  /usr/bin/lapis-refresh-grub-config >/dev/null 2>&1 || true
 }
 
 post_upgrade() {

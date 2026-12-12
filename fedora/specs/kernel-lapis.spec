@@ -1,4 +1,4 @@
-%global lapis_rel 10
+%global lapis_rel 11
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -12,11 +12,13 @@ Source0:        https://github.com/torvalds/linux/archive/refs/tags/v7.4-rc6.tar
 ExclusiveArch:  aarch64
 
 # Do not Provides: kernel. DNF treats that provide as installonly and
-# keeps the previous kernel-lapis installed. This image has one
-# /boot/Image, so the old modules pin blocks the upgrade and offline
-# updates reboot without changing the kernel.
+# keeps the previous kernel-lapis installed. The exact module dependency
+# then blocks upgrades. The boot publisher manages rollback separately.
 Requires:       kernel-lapis-modules = %{version}-%{release}
 Requires:       coreutils
+Requires(pre):  lapis-grub-config >= 1.0-12
+Requires:       lapis-grub-config >= 1.0-12
+Requires:       lapis-dracut >= 1.0-10
 Requires:       dracut
 Requires:       kmod
 Requires:       lenovo-lapis-firmware
@@ -48,7 +50,7 @@ BuildRequires:  hostname
 
 %description
 Linux kernel and boot image for the Lenovo Yoga Tab Plus (TB520FU).
-/boot/Image and /boot/dtbs/qcom are what GRUB loads. Modules are in
+GRUB loads a complete kernel, DTB and initramfs set. Modules are in
 kernel-lapis-modules. This package does not change the active slot.
 
 %package modules
@@ -87,9 +89,9 @@ make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -m KEYBOARD_LENOVO_TB520FU_POGO
 ./scripts/config --file .config -m REGULATOR_WL2868C
 ./scripts/config --file .config -m CHARGER_LENOVO_TB520FU_PEN
-./scripts/config --file .config -m QCOMTEE
+./scripts/config --file .config -e QCOMTEE
 ./scripts/config --file .config -m TEE_QSEECOM
-./scripts/config --file .config -m INPUT_GOODIX_FP_SPI
+./scripts/config --file .config -e INPUT_GOODIX_FP_SPI
 ./scripts/config --file .config -e QCOM_MDT_LOADER
 ./scripts/config --file .config -e PSI
 ./scripts/config --file .config -e ANDROID_BINDER_IPC
@@ -97,6 +99,9 @@ make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config --set-str ANDROID_BINDER_DEVICES ""
 ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
 make ARCH=%{karch} olddefconfig
+for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS; do
+  grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
+done
 
 %build
 cd %{_builddir}/linux-%{kver}
@@ -116,22 +121,22 @@ make ARCH=%{karch} KBUILD_BUILD_VERSION="%{lapis_rel}-lapis" \
     modules_install
 rm -f %{buildroot}/usr/lib/modules/*/build %{buildroot}/usr/lib/modules/*/source
 
-mkdir -p %{buildroot}/boot/dtbs/qcom "$modulesdir/devicetree"
-install -Dm644 arch/arm64/boot/Image.gz %{buildroot}/boot/vmlinuz-$kernver
-install -Dm644 arch/arm64/boot/Image %{buildroot}/boot/Image
-install -Dm644 System.map %{buildroot}/boot/System.map-$kernver
-install -Dm644 .config %{buildroot}/boot/config-$kernver
+mkdir -p %{buildroot}/usr/share/kernel/lenovo-lapis/boot/dtbs/qcom "$modulesdir/devicetree"
+install -Dm644 arch/arm64/boot/Image.gz %{buildroot}/usr/share/kernel/lenovo-lapis/boot/vmlinuz-$kernver
+install -Dm644 arch/arm64/boot/Image %{buildroot}/usr/share/kernel/lenovo-lapis/boot/Image
+install -Dm644 System.map %{buildroot}/usr/share/kernel/lenovo-lapis/boot/System.map-$kernver
+install -Dm644 .config %{buildroot}/usr/share/kernel/lenovo-lapis/boot/config-$kernver
 
 for dtb in sm8650-lenovo-tb520fu.dtb \
            sm8650-lenovo-tb520fu-kms.dtb \
            sm8650-lenovo-tb520fu-simplefb.dtb
 do
     if [ -f "arch/arm64/boot/dts/qcom/$dtb" ]; then
-        install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" %{buildroot}/boot/dtbs/qcom/$dtb
+        install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" %{buildroot}/usr/share/kernel/lenovo-lapis/boot/dtbs/qcom/$dtb
         install -Dm644 "arch/arm64/boot/dts/qcom/$dtb" "$modulesdir/devicetree/$dtb"
     fi
 done
-if [ ! -f %{buildroot}/boot/dtbs/qcom/sm8650-lenovo-tb520fu.dtb ]; then
+if [ ! -f %{buildroot}/usr/share/kernel/lenovo-lapis/boot/dtbs/qcom/sm8650-lenovo-tb520fu.dtb ]; then
     echo "sm8650-lenovo-tb520fu.dtb was not built" >&2
     exit 1
 fi
@@ -176,41 +181,15 @@ ln -sr "$builddir" %{buildroot}/usr/src/linux
     echo /usr/src/linux
 } > %{_builddir}/devel.files
 
-%posttrans
-if [ -x /usr/bin/lapis-refresh-initramfs ]; then
-    if /usr/bin/lapis-refresh-initramfs; then
-        exit 0
-    fi
-fi
-release_file=/usr/share/kernel/lenovo-lapis/kernel.release
-if [ -f "$release_file" ]; then
-    kernver=$(tr -d '\n' < "$release_file")
-else
-    kernver=$(ls -1d /usr/lib/modules/*lapis* 2>/dev/null | head -n1 || true)
-    kernver=${kernver##*/}
-fi
-if [ -n "$kernver" ] && [ -d "/usr/lib/modules/$kernver" ]; then
-    initramfs="/usr/lib/modules/$kernver/initramfs-$kernver.img"
-    dracut --force --no-hostonly --no-kernel --add plymouth \
-        --omit "firmware kernel-modules kernel-modules-extra kernel-network-modules bluetooth crypt systemd-cryptsetup dm lvm mdraid multipath nfs nbd iscsi fcoe fips cifs qemu qemu-net hwdb resume qcom-adsp devicetree-firmware" \
-        --kver "$kernver" "$initramfs" || :
-    if [ -d /boot ] && [ -f "$initramfs" ]; then
-        # Do not write /boot/initramfs.img. That name is EndeavourOS on the
-        # shared linuxboot partition. Fedora GRUB loads this file.
-        cp -f "$initramfs" /boot/initramfs-linux-lapis.img || :
-        cp -f "$initramfs" "/boot/initramfs-${kernver}.img" || :
-        if [ -x /usr/bin/lapis-refresh-grub-config ]; then
-            LAPIS_INITRAMFS_SOURCE="$initramfs" /usr/bin/lapis-refresh-grub-config || :
-        fi
-    fi
+%pre
+if [ "$1" -gt 1 ]; then
+    /usr/bin/lapis-refresh-grub-config --preserve || exit 1
 fi
 
+%posttrans
+/usr/bin/lapis-refresh-initramfs
+
 %files
-/boot/Image
-/boot/vmlinuz-*
-/boot/System.map-*
-/boot/config-*
-/boot/dtbs
 /usr/share/kernel/lenovo-lapis
 
 %files modules -f %{_builddir}/modules.files
