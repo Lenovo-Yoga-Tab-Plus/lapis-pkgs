@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Unblank Mutter on a verified Novatek double tap without unlocking the session."""
+import os
+from pathlib import Path
+import select
+import sys
+
+from gi.repository import Gio, GLib
+
+STATS = Path("/sys/bus/spi/devices/spi0.0/gesture_stats")
+INTERFACE = "org.gnome.Mutter.DisplayConfig"
+
+
+def read_count(fd):
+    payload = os.pread(fd, 4096, 0)
+    if not payload:
+        raise OSError("Touchscreen removed")
+    fields = dict(pair.split(b"=", 1) for pair in payload.split())
+    return int(fields[b"double_taps"])
+
+
+def monitor():
+    if "GNOME" not in os.environ.get("XDG_CURRENT_DESKTOP", "").split(":"):
+        return
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    with STATS.open("rb", buffering=0) as stats:
+        fd = stats.fileno()
+        poller = select.poll()
+        poller.register(fd, select.POLLPRI)
+        last = read_count(fd)
+        while poller.poll():
+            count = read_count(fd)
+            if count > last:
+                try:
+                    bus.call_sync(
+                        INTERFACE, "/org/gnome/Mutter/DisplayConfig",
+                        "org.freedesktop.DBus.Properties", "Set",
+                        GLib.Variant("(ssv)", (INTERFACE, "PowerSaveMode", GLib.Variant("i", 0))),
+                        None, Gio.DBusCallFlags.NO_AUTO_START, 3000, None,
+                    )
+                    print(f"Display wake requested for double tap {count}", flush=True)
+                except GLib.Error as exc:
+                    print(exc.message, file=sys.stderr)
+            last = count
+
+
+if __name__ == "__main__":
+    monitor()

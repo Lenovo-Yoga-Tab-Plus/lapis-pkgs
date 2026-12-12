@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        49%{?dist}
+Release:        50%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -50,6 +50,10 @@ gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
     %{lapis_sourcedir}/lapis-gsd-brightness.c -ldl
 
 %install
+install -Dm755 %{lapis_sourcedir}/lapis-touch-wake %{buildroot}/usr/bin/lapis-touch-wake
+install -Dm644 %{lapis_sourcedir}/lapis-touch-wake.service %{buildroot}/usr/lib/systemd/user/lapis-touch-wake.service
+install -dm755 %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants
+ln -s ../lapis-touch-wake.service %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-touch-wake.service
 install -Dm755 %{lapis_sourcedir}/lapis-control %{buildroot}/usr/bin/lapis-control
 install -Dm644 %{lapis_sourcedir}/page.lapis.Control.desktop %{buildroot}/usr/share/applications/page.lapis.Control.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-hardware-mac %{buildroot}/usr/bin/lapis-hardware-mac
@@ -251,6 +255,9 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 
 %files
+/usr/bin/lapis-touch-wake
+/usr/lib/systemd/user/lapis-touch-wake.service
+/usr/lib/systemd/user/graphical-session.target.wants/lapis-touch-wake.service
 /usr/bin/lapis-control
 /usr/share/applications/page.lapis.Control.desktop
 /usr/bin/lapis-hardware-mac

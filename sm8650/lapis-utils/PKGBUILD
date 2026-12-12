@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=49
+pkgrel=50
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -96,10 +96,14 @@ source=(
   'plasma-controls-main.qml'
   'lapis-control'
   'page.lapis.Control.desktop'
+  'lapis-touch-wake'
+  'lapis-touch-wake.service'
 )
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '792a613eeac70e1ac9249e1ea68efba02e0d7ab74b7adcf26477b6ad45df459f'
             '72ddc99aa3127e92c48f13aff961a126ad958c6691bf2227b66aff737ab6b26c'
+            'df6547db1cf52a5b22625fd99be391b344d844c4e45bf1ac68a1e40be96face0'
+            '8d1196110c48c7f07e81d02282c291a6bd3fb82209c8f8f1c020fe65005c14d5'
 )
 
 build() {
@@ -116,6 +120,10 @@ build() {
 }
 
 package() {
+  install -Dm755 lapis-touch-wake "$pkgdir/usr/bin/lapis-touch-wake"
+  install -Dm644 lapis-touch-wake.service "$pkgdir/usr/lib/systemd/user/lapis-touch-wake.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants"
+  ln -s ../lapis-touch-wake.service "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-touch-wake.service"
   install -Dm755 lapis-control "$pkgdir/usr/bin/lapis-control"
   install -Dm644 page.lapis.Control.desktop "$pkgdir/usr/share/applications/page.lapis.Control.desktop"
   install -Dm755 lapis-hardware-mac "$pkgdir/usr/bin/lapis-hardware-mac"
