@@ -9,9 +9,17 @@ import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js'
 const CHARGE = '/usr/bin/lapis-charge';
 const BATTERY = '/sys/class/power_supply/qcom-battmgr-bat';
 
-function readText(path) {
-    const [, bytes] = Gio.File.new_for_path(path).load_contents(null);
-    return new TextDecoder().decode(bytes).trim();
+function readText(path, cancellable) {
+    return new Promise((resolve, reject) => {
+        Gio.File.new_for_path(path).load_contents_async(cancellable, (file, result) => {
+            try {
+                const [, bytes] = file.load_contents_finish(result);
+                resolve(new TextDecoder().decode(bytes).trim());
+            } catch (error) {
+                reject(error);
+            }
+        });
+    });
 }
 
 function findCabc() {
@@ -66,32 +74,35 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
         Main.panel.statusArea.quickSettings.addExternalIndicator(this);
     }
 
-    _sync() {
-        if (this._busy || this._disposed)
+    async _sync() {
+        if (this._busy || this._disposed || this._poll)
             return;
+        // Battery sysfs reads can wait on a remote PMIC. Keep them off the
+        // compositor thread and discard stale results after a toggle.
+        const poll = new Gio.Cancellable();
+        this._poll = poll;
         try {
-            const start = parseInt(readText(`${BATTERY}/charge_control_start_threshold`), 10);
-            const end = parseInt(readText(`${BATTERY}/charge_control_end_threshold`), 10);
-            const on = start === 75 && end === 80;
-            this._conservationOn = on;
-            if (this._conservation.checked !== on)
-                this._conservation.checked = on;
-        } catch (_e) {
-            // sysfs may be unreadable until the helper runs
-        }
-        if (!this._cabcPath)
-            this._cabcPath = findCabc();
-        this._cabc.visible = this._cabcPath !== null;
-        if (!this._cabcPath)
-            return;
-        try {
-            const mode = readText(this._cabcPath);
-            const on = mode !== '0';
-            this._cabcOn = on;
-            if (this._cabc.checked !== on)
-                this._cabc.checked = on;
-        } catch (_e) {
-            // the toggle still writes through lapis-charge
+            if (!this._cabcPath)
+                this._cabcPath = findCabc();
+            this._cabc.visible = this._cabcPath !== null;
+            const [start, end, mode] = await Promise.allSettled([
+                readText(`${BATTERY}/charge_control_start_threshold`, poll),
+                readText(`${BATTERY}/charge_control_end_threshold`, poll),
+                this._cabcPath ? readText(this._cabcPath, poll) : null,
+            ]);
+            if (poll.is_cancelled() || this._disposed)
+                return;
+            if (start.status === 'fulfilled' && end.status === 'fulfilled') {
+                this._conservationOn = start.value === '75' && end.value === '80';
+                this._conservation.checked = this._conservationOn;
+            }
+            if (mode.status === 'fulfilled' && mode.value !== null) {
+                this._cabcOn = mode.value !== '0';
+                this._cabc.checked = this._cabcOn;
+            }
+        } finally {
+            if (this._poll === poll)
+                this._poll = null;
         }
     }
 
@@ -110,6 +121,8 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
     _run(args) {
         if (this._busy)
             return;
+        this._poll?.cancel();
+        this._poll = null;
         this._busy = true;
         try {
             const proc = Gio.Subprocess.new(
@@ -136,6 +149,7 @@ class PowerIndicator extends QuickSettings.SystemIndicator {
 
     destroy() {
         this._disposed = true;
+        this._poll?.cancel();
         if (this._timer) {
             GLib.source_remove(this._timer);
             this._timer = 0;
