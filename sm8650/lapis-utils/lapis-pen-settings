@@ -39,8 +39,8 @@ ACTION_INDEX = {key: index for index, (key, _label) in enumerate(ACTIONS)}
 
 GAME_MODES = [
     (0, "Normal"),
-    (1, "Low latency"),
-    (2, "High sensitivity"),
+    (1, "Pen — stronger palm rejection"),
+    (2, "Game — palm rejection off"),
 ]
 
 DEFAULTS = {
@@ -321,8 +321,8 @@ def main():
             feel.add(self.pen_uplink)
 
             self.game_mode_row = Adw.ComboRow(
-                title="Touch response mode",
-                subtitle="Adjust NT36532E touch controller latency and sensitivity",
+                title="Touch palm rejection",
+                subtitle="Game mode accepts palm contacts and may cause accidental touches",
             )
             self.game_mode_row.set_model(Gtk.StringList.new([label for _val, label in GAME_MODES]))
             self.game_mode_row.set_selected(self._cfg["game_mode"])
