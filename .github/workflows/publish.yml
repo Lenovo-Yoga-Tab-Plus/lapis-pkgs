@@ -21,6 +21,7 @@ jobs:
       - name: Verify kernel inputs and boot upgrades
         run: |
           bash tests/kernel-inputs.sh
+          bash tests/touch-wake.sh
           bash tests/boot-update.sh
 
   pacman:
