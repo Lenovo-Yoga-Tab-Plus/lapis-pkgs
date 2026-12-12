@@ -1,0 +1,138 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Tablet controls and on-demand hardware checks for the Lenovo TB520FU."""
+import json
+import subprocess
+
+import gi
+
+gi.require_version("Adw", "1")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Adw, Gio, GLib, Gtk
+
+
+def run(args, callback):
+    """Bound hardware calls and keep the UI responsive while polkit is open."""
+    def finished(process, result):
+        try:
+            _, out, err = process.communicate_utf8_finish(result)
+            if process.get_successful():
+                callback(out, None)
+            else:
+                callback(None, err.strip() or "Command failed or timed out")
+        except GLib.Error as exc:
+            callback(None, exc.message)
+
+    try:
+        flags = Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE
+        proc = Gio.Subprocess.new(args, flags)
+        proc.communicate_utf8_async(None, None, finished)
+    except GLib.Error as exc:
+        callback(None, exc.message)
+
+
+class Control(Adw.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="Lapis Control Center",
+                         default_width=650, default_height=740)
+        page = Adw.PreferencesPage()
+        layout = Adw.ToolbarView()
+        layout.add_top_bar(Adw.HeaderBar())
+        layout.set_content(page)
+        self.overlay = Adw.ToastOverlay(child=layout)
+        self.set_content(self.overlay)
+        power = Adw.PreferencesGroup(title="Battery")
+        page.add(power)
+        self.battery = Adw.ActionRow(title="Reading battery…")
+        power.add(self.battery)
+        self.reload = self.button(self.battery, "Refresh", lambda _: self.refresh())
+        self.presets = ("conservation", "balanced", "travel", "full")
+        self.limits = Adw.ComboRow(title="Charging range", model=Gtk.StringList.new([
+            "Conservation · 75–80%", "Balanced · 80–85%", "Travel · 90–95%", "Full · 95–100%"]))
+        power.add(self.limits)
+        self.apply = self.button(self.limits, "Apply", self.charge)
+        tools = Adw.PreferencesGroup(title="Tablet")
+        page.add(tools)
+        for title, subtitle, cmd in [
+            ("Tab Pen Pro", "Buttons, palm rejection and haptics", "lapis-pen-settings"),
+            ("Audio", "Speaker and headphone profiles", "lapis-dolby-settings"),
+        ]:
+            row = Adw.ActionRow(title=title, subtitle=subtitle)
+            tools.add(row)
+            self.button(row, "Open", lambda _, cmd=cmd: self.launch(cmd))
+        self.gyro = Adw.ActionRow(title="Gyroscope", subtitle="Move the tablet during the 1.5-second test")
+        tools.add(self.gyro)
+        self.test = self.button(self.gyro, "Test", self.measure)
+        self.refresh()
+
+    @staticmethod
+    def button(row, text, action):
+        button = Gtk.Button(label=text, valign=Gtk.Align.CENTER)
+        button.connect("clicked", action)
+        row.add_suffix(button)
+        return button
+
+    def notify_error(self, message):
+        self.overlay.add_toast(Adw.Toast(title=GLib.markup_escape_text(message[:180])))
+
+    def launch(self, cmd):
+        try:
+            subprocess.Popen([cmd])
+        except OSError as exc:
+            self.notify_error(str(exc))
+
+    def refresh(self):
+        self.reload.set_sensitive(False)
+        self.apply.set_sensitive(False)
+        def update(out, error):
+            self.reload.set_sensitive(True)
+            self.apply.set_sensitive(True)
+            if error:
+                self.battery.set_title("Battery unavailable")
+                self.notify_error(error)
+                return
+            try:
+                info = json.loads(out)
+                low = info["charge_control_start_threshold"]
+                high = info["charge_control_end_threshold"]
+                self.battery.set_title(f'{info["capacity"]}% · {info["status"]}')
+                self.battery.set_subtitle(f'{info["temp_c"]} °C · {info["cycle_count"]} cycles · Limits {low}–{high}%')
+                ranges = [(75, 80), (80, 85), (90, 95), (95, 100)]
+                if (low, high) in ranges:
+                    self.limits.set_selected(ranges.index((low, high)))
+            except (KeyError, ValueError, TypeError):
+                self.notify_error("Could not read battery information.")
+        run(["lapis-charge", "status"], update)
+
+    def charge(self, button):
+        def applied(out, error):
+            button.set_sensitive(True)
+            if error:
+                self.notify_error(error)
+            self.refresh()
+        button.set_sensitive(False)
+        self.reload.set_sensitive(False)
+        preset = self.presets[self.limits.get_selected()]
+        run(["pkexec", "/usr/bin/lapis-charge", "preset", preset, "--save"], applied)
+
+    def measure(self, button):
+        def measured(out, error):
+            button.set_sensitive(True)
+            if error:
+                self.gyro.set_subtitle("Measurement failed")
+                self.notify_error(error)
+                return
+            try:
+                samples = [tuple(map(float, line.split()[1:])) for line in out.splitlines()]
+                x, y, z = (max(map(abs, axis)) for axis in zip(*samples))
+                self.gyro.set_subtitle(f"{len(samples)} samples · Raw peaks X {x:.3f}   Y {y:.3f}   Z {z:.3f}")
+            except ValueError:
+                self.gyro.set_subtitle("No valid samples")
+        button.set_sensitive(False)
+        self.gyro.set_subtitle("Measuring motion…")
+        run(["timeout", "8", "lapis-gyro"], measured)
+
+if __name__ == "__main__":
+    app = Adw.Application(application_id="page.lapis.Control")
+    app.connect("activate", lambda app: (app.get_active_window() or Control(app)).present())
+    app.run(None)

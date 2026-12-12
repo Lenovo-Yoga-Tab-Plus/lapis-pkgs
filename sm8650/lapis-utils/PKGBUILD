@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=48
+pkgrel=49
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -90,8 +90,13 @@ source=(
   'lapis-kwin-autobright.desktop'
   'plasma-controls-metadata.json'
   'plasma-controls-main.qml'
+  'lapis-control'
+  'page.lapis.Control.desktop'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            '8af7630fd71f72e81e28a54d507860885d6f34a365d2bf841349b8735de47c3b'
+            '750d98a82dad843c04d8507f243f71ed9a7f6df5611b84f0258c4b83793db2bd'
+)
 
 build() {
   # Built on the x86 workstation for the aarch64 tablet. A native gcc
@@ -107,6 +112,8 @@ build() {
 }
 
 package() {
+  install -Dm755 lapis-control "$pkgdir/usr/bin/lapis-control"
+  install -Dm644 page.lapis.Control.desktop "$pkgdir/usr/share/applications/page.lapis.Control.desktop"
   install -Dm755 lapis-hardware-mac "$pkgdir/usr/bin/lapis-hardware-mac"
   install -Dm755 lapis-slot "$pkgdir/usr/bin/lapis-slot"
   install -Dm755 lapis-charge "$pkgdir/usr/bin/lapis-charge"

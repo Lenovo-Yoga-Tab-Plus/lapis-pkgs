@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        48%{?dist}
+Release:        49%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -22,7 +22,7 @@ Requires:       util-linux
 Requires:       systemd
 Requires:       glib2
 Requires:       NetworkManager
-Requires:       lapis-sensor-proxy
+Requires:       lapis-sensor-proxy >= 3.9-4
 Requires:       wireplumber
 Requires:       ladspa-swh-plugins
 Requires:       pipewire
@@ -46,6 +46,8 @@ gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
     %{lapis_sourcedir}/lapis-gsd-brightness.c -ldl
 
 %install
+install -Dm755 %{lapis_sourcedir}/lapis-control %{buildroot}/usr/bin/lapis-control
+install -Dm644 %{lapis_sourcedir}/page.lapis.Control.desktop %{buildroot}/usr/share/applications/page.lapis.Control.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-hardware-mac %{buildroot}/usr/bin/lapis-hardware-mac
 install -Dm755 %{lapis_sourcedir}/lapis-slot %{buildroot}/usr/bin/lapis-slot
 install -Dm755 %{lapis_sourcedir}/lapis-charge %{buildroot}/usr/bin/lapis-charge
@@ -245,6 +247,8 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 
 %files
+/usr/bin/lapis-control
+/usr/share/applications/page.lapis.Control.desktop
 /usr/bin/lapis-hardware-mac
 /usr/bin/lapis-slot
 /usr/bin/lapis-charge
