@@ -23,6 +23,10 @@ Requires:       systemd
 Requires:       glib2
 Requires:       NetworkManager
 Requires:       lapis-sensor-proxy >= 3.9-4
+Requires:       gstreamer1-plugins-base
+Requires:       gstreamer1-plugins-good
+Requires:       gstreamer1-plugins-bad-free
+Requires:       gstreamer1-plugin-gtk4
 Requires:       wireplumber
 Requires:       ladspa-swh-plugins
 Requires:       pipewire

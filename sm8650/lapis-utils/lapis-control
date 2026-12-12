@@ -31,6 +31,70 @@ def run(args, callback):
         callback(None, exc.message)
 
 
+class Video(Adw.Window):
+    def __init__(self, parent, file):
+        super().__init__(transient_for=parent, title=file.get_basename(),
+                         default_width=850, default_height=540, modal=True)
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        self.gst = Gst
+        self.player = Gst.ElementFactory.make("playbin3")
+        sink = Gst.ElementFactory.make("gtk4paintablesink")
+        if not self.player or not sink:
+            raise RuntimeError("Install GStreamer playback and GTK 4 plugins.")
+        # Prefer Iris only inside this process. Leave system playback policy intact.
+        for codec in ("h264", "h265", "vp9", "av1"):
+            factory = Gst.ElementFactory.find(f"v4l2{codec}dec")
+            if factory:
+                factory.set_rank(Gst.Rank.PRIMARY + 50)
+        self.player.set_property("video-sink", sink)
+        self.player.set_property("uri", file.get_uri())
+        self.player.connect("deep-element-added", self.element_added)
+        self.bus = self.player.get_bus()
+        self.bus.add_signal_watch()
+        self.bus.connect("message", self.message)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(Adw.HeaderBar())
+        box.append(Gtk.Picture(paintable=sink.props.paintable, vexpand=True))
+        controls = Gtk.Box(spacing=12, margin_start=16, margin_end=16, margin_bottom=12)
+        self.toggle = Gtk.Button(icon_name="media-playback-pause-symbolic", tooltip_text="Pause")
+        self.toggle.connect("clicked", self.pause)
+        self.label = Gtk.Label(label="Opening video…", wrap=True, hexpand=True)
+        controls.append(self.toggle)
+        controls.append(self.label)
+        box.append(controls)
+        self.set_content(box)
+        self.connect("close-request", self.stop)
+        self.playing = True
+        self.player.set_state(Gst.State.PLAYING)
+
+    def element_added(self, player, parent, element):
+        factory = element.get_factory()
+        if factory and "Decoder/Video" in (factory.get_metadata("klass") or ""):
+            GLib.idle_add(self.label.set_label, factory.get_metadata("long-name"))
+
+    def pause(self, button):
+        self.playing = not self.playing
+        self.player.set_state(self.gst.State.PLAYING if self.playing else self.gst.State.PAUSED)
+        action = "pause" if self.playing else "start"
+        button.set_icon_name(f"media-playback-{action}-symbolic")
+        button.set_tooltip_text("Pause" if self.playing else "Play")
+
+    def message(self, bus, msg):
+        if msg.type == self.gst.MessageType.ERROR:
+            self.label.set_label(msg.parse_error()[0].message)
+            self.toggle.set_sensitive(False)
+            self.player.set_state(self.gst.State.NULL)
+        elif msg.type == self.gst.MessageType.EOS:
+            self.close()
+
+    def stop(self, *_):
+        self.bus.remove_signal_watch()
+        self.player.set_state(self.gst.State.NULL)
+        return False
+
+
 class Control(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Lapis Control Center",
@@ -63,6 +127,9 @@ class Control(Adw.ApplicationWindow):
         self.gyro = Adw.ActionRow(title="Gyroscope", subtitle="Move the tablet during the 1.5-second test")
         tools.add(self.gyro)
         self.test = self.button(self.gyro, "Test", self.measure)
+        video = Adw.ActionRow(title="Video playback", subtitle="Play a local file and see the active decoder")
+        tools.add(video)
+        self.button(video, "Choose file", self.choose)
         self.refresh()
 
     @staticmethod
@@ -131,6 +198,21 @@ class Control(Adw.ApplicationWindow):
         button.set_sensitive(False)
         self.gyro.set_subtitle("Measuring motion…")
         run(["timeout", "8", "lapis-gyro"], measured)
+
+    def choose(self, *_):
+        def selected(dialog, result):
+            try:
+                file = dialog.open_finish(result)
+                if not file.is_native():
+                    raise RuntimeError("Choose a local file.")
+                Video(self, file).present()
+            except GLib.Error as exc:
+                if not exc.matches(Gtk.DialogError.quark(), Gtk.DialogError.DISMISSED):
+                    self.notify_error(exc.message)
+            except (RuntimeError, ValueError, ImportError) as exc:
+                self.notify_error(str(exc))
+        Gtk.FileDialog(title="Choose a local video").open(self, None, selected)
+
 
 if __name__ == "__main__":
     app = Adw.Application(application_id="page.lapis.Control")

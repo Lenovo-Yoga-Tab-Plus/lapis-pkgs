@@ -17,6 +17,10 @@ depends=(
   'glib2'
   'networkmanager'
   'lapis-sensor-proxy'
+  'gst-plugins-base'
+  'gst-plugins-good'
+  'gst-plugins-bad'
+  'gst-plugin-gtk4'
   'pipewire'
   'libpulse'
   'wireplumber'
@@ -94,8 +98,8 @@ source=(
   'page.lapis.Control.desktop'
 )
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            '8af7630fd71f72e81e28a54d507860885d6f34a365d2bf841349b8735de47c3b'
-            '750d98a82dad843c04d8507f243f71ed9a7f6df5611b84f0258c4b83793db2bd'
+            '792a613eeac70e1ac9249e1ea68efba02e0d7ab74b7adcf26477b6ad45df459f'
+            '72ddc99aa3127e92c48f13aff961a126ad958c6691bf2227b66aff737ab6b26c'
 )
 
 build() {
