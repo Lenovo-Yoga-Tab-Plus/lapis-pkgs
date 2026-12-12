@@ -43,3 +43,14 @@ echo disabled | sudo tee "$touchdev/power/wakeup"
 The setting lasts until driver reload or reboot. If the gesture counter is
 missing, the loaded driver lacks this feature. Install the matching kernel
 and modules together.
+
+To opt in on each boot, install the optional rule from the repository root
+and reboot. It only applies when the Novatek driver has bound successfully
+and exposes gesture support.
+
+```bash
+sudo install -m644 config/optional/90-lapis-double-tap-wake.rules /etc/udev/rules.d/
+```
+
+Remove that rule to restore the default on future boots. To disable wake
+immediately as well, write `disabled` as above with the screen on.

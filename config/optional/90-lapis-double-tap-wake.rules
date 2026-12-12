@@ -1,0 +1,2 @@
+# Opt in on this device only after the matching driver has finished probing.
+ACTION=="bind", SUBSYSTEM=="spi", DRIVER=="nt36532e", TEST=="gesture_stats", TEST=="power/wakeup", ATTR{power/wakeup}="enabled"
