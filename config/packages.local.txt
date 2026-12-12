@@ -13,4 +13,5 @@ lapis-dracut
 lapis-grub-config
 lapis-fingerprint
 libcamera-lapis
+ananicy-cpp
 lapis-metapkg

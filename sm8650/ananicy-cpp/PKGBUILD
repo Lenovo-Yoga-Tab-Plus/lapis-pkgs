@@ -1,0 +1,36 @@
+pkgname=ananicy-cpp
+pkgver=1.1.1
+pkgrel=1
+pkgdesc='ANother Auto NICe daemon (CachyOS-style process nice/ionice tuning) for the Lenovo Yoga Tab Plus'
+arch=('aarch64')
+url='https://gitlab.com/ananicy-cpp/ananicy-cpp'
+license=('GPL-3.0-or-later')
+depends=('systemd' 'fmt' 'spdlog' 'nlohmann-json' 'libbpf' 'elfutils' 'zlib')
+makedepends=('cmake' 'ninja' 'gcc' 'clang' 'llvm' 'bpftool' 'git')
+options=('!strip')
+source=(
+  "https://gitlab.com/ananicy-cpp/ananicy-cpp/-/archive/v${pkgver}/ananicy-cpp-v${pkgver}.tar.gz"
+  'ananicy-rules.tar.gz'
+  '99-lapis.rules'
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+build() {
+  cd "$srcdir/ananicy-cpp-v${pkgver}"
+  cmake -B build -GNinja \
+    -DENABLE_SYSTEMD=ON \
+    -DUSE_BPF_PROC_IMPL=ON \
+    -DBPF_BUILD_LIBBPF=OFF \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/ananicy-cpp-v${pkgver}"
+  DESTDIR="$pkgdir" cmake --install build
+  install -dm755 "$pkgdir/etc/ananicy.d"
+  cp -r "$srcdir/ananicy.d/." "$pkgdir/etc/ananicy.d/"
+  install -Dm644 "$srcdir/99-lapis.rules" "$pkgdir/etc/ananicy.d/99-lapis.rules"
+}

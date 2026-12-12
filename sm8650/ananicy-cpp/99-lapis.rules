@@ -1,0 +1,5 @@
+{ "name": ".*pubg.*", "nice": -10, "ionice": 1 }
+{ "name": "RenderThread", "nice": -10, "ionice": 1 }
+{ "name": "gnome-shell", "nice": -5 }
+{ "name": "waydroid", "nice": -5 }
+{ "name": "lxc-start", "nice": -5 }
