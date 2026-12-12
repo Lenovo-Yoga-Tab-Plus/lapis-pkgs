@@ -29,6 +29,11 @@ check 34000 500000000
 STATE=RUNNING
 check 34000 770000000
 check 39999 770000000
+# A temporary driver boost masks our floor across the thermal trip.
+echo 903000000 > "$gpu/min_freq"
+check 39999 903000000
+check 40000 903000000
+echo 770000000 > "$gpu/min_freq"
 check 40000 500000000
 check 38500 500000000
 check 37999 770000000

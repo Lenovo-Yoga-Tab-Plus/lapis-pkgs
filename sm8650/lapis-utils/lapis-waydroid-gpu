@@ -16,7 +16,9 @@ release_floor() {
     read -r floor < "$gpu/min_freq" || return 1
     read -r cap < "$gpu/max_freq" || return 1
     # devfreq reports the effective minimum, possibly clipped by cooling.
-    # Leave independent TuneD changes alone.
+    # A transient MSM QoS vote can hide our request. Retry on the next
+    # poll instead of forgetting it or overwriting a higher external floor.
+    (( floor <= 770000000 )) || return 0
     if [[ $floor == 770000000 ]] || (( floor == cap && cap < 770000000 )); then
         echo 500000000 > "$gpu/min_freq" || return 1
     fi
@@ -59,7 +61,7 @@ update_floor() {
     if [[ $floor == 500000000 ]]; then
         boosted=1
         echo 770000000 > "$gpu/min_freq"
-    elif [[ $floor != 770000000 ]]; then
+    elif (( floor < 770000000 )); then
         boosted=0
     fi
 }
