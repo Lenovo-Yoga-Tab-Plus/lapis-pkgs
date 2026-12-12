@@ -1,4 +1,4 @@
-%global lapis_rel 13
+%global lapis_rel 14
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -81,6 +81,7 @@ patch -Np1 -i %{lapis_sourcedir}/0001-lenovo-tb520fu-lapis.patch
 patch -Np1 -i %{lapis_sourcedir}/0002-bore-cachy.patch
 patch -Np1 -i %{lapis_sourcedir}/0003-lapis-touch-wake.patch
 patch -Np1 -i %{lapis_sourcedir}/0004-lapis-early-gesture.patch
+patch -Np1 -i %{lapis_sourcedir}/0005-lapis-backlight-resume.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
