@@ -1,3 +1,4 @@
+ananicy-cpp
 qrtr
 hexagonrpc
 lapis-sensor-proxy
@@ -13,5 +14,4 @@ lapis-grub-config
 lapis-dracut
 lapis-fingerprint
 libcamera-lapis
-ananicy-cpp
 lapis-metapkg

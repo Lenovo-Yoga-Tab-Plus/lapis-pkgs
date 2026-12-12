@@ -13,7 +13,7 @@ BuildRequires:  ninja-build
 BuildRequires:  systemd-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  zlib-devel
-BuildRequires:  git
+BuildRequires:  patch
 BuildRequires:  bpftool
 BuildRequires:  libbpf-devel
 BuildRequires:  elfutils-libelf-devel
@@ -21,7 +21,7 @@ BuildRequires:  llvm
 BuildRequires:  clang
 BuildRequires:  fmt-devel
 BuildRequires:  spdlog-devel
-BuildRequires:  nlohmann-json-devel
+BuildRequires:  json-devel
 
 Requires:       systemd
 Requires:       fmt
@@ -36,19 +36,23 @@ scheduler and OOM policies from rules (upstream ananicy-rules plus
 
 %prep
 %autosetup -n ananicy-cpp-v%{version}
+patch -Np1 < %{lapis_sourcedir}/modern-toolchain.patch
 
 %build
 %cmake \
     -GNinja \
+    -DUSE_EXTERNAL_JSON=ON \
+    -DUSE_EXTERNAL_FMTLIB=ON \
+    -DUSE_EXTERNAL_SPDLOG=ON \
     -DENABLE_SYSTEMD=ON \
     -DUSE_BPF_PROC_IMPL=ON \
     -DBPF_BUILD_LIBBPF=OFF \
     -DBUILD_SHARED_LIBS=OFF \
     -DVERSION=%{version}
-%ninja_build -C %{_vpath_builddir}
+%cmake_build
 
 %install
-%ninja_install -C %{_vpath_builddir}
+%cmake_install
 install -dm755 %{buildroot}/etc/ananicy.d
 tar -xzf %{lapis_sourcedir}/ananicy-rules.tar.gz -C %{buildroot}/etc/ananicy.d --strip-components=1
 install -Dm644 %{lapis_sourcedir}/99-lapis.rules %{buildroot}/etc/ananicy.d/99-lapis.rules

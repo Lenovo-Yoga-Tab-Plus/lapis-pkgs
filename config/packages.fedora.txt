@@ -11,10 +11,10 @@ lapis-dracut
 lapis-utils
 lapis-adbd
 lapis-fingerprint
+ananicy-cpp
 qrtr
 hexagonrpc
 lapis-sensor-proxy
 libcamera
 kernel-lapis
-ananicy-cpp
 lapis-metapkg
