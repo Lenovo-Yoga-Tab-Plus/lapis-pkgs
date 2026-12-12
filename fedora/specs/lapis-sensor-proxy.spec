@@ -1,6 +1,6 @@
 Name:           lapis-sensor-proxy
 Version:        3.9
-Release:        3%{?dist}
+Release:        4%{?dist}
 Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
 License:        GPL-3.0-or-later
 URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
@@ -56,8 +56,10 @@ meson setup build --prefix=/usr --libexecdir=lib --buildtype=plain \
     -Dsystemdsystemunitdir=/usr/lib/systemd/system \
     -Dudevrulesdir=/usr/lib/udev/rules.d
 meson compile -C build
+gcc %{build_cflags} %{build_ldflags} -o build/lapis-gyro %{lapis_sourcedir}/lapis-gyro.c $(pkg-config --cflags --libs libssc)
 
 %install
+install -Dm755 build/lapis-gyro %{buildroot}/usr/bin/lapis-gyro
 install -Dm755 build/src/iio-sensor-proxy \
     %{buildroot}/usr/lib/lapis/iio-sensor-proxy
 # Meson records the build-tree -L as RUNPATH. libssc.so.2 is in /usr/lib64.
@@ -69,6 +71,7 @@ install -Dm644 %{lapis_sourcedir}/lapis-sensor-proxy.conf \
     %{buildroot}/usr/lib/systemd/system/iio-sensor-proxy.service.d/lapis-sensor-proxy.conf
 
 %files
+/usr/bin/lapis-gyro
 /usr/lib/lapis/iio-sensor-proxy
 /usr/lib64/libssc.so.2
 /usr/lib64/libssc.so
