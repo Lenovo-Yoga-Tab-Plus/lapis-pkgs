@@ -12,7 +12,7 @@ command -v uclampset >/dev/null 2>&1 || exit 0
 # SM8650 cpu_capacity: A520 cpu0-1 = 216, A720 cpu5-6 = 803, A720 cpu2-4 = 855,
 # X4 cpu7 = 1024. Setting 512/300 keeps compositor threads off A520 and on the
 # efficient A720 cluster without forcing every idle repaint onto X4 at ~3 GHz.
-uclampset -m 512 -p "$pid" >/dev/null 2>&1 || true
+uclampset -R -m 512 -p "$pid" >/dev/null 2>&1 || true
 
 for task in /proc/"$pid"/task/*; do
     tid="${task##*/}"
@@ -20,7 +20,7 @@ for task in /proc/"$pid"/task/*; do
     read -r comm < "$task/comm" 2>/dev/null || continue
     case "$comm" in
         "KMS thread"|gnome-sh:gdrv*|"Mutter Input Th")
-            uclampset -m 300 -p "$tid" >/dev/null 2>&1 || true
+            uclampset -R -m 300 -p "$tid" >/dev/null 2>&1 || true
             ;;
     esac
 done
