@@ -1,6 +1,6 @@
 Name:           lapis-dracut
 Version:        1.0
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        Dracut modules for the Lenovo Yoga Tab Plus
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -35,6 +35,10 @@ install -Dm644 %{lapis_sourcedir}/71-lapis-plymouth.rules \
 if [ -e /usr/local/bin/lapis-refresh-initramfs ] && \
    [ ! -L /usr/local/bin/lapis-refresh-initramfs ]; then
     rm -f /usr/local/bin/lapis-refresh-initramfs
+fi
+if [ -x /usr/bin/lapis-refresh-initramfs ] && \
+   [ -f /usr/share/kernel/lenovo-lapis/kernel.release ]; then
+    /usr/bin/lapis-refresh-initramfs || :
 fi
 
 %files

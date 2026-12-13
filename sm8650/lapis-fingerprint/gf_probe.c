@@ -194,9 +194,18 @@ static int compat_unload(Object app)
 			     ObjectCounts_pack(0, 0, 0, 0));
 }
 
+static void scrub_mem(void *p, size_t n)
+{
+	volatile unsigned char *v = p;
+
+	while (n--)
+		*v++ = 0;
+}
+
 static unsigned char *read_file(const char *path, size_t *len)
 {
 	unsigned char *buf;
+	off_t sz;
 	ssize_t n;
 	int fd;
 
@@ -206,13 +215,14 @@ static unsigned char *read_file(const char *path, size_t *len)
 		return NULL;
 	}
 
-	*len = (size_t)lseek(fd, 0, SEEK_END);
-	if (lseek(fd, 0, SEEK_SET) < 0) {
+	sz = lseek(fd, 0, SEEK_END);
+	if (sz < 0 || lseek(fd, 0, SEEK_SET) < 0) {
 		fprintf(stderr, "lseek(%s) failed: %s\n", path,
 			strerror(errno));
 		close(fd);
 		return NULL;
 	}
+	*len = (size_t)sz;
 
 	buf = malloc(*len ? *len : 1);
 	if (!buf) {
@@ -795,6 +805,11 @@ static int gk_provision_state(const char *state_path)
 	    a[1].b.size > cap)
 		goto out;
 	cap = a[1].b.size;
+	if (cap < 8) {
+		fprintf(stderr, "gf_probe: Gatekeeper enroll short response (%zu)\n",
+			cap);
+		goto out;
+	}
 	status = get_u32(rsp);
 	plen = get_u32(rsp + 4);
 	if (status || !plen || plen > cap - 8) {
@@ -1015,6 +1030,11 @@ static int gk_hat(const unsigned char challenge[8], unsigned char hat[69])
 		goto out;
 	}
 	cap = a[1].b.size;
+	if (cap < 8) {
+		fprintf(stderr, "gf_probe: Gatekeeper verify short response (%zu)\n",
+			cap);
+		goto out;
+	}
 	status = get_u32(rsp);
 	plen = get_u32(rsp + 4);
 	if (status || !plen || plen > cap - 8) {
@@ -1721,7 +1741,8 @@ int main(int argc, char *argv[])
 		if (embed && mem_addr) {
 			size_t show = data_size < 512 ? data_size : 512;
 
-			if (!c->use_km && !(c->op == 2 && c->cmd == 0x6d) &&
+			if (!c->use_km && !c->use_hat &&
+			    !(c->op == 2 && c->cmd == 0x6d) &&
 			    !(c->op == 1 && c->cmd == 1006))
 				hex_dump("memobj after", mem_addr, data_size, show);
 			if (!r && rsp_out_len >= 8 && !get_u32(rsp_out) &&
@@ -1817,6 +1838,12 @@ int main(int argc, char *argv[])
 	}
 
 unload:
+	scrub_mem(km_rsp, sizeof(km_rsp));
+	scrub_mem(challenge, sizeof(challenge));
+	for (k = 0; k < ncmds; k++) {
+		if (cmds[k].use_km || cmds[k].use_hat)
+			scrub_mem(cmds[k].payload, sizeof(cmds[k].payload));
+	}
 	if (do_unload) {
 		r = compat_unload(app);
 		printf("gf_probe: unload ret=%d (0x%x)\n", r, (unsigned)r);

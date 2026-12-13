@@ -159,19 +159,64 @@ def config_path():
     return os.path.join(home, ".config", "lapis", "pen.json")
 
 
+MAX_CONFIG_BYTES = 65536
+
+
+def _read_user_pen_json(home, uid):
+    """Safely read ~/.config/lapis/pen.json without following symlinks or blocking."""
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    home_fd = config_fd = lapis_fd = file_fd = None
+    try:
+        home_fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY)
+        config_fd = os.open(".config", dir_flags, dir_fd=home_fd)
+        lapis_fd = os.open("lapis", dir_flags, dir_fd=config_fd)
+        file_fd = os.open(
+            "pen.json",
+            os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+            dir_fd=lapis_fd,
+        )
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+            raise OSError("refusing non-regular or foreign pen.json")
+        if info.st_size > MAX_CONFIG_BYTES:
+            raise OSError("pen.json exceeds maximum size")
+        chunks = []
+        total = 0
+        while True:
+            chunk = os.read(file_fd, MAX_CONFIG_BYTES + 1 - total)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_CONFIG_BYTES:
+                raise OSError("pen.json exceeds maximum size")
+            chunks.append(chunk)
+        return b"".join(chunks).decode("utf-8"), info.st_mtime_ns
+    finally:
+        for fd in (file_fd, lapis_fd, config_fd, home_fd):
+            if fd is not None:
+                os.close(fd)
+
+
 def load_config():
-    path = config_path()
+    session = session_user()
     cfg = dict(DEFAULTS)
-    if not path:
+    if session is None:
         return cfg, None, 0
     try:
-        stamp = os.stat(path).st_mtime_ns
-    except OSError:
+        pw = pwd.getpwnam(session[0])
+    except KeyError:
+        return cfg, None, 0
+    path = os.path.join(pw.pw_dir, ".config", "lapis", "pen.json")
+    try:
+        text, stamp = _read_user_pen_json(pw.pw_dir, pw.pw_uid)
+    except FileNotFoundError:
+        return cfg, path, 0
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"pen-button: config {exc}", flush=True)
         return cfg, path, 0
     try:
-        with open(path, encoding="utf-8") as fh:
-            raw = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
         print(f"pen-button: config {exc}", flush=True)
         return cfg, path, stamp
     if not isinstance(raw, dict):
@@ -253,17 +298,30 @@ def save_user_config_key(key, value):
         config_fd = _open_real_dir(home_fd, ".config", pw.pw_uid, pw.pw_gid)
         lapis_fd = _open_real_dir(config_fd, "lapis", pw.pw_uid, pw.pw_gid)
         try:
-            read_fd = os.open("pen.json", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=lapis_fd)
+            read_fd = os.open(
+                "pen.json",
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=lapis_fd,
+            )
         except FileNotFoundError:
             read_fd = None
         if read_fd is not None:
             try:
-                with os.fdopen(read_fd, "r", encoding="utf-8") as fh:
-                    loaded = json.load(fh)
-                    if isinstance(loaded, dict):
-                        data = loaded
-            except (OSError, json.JSONDecodeError):
+                rinfo = os.fstat(read_fd)
+                if (
+                    stat.S_ISREG(rinfo.st_mode)
+                    and rinfo.st_uid == pw.pw_uid
+                    and rinfo.st_size <= MAX_CONFIG_BYTES
+                ):
+                    raw_bytes = os.read(read_fd, MAX_CONFIG_BYTES + 1)
+                    if len(raw_bytes) <= MAX_CONFIG_BYTES:
+                        loaded = json.loads(raw_bytes.decode("utf-8"))
+                        if isinstance(loaded, dict):
+                            data = loaded
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
+            finally:
+                os.close(read_fd)
         data[key] = value
         tmp_name = f".pen.json.{os.getpid()}.{secrets.token_hex(8)}"
         fd = os.open(
@@ -314,10 +372,11 @@ def as_user(user, uid, argv):
     except KeyError:
         pw = None
     home = pw.pw_dir if pw is not None else f"/home/{user}"
+    gid_arg = str(pw.pw_gid) if pw is not None else user
     return [
         "setpriv",
-        f"--reuid={user}",
-        f"--regid={user}",
+        f"--reuid={uid}",
+        f"--regid={gid_arg}",
         "--init-groups",
         "--inh-caps=-all",
         "--",
@@ -636,7 +695,13 @@ def session_call(method, arg=None):
         ])
         if arg is not None:
             cmd.append(arg)
-        result = subprocess.run(cmd, check=False, text=True, capture_output=True)
+        try:
+            result = subprocess.run(
+                cmd, check=False, text=True, capture_output=True, timeout=5,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            last_err = str(exc)
+            continue
         if result.returncode == 0:
             return True
         last_err = (result.stderr or result.stdout or "").strip()
@@ -650,13 +715,24 @@ def launch_app(desktop):
         print("pen-button: no app to launch", flush=True)
         return
     user, uid = session
-    result = subprocess.run(
-        as_user(user, uid, ["gtk-launch", "--", desktop]),
-        check=False, text=True, capture_output=True,
-    )
+    try:
+        result = subprocess.run(
+            as_user(user, uid, ["gtk-launch", "--", desktop]),
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            timeout=5,
+        )
+    except subprocess.TimeoutExpired:
+        print(f"pen-button: launch {desktop} (detached)", flush=True)
+        return
+    except OSError as exc:
+        print(f"pen-button: launch {desktop}: {exc}", flush=True)
+        return
     if result.returncode != 0:
-        err = (result.stderr or result.stdout or "").strip()
-        print(f"pen-button: launch {desktop}: {err}", flush=True)
+        print(f"pen-button: launch {desktop}: exit {result.returncode}", flush=True)
     else:
         print(f"pen-button: launch {desktop}", flush=True)
 
@@ -666,17 +742,20 @@ def notify(summary, body):
     if session is None:
         return
     user, uid = session
-    subprocess.run(
-        as_user(user, uid, [
-            "gdbus", "call", "--session",
-            "--dest", "org.freedesktop.Notifications",
-            "--object-path", "/org/freedesktop/Notifications",
-            "--method", "org.freedesktop.Notifications.Notify",
-            "Pen", "0", "input-tablet", summary, body,
-            "[]", "{}", "5000",
-        ]),
-        check=False, text=True, capture_output=True,
-    )
+    try:
+        subprocess.run(
+            as_user(user, uid, [
+                "gdbus", "call", "--session",
+                "--dest", "org.freedesktop.Notifications",
+                "--object-path", "/org/freedesktop/Notifications",
+                "--method", "org.freedesktop.Notifications.Notify",
+                "Pen", "0", "input-tablet", summary, body,
+                "[]", "{}", "5000",
+            ]),
+            check=False, text=True, capture_output=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def run_action(cfg, which, remote=None):

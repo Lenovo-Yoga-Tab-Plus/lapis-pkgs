@@ -334,7 +334,7 @@ export function installLevelPatches() {
             const held = [...this._modifiers ?? []];
             original.call(this, target);
             for (const keyval of held) {
-                if (this._modifierKeys?.[keyval])
+                if (this._modifierKeys?.has(keyval))
                     this._setModifierEnabled(keyval, true);
             }
         });

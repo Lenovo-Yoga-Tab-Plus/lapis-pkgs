@@ -125,14 +125,17 @@ def get_mode() -> int | None:
 
 
 def hide_if_visible() -> None:
-    subprocess.run(
-        [
-            "busctl", "--user", "set-property",
-            "org.kde.KWin", "/VirtualKeyboard",
-            "org.kde.kwin.VirtualKeyboard", "active", "b", "false",
-        ],
-        capture_output=True, text=True, timeout=3,
-    )
+    try:
+        subprocess.run(
+            [
+                "busctl", "--user", "set-property",
+                "org.kde.KWin", "/VirtualKeyboard",
+                "org.kde.kwin.VirtualKeyboard", "active", "b", "false",
+            ],
+            capture_output=True, text=True, timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        pass
 
 
 def apply(want: int, reason: str) -> None:

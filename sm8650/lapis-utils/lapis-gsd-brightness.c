@@ -142,19 +142,26 @@ void g_dbus_proxy_call(void *proxy, const char *method, void *params,
 		       async_ready_fn callback, void *user_data)
 {
 	static proxy_call_fn real;
+	proxy_call_fn fn = __atomic_load_n(&real, __ATOMIC_ACQUIRE);
 
-	if (!real)
-		real = dlsym(RTLD_NEXT, "g_dbus_proxy_call");
+	if (!fn) {
+		fn = dlsym(RTLD_NEXT, "g_dbus_proxy_call");
+		if (fn)
+			__atomic_store_n(&real, fn, __ATOMIC_RELEASE);
+	}
 	if (drop_auto_target(method)) {
 		if (!complete_dropped(proxy, cancellable, callback, user_data)) {
-			real(proxy, method, params, flags, timeout, cancellable,
-			     callback, user_data);
+			if (fn)
+				fn(proxy, method, params, flags, timeout,
+				   cancellable, callback, user_data);
 			return;
 		}
 		release_params(params);
 		return;
 	}
-	real(proxy, method, params, flags, timeout, cancellable, callback, user_data);
+	if (fn)
+		fn(proxy, method, params, flags, timeout, cancellable,
+		   callback, user_data);
 }
 
 void *g_dbus_proxy_call_sync(void *proxy, const char *method, void *params,
@@ -162,11 +169,15 @@ void *g_dbus_proxy_call_sync(void *proxy, const char *method, void *params,
 			     void **error)
 {
 	static proxy_call_sync_fn real;
+	proxy_call_sync_fn fn = __atomic_load_n(&real, __ATOMIC_ACQUIRE);
 	void *err;
 	void *reply;
 
-	if (!real)
-		real = dlsym(RTLD_NEXT, "g_dbus_proxy_call_sync");
+	if (!fn) {
+		fn = dlsym(RTLD_NEXT, "g_dbus_proxy_call_sync");
+		if (fn)
+			__atomic_store_n(&real, fn, __ATOMIC_RELEASE);
+	}
 	if (drop_auto_target(method)) {
 		reply = empty_reply();
 		if (reply) {
@@ -175,8 +186,8 @@ void *g_dbus_proxy_call_sync(void *proxy, const char *method, void *params,
 		}
 		err = dropped_error();
 		if (!err)
-			return real(proxy, method, params, flags, timeout,
-				    cancellable, error);
+			return fn ? fn(proxy, method, params, flags, timeout,
+				       cancellable, error) : NULL;
 		release_params(params);
 		if (error)
 			*error = err;
@@ -184,5 +195,6 @@ void *g_dbus_proxy_call_sync(void *proxy, const char *method, void *params,
 			free_error(err);
 		return NULL;
 	}
-	return real(proxy, method, params, flags, timeout, cancellable, error);
+	return fn ? fn(proxy, method, params, flags, timeout, cancellable, error)
+		  : NULL;
 }

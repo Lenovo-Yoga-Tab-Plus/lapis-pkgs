@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone target="ACCEPT">
+  <short>Lapis Hotspot</short>
+  <description>
+    Scoped zone for the Lenovo Yoga Tab Plus concurrent Wi-Fi hotspot.
+    Allows DHCP, DNS, and ICMP to the tablet and forwards client traffic
+    to the upstream interface while rejecting all other incoming ports.
+  </description>
+  <rule priority="32767">
+    <reject/>
+  </rule>
+  <protocol value="icmp"/>
+  <protocol value="ipv6-icmp"/>
+  <service name="dhcp"/>
+  <service name="dns"/>
+</zone>

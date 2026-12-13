@@ -1,0 +1,824 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+index f7eb16bc7..e04567962 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -1583,21 +1583,35 @@ static void dpu_crtc_hdr_gamma_release(struct drm_device *dev, void *data)
+ 	dpu_crtc->user_gamma = NULL;
+ }
+ 
+-static bool dpu_crtc_output_is_pq(struct drm_crtc *crtc,
+-				  struct drm_crtc_state *crtc_state)
++static int dpu_crtc_output_is_pq(struct drm_crtc *crtc,
++				 struct drm_crtc_state *crtc_state,
++				 bool *is_pq)
+ {
+ 	struct drm_connector_list_iter conn_iter;
+ 	struct drm_connector *conn;
+ 	bool pq = false;
++	int ret = 0;
++
++	*is_pq = false;
++	if (!crtc_state->connector_mask)
++		return 0;
+ 
+ 	drm_connector_list_iter_begin(crtc->dev, &conn_iter);
+ 	drm_for_each_connector_iter(conn, &conn_iter) {
+ 		const struct drm_connector_state *st;
+ 		const struct hdr_output_metadata *meta;
+ 
++		if (!(crtc_state->connector_mask & drm_connector_mask(conn)))
++			continue;
++
+ 		st = drm_atomic_get_new_connector_state(crtc_state->state, conn);
+-		if (!st)
++		if (!st) {
++			ret = drm_modeset_lock(&crtc->dev->mode_config.connection_mutex,
++					       crtc_state->state->acquire_ctx);
++			if (ret)
++				break;
+ 			st = conn->state;
++		}
+ 		if (!st || st->crtc != crtc)
+ 			continue;
+ 		if (!st->hdr_output_metadata ||
+@@ -1605,14 +1619,19 @@ static bool dpu_crtc_output_is_pq(struct drm_crtc *crtc,
+ 			continue;
+ 
+ 		meta = st->hdr_output_metadata->data;
+-		if (meta->hdmi_metadata_type1.eotf == HDMI_EOTF_SMPTE_ST2084) {
++		if (meta->metadata_type == HDMI_STATIC_METADATA_TYPE1 &&
++		    meta->hdmi_metadata_type1.eotf == HDMI_EOTF_SMPTE_ST2084) {
+ 			pq = true;
+ 			break;
+ 		}
+ 	}
+ 	drm_connector_list_iter_end(&conn_iter);
+ 
+-	return pq;
++	if (ret)
++		return ret;
++
++	*is_pq = pq;
++	return 0;
+ }
+ 
+ /*
+@@ -1725,7 +1744,9 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
+ 
+ 	bool needs_dirtyfb = dpu_crtc_needs_dirtyfb(crtc_state);
+ 
+-	cstate->hdr_pq = dpu_crtc_output_is_pq(crtc, crtc_state);
++	rc = dpu_crtc_output_is_pq(crtc, crtc_state, &cstate->hdr_pq);
++	if (rc)
++		return rc;
+ 	if (cstate->hdr_pq != old_cstate->hdr_pq)
+ 		crtc_state->color_mgmt_changed = true;
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index d44df5cae..bc8ee7c73 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -2191,10 +2191,22 @@ void dpu_encoder_start_frame_done_timer(struct drm_encoder *drm_enc)
+ {
+ 	struct dpu_encoder_virt *dpu_enc;
+ 	unsigned long timeout_ms;
++	u32 fps;
++	unsigned int i;
+ 
+ 	dpu_enc = to_dpu_encoder_virt(drm_enc);
+-	timeout_ms = DPU_ENCODER_FRAME_DONE_TIMEOUT_FRAMES * 1000 /
+-			drm_mode_vrefresh(&drm_enc->crtc->state->adjusted_mode);
++	fps = drm_mode_vrefresh(&drm_enc->crtc->state->adjusted_mode);
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (phys && (phys->avr_enabled || phys->avr_disable_pending) &&
++		    phys->avr_min_fps > 0 && (!fps || phys->avr_min_fps < fps))
++			fps = phys->avr_min_fps;
++	}
++	if (!fps)
++		fps = 60;
++
++	timeout_ms = DPU_ENCODER_FRAME_DONE_TIMEOUT_FRAMES * 1000 / fps;
+ 
+ 	atomic_set(&dpu_enc->frame_done_timeout_ms, timeout_ms);
+ 	mod_timer(&dpu_enc->frame_done_timer,
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+index 0af802deb..8f5e28b96 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -201,6 +201,7 @@ struct dpu_encoder_phys {
+ 	struct dpu_hw_intf_timing_params timing_params;
+ 	u32 avr_min_fps;
+ 	bool avr_enabled;
++	bool avr_disable_pending;
+ };
+ 
+ static inline int dpu_encoder_phys_inc_pending(struct dpu_encoder_phys *phys)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index de219815f..8601519d5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -367,6 +367,9 @@ static void dpu_encoder_phys_vid_update_avr(struct dpu_encoder_phys *phys_enc,
+ 		return;
+ 
+ 	if (want_avr) {
++		phys_enc->avr_disable_pending = false;
++		if (!phys_enc->avr_enabled)
++			atomic_set(&phys_enc->pending_kickoff_cnt, 0);
+ 		if (dpu_encoder_phys_vid_is_master(phys_enc))
+ 			msm_dsi_manager_setup_avr(phys_enc->parent, true);
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+@@ -378,11 +381,14 @@ static void dpu_encoder_phys_vid_update_avr(struct dpu_encoder_phys *phys_enc,
+ 	} else {
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
+-		if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_trigger)
+-			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+-		if (dpu_encoder_phys_vid_is_master(phys_enc))
+-			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++		/*
++		 * INTF_AVR_CONTROL=0 is double-buffered by CTL_FLUSH. Defer
++		 * avr_trigger() until handle_post_kickoff() (after CTL_FLUSH)
++		 * and clear DSI AVR_SUPPORT_ENABLE only after the flush latches.
++		 */
++		if (phys_enc->avr_enabled)
++			phys_enc->avr_disable_pending = true;
+ 	}
+ 
+ 	if (phys_enc->hw_ctl && phys_enc->hw_ctl->ops.update_pending_flush_intf &&
+@@ -456,20 +462,6 @@ static void dpu_encoder_phys_vid_atomic_mode_set(
+ 		struct drm_crtc_state *crtc_state,
+ 		struct drm_connector_state *conn_state)
+ {
+-	unsigned long lock_flags;
+-
+-	if (phys_enc->avr_enabled && phys_enc->hw_intf &&
+-	    phys_enc->hw_intf->ops.avr_ctrl) {
+-		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+-		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
+-		if (phys_enc->hw_intf->ops.avr_trigger)
+-			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
+-		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+-		if (dpu_encoder_phys_vid_is_master(phys_enc))
+-			msm_dsi_manager_setup_avr(phys_enc->parent, false);
+-		phys_enc->avr_enabled = false;
+-	}
+-
+ 	phys_enc->irq[INTR_IDX_VSYNC] = phys_enc->hw_intf->cap->intr_vsync;
+ 
+ 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
+@@ -579,6 +571,8 @@ static void dpu_encoder_phys_vid_enable(struct dpu_encoder_phys *phys_enc)
+ 		ctl->idx - CTL_0, phys_enc->hw_intf->idx);
+ 
+ 	atomic_set(&phys_enc->underrun_cnt, 0);
++	atomic_set(&phys_enc->pending_kickoff_cnt, 0);
++	phys_enc->avr_disable_pending = false;
+ 
+ 	/* ctl_flush & timing engine enable will be triggered by framework */
+ 	if (phys_enc->enable_state == DPU_ENC_DISABLED)
+@@ -616,22 +610,36 @@ static int dpu_encoder_phys_vid_wait_for_commit_done(
+ 		struct dpu_encoder_phys *phys_enc)
+ {
+ 	struct dpu_hw_ctl *hw_ctl = phys_enc->hw_ctl;
++	unsigned int timeout_ms = 50;
+ 	int ret;
+ 
+ 	if (!hw_ctl)
+ 		return 0;
+ 
++	if (phys_enc->avr_enabled || phys_enc->avr_disable_pending) {
++		timeout_ms = phys_enc->avr_min_fps ?
++			max_t(unsigned int, 100, (2000U / phys_enc->avr_min_fps) + 20U) :
++			100;
++	}
++
+ 	ret = wait_event_timeout(phys_enc->pending_kickoff_wq,
+ 		(hw_ctl->ops.get_flush_register(hw_ctl) == 0) &&
+ 		(!phys_enc->avr_enabled ||
+ 		 !dpu_encoder_phys_vid_is_master(phys_enc) ||
+ 		 !atomic_read(&phys_enc->pending_kickoff_cnt)),
+-		msecs_to_jiffies(phys_enc->avr_enabled ? 100 : 50));
++		msecs_to_jiffies(timeout_ms));
+ 	if (ret <= 0) {
++		atomic_set(&phys_enc->pending_kickoff_cnt, 0);
+ 		DPU_ERROR("vblank timeout: %x\n", hw_ctl->ops.get_flush_register(hw_ctl));
+ 		return -ETIMEDOUT;
+ 	}
+ 
++	if (phys_enc->avr_disable_pending) {
++		phys_enc->avr_disable_pending = false;
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++	}
++
+ 	return 0;
+ }
+ 
+@@ -670,6 +678,8 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 	int ret;
+ 	struct dpu_hw_intf_status intf_status = {0};
+ 
++	bool had_avr;
++
+ 	if (!phys_enc->parent || !phys_enc->parent->dev) {
+ 		DPU_ERROR("invalid encoder/device\n");
+ 		return;
+@@ -689,15 +699,13 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 		return;
+ 	}
+ 
+-	if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_ctrl) {
++	had_avr = phys_enc->avr_enabled || phys_enc->avr_disable_pending;
++	if (had_avr && phys_enc->hw_intf->ops.avr_ctrl) {
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
+ 		if (phys_enc->hw_intf->ops.avr_trigger)
+ 			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+-		if (dpu_encoder_phys_vid_is_master(phys_enc))
+-			msm_dsi_manager_setup_avr(phys_enc->parent, false);
+-		phys_enc->avr_enabled = false;
+ 	}
+ 
+ 	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+@@ -744,6 +752,13 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 		}
+ 	}
+ 
++	if (had_avr) {
++		phys_enc->avr_enabled = false;
++		phys_enc->avr_disable_pending = false;
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++	}
++
+ 	dpu_encoder_helper_phys_cleanup(phys_enc);
+ 	phys_enc->enable_state = DPU_ENC_DISABLED;
+ }
+@@ -766,7 +781,8 @@ static void dpu_encoder_phys_vid_handle_post_kickoff(
+ 		phys_enc->enable_state = DPU_ENC_ENABLED;
+ 	}
+ 
+-	if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_trigger) {
++	if ((phys_enc->avr_enabled || phys_enc->avr_disable_pending) &&
++	    phys_enc->hw_intf->ops.avr_trigger) {
+ 		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 		phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36532.c b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+index fb6637441..191446d25 100644
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36532.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+@@ -317,6 +317,7 @@ static void nt36532_power_off(struct nt36532 *ctx)
+ bool nt36532_touch_wake_power(struct drm_panel *panel, bool hold)
+ {
+ 	struct nt36532 *ctx;
++	bool prepared, force_reset;
+ 
+ 	if (!panel || panel->funcs != &nt36532_panel_funcs)
+ 		return false;
+@@ -326,9 +327,14 @@ bool nt36532_touch_wake_power(struct drm_panel *panel, bool hold)
+ 	if (ctx->panel_info->supplies != lapis_supplies)
+ 		return false;
+ 
+-	if (hold && (!ctx->prepared || ctx->force_reset))
++	mutex_lock(&ctx->lock);
++	prepared = ctx->prepared;
++	force_reset = ctx->force_reset;
++	mutex_unlock(&ctx->lock);
++
++	if (hold && (!prepared || force_reset))
+ 		return false;
+-	if (!hold && ctx->touch_wake_power && !ctx->prepared)
++	if (!hold && ctx->touch_wake_power && !prepared)
+ 		nt36532_power_off(ctx);
+ 	ctx->touch_wake_power = hold;
+ 	return true;
+@@ -341,7 +347,9 @@ static int nt36532_prepare(struct drm_panel *panel)
+ 	unsigned int nsupplies = ctx->panel_info->num_supplies;
+ 	int ret;
+ 
++	mutex_lock(&ctx->lock);
+ 	ctx->force_reset = false;
++	mutex_unlock(&ctx->lock);
+ 	/* Reuse the existing regulator votes exactly once. */
+ 	if (ctx->touch_wake_power) {
+ 		ctx->touch_wake_power = false;
+@@ -374,9 +382,7 @@ static int nt36532_prepare(struct drm_panel *panel)
+ powered:
+ 	ret = backlight_disable(ctx->backlight);
+ 	if (ret) {
+-		ktz8866_bias_disable();
+-		regulator_bulk_disable(nsupplies, ctx->supplies);
+-		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
++		nt36532_power_off(ctx);
+ 		return ret;
+ 	}
+ 
+@@ -399,9 +405,7 @@ static int nt36532_prepare(struct drm_panel *panel)
+ 	}
+ 	mutex_unlock(&ctx->lock);
+ 	if (ret < 0) {
+-		gpiod_set_value_cansleep(ctx->reset_gpio, 1);
+-		regulator_bulk_disable(nsupplies, ctx->supplies);
+-		ktz8866_bias_disable();
++		nt36532_power_off(ctx);
+ 		return ret;
+ 	}
+ 
+diff --git a/drivers/input/misc/goodix_fp_spi.c b/drivers/input/misc/goodix_fp_spi.c
+index bc8ce4749..58d8a4b97 100644
+--- a/drivers/input/misc/goodix_fp_spi.c
++++ b/drivers/input/misc/goodix_fp_spi.c
+@@ -188,7 +188,6 @@ static void gf_sendnlmsg(u8 event)
+ 
+ static void gf_nl_data_ready(struct sk_buff *skb)
+ {
+-	struct nlmsghdr *nlh;
+ 	u32 pid;
+ 
+ 	if (!netlink_capable(skb, CAP_SYS_ADMIN))
+@@ -197,8 +196,7 @@ static void gf_nl_data_ready(struct sk_buff *skb)
+ 	if (skb->len < nlmsg_total_size(0))
+ 		return;
+ 
+-	nlh = nlmsg_hdr(skb);
+-	pid = nlh->nlmsg_pid;
++	pid = NETLINK_CB(skb).portid;
+ 	WRITE_ONCE(nl_pid, pid);
+ 	pr_debug("HAL netlink pid %u registered\n", pid);
+ }
+@@ -482,13 +480,18 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 		u32 pid;
+ 
+ 		/*
+-		 * The process that opened /dev/goodix_fp may bind the netlink
+-		 * port without CAP_SYS_ADMIN. Arbitrary netlink senders cannot.
++		 * The process that opened /dev/goodix_fp may bind only its own
++		 * netlink portid (or 0 to unregister) without CAP_SYS_ADMIN.
+ 		 */
+ 		if (copy_from_user(&pid, (void __user *)arg, sizeof(pid))) {
+ 			retval = -EFAULT;
+ 			break;
+ 		}
++		if (pid && pid != task_tgid_vnr(current) &&
++		    pid != task_pid_vnr(current) && !capable(CAP_SYS_ADMIN)) {
++			retval = -EPERM;
++			break;
++		}
+ 		WRITE_ONCE(nl_pid, pid);
+ 		dev_dbg(gf_dev->dev, "netlink pid %u bound via ioctl\n", pid);
+ 		break;
+@@ -686,8 +689,6 @@ static int gf_probe(struct platform_device *pdev)
+ 		goto err_free;
+ 	}
+ 
+-	device_init_wakeup(dev, true);
+-
+ 	gf_dev->misc.minor = MISC_DYNAMIC_MINOR;
+ 	gf_dev->misc.name = GF_DEV_NAME;
+ 	gf_dev->misc.fops = &gf_fops;
+@@ -699,6 +700,8 @@ static int gf_probe(struct platform_device *pdev)
+ 		goto err_free;
+ 	}
+ 
++	device_init_wakeup(dev, true);
++
+ 	return 0;
+ 
+ err_free:
+@@ -710,6 +713,8 @@ static void gf_remove(struct platform_device *pdev)
+ {
+ 	struct gf_dev *gf_dev = platform_get_drvdata(pdev);
+ 
++	device_init_wakeup(&pdev->dev, false);
++
+ 	mutex_lock(&gf_dev->lock);
+ 	gf_dev->removed = true;
+ 	gf_shutdown_open_locked(gf_dev);
+diff --git a/drivers/input/touchscreen/nt36532e.c b/drivers/input/touchscreen/nt36532e.c
+index d45d26f5d..12d019567 100644
+--- a/drivers/input/touchscreen/nt36532e.c
++++ b/drivers/input/touchscreen/nt36532e.c
+@@ -293,9 +293,9 @@ static int nvt_parse_fw(const struct firmware *fw, struct nvt_partition **out,
+ 	}
+ 	for (i = 0; i < info; i++) {
+ 		unsigned int n = i + 2;
+-		u32 off = found_header && second ? end - 0x10 : 0x30 + i * 0x10;
++		u64 off = found_header && second ? (u64)end - 0x10 : 0x30 + (u64)i * 0x10;
+ 
+-		if ((u64)off + 0x10 > fw->size)
++		if (off + 0x10 > fw->size)
+ 			goto bad;
+ 		p[n].sram = nvt_le32(fw->data + off);
+ 		p[n].size = nvt_le32(fw->data + off + 4);
+@@ -306,9 +306,9 @@ static int nvt_parse_fw(const struct firmware *fw, struct nvt_partition **out,
+ 	}
+ 	for (i = 0; i < overlay; i++) {
+ 		unsigned int n = 2 + info + i;
+-		u32 off = p[1].bin + i * 0x10;
++		u64 off = (u64)p[1].bin + (u64)i * 0x10;
+ 
+-		if ((u64)off + 0x10 > fw->size)
++		if (off + 0x10 > fw->size)
+ 			goto bad;
+ 		p[n].sram = nvt_le32(fw->data + off);
+ 		p[n].size = nvt_le32(fw->data + off + 4);
+@@ -1362,7 +1362,7 @@ static ssize_t pen_stats_show(struct device *dev, struct device_attribute *attr,
+ 	mutex_unlock(&ts->lock);
+ 	return len;
+ }
+-static DEVICE_ATTR_RO(pen_stats);
++static DEVICE_ATTR(pen_stats, 0400, pen_stats_show, NULL);
+ 
+ static ssize_t pen_frame_show(struct device *dev, struct device_attribute *attr,
+ 			      char *buf)
+@@ -1381,7 +1381,7 @@ static ssize_t pen_frame_show(struct device *dev, struct device_attribute *attr,
+ 	mutex_unlock(&ts->lock);
+ 	return len;
+ }
+-static DEVICE_ATTR_RO(pen_frame);
++static DEVICE_ATTR(pen_frame, 0400, pen_frame_show, NULL);
+ 
+ static struct attribute *nvt_attrs[] = {
+ 	&dev_attr_touch_stats.attr,
+@@ -1679,6 +1679,8 @@ static int nvt_panel_unpreparing(struct drm_panel_follower *follower)
+ 
+ 	mutex_lock(&ts->lock);
+ 	ts->panel_ready = false;
++	if (!device_may_wakeup(&ts->spi->dev))
++		nvt_disarm_gesture(ts);
+ 	nvt_stop_events(ts, true);
+ 	if (ts->gesture_armed && !nt36532_touch_wake_power(follower->panel, true))
+ 		nvt_disarm_gesture(ts);
+@@ -1698,12 +1700,26 @@ static const struct drm_panel_follower_funcs nvt_panel_funcs = {
+ 
+ static void nvt_quiesce(struct nt36532e *ts, bool allow_wake)
+ {
++	struct drm_panel *panel = ts->panel_follower.panel;
++	bool release_wake_power = false;
++
+ 	mutex_lock(&ts->lock);
+ 	ts->suspended = true;
+-	if (!device_may_wakeup(&ts->spi->dev))
++	if (!allow_wake || !device_may_wakeup(&ts->spi->dev)) {
++		if (ts->gesture_armed)
++			release_wake_power = true;
+ 		nvt_disarm_gesture(ts);
++	}
+ 	nvt_stop_events(ts, allow_wake);
+ 	mutex_unlock(&ts->lock);
++	if (release_wake_power && panel) {
++		mutex_lock(&panel->follower_lock);
++		mutex_lock(&ts->lock);
++		if (!ts->gesture_armed)
++			nt36532_touch_wake_power(panel, false);
++		mutex_unlock(&ts->lock);
++		mutex_unlock(&panel->follower_lock);
++	}
+ 	cancel_delayed_work_sync(&ts->pen_detect_work);
+ 	cancel_work_sync(&ts->resume_work);
+ 	cancel_work_sync(&ts->pen_rate_work);
+diff --git a/drivers/power/supply/lenovo_tb520fu_pen.c b/drivers/power/supply/lenovo_tb520fu_pen.c
+index c5a6ea988..23f26153c 100644
+--- a/drivers/power/supply/lenovo_tb520fu_pen.c
++++ b/drivers/power/supply/lenovo_tb520fu_pen.c
+@@ -514,7 +514,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
+ 	mutex_unlock(&pen->lock);
+ 	return count;
+ }
+-static DEVICE_ATTR_RO(status);
++static DEVICE_ATTR(status, 0400, status_show, NULL);
+ 
+ static struct attribute *pen_attrs[] = {
+ 	&dev_attr_status.attr,
+diff --git a/drivers/tee/qseecom/core.c b/drivers/tee/qseecom/core.c
+index 5391d8c19..c6953d1b2 100644
+--- a/drivers/tee/qseecom/core.c
++++ b/drivers/tee/qseecom/core.c
+@@ -220,6 +220,7 @@ struct qseecom_tee {
+ 	struct qcom_tzmem_pool *mempool;
+ 	struct qseecom_tee_supp supp;
+ 	struct mutex apps_lock;
++	struct mutex stage_lock;
+ 	u32 next_app_gen;
+ 	struct list_head apps;
+ 	u64 ta_bridge;
+@@ -564,7 +565,8 @@ static int qseecom_tee_session_add(struct qseecom_tee_context *ctxdata,
+ 
+ /* Applications this driver loaded, since TZ will not look them up by name. */
+ /*
+- * Is the application a session was opened against still the same one?
++ * Resolve an application session by (app_id, gen) and take a reference to keep
++ * it loaded across an in-flight command.
+  *
+  * TZ hands out application ids as small integers and reuses them, so an id on
+  * its own does not identify anything for longer than the application lives.
+@@ -573,7 +575,7 @@ static int qseecom_tee_session_add(struct qseecom_tee_context *ctxdata,
+  * application the boot chain loaded, which this driver cannot unload and which
+  * therefore cannot be replaced underneath it.
+  */
+-static bool qseecom_tee_app_current(struct qseecom_tee *qtee, u32 app_id,
++static bool qseecom_tee_app_get_gen(struct qseecom_tee *qtee, u32 app_id,
+ 				    u32 gen)
+ {
+ 	struct qseecom_tee_app *app;
+@@ -583,9 +585,14 @@ static bool qseecom_tee_app_current(struct qseecom_tee *qtee, u32 app_id,
+ 
+ 	guard(mutex)(&qtee->apps_lock);
+ 
+-	list_for_each_entry(app, &qtee->apps, node)
+-		if (app->app_id == app_id)
+-			return app->gen == gen;
++	list_for_each_entry(app, &qtee->apps, node) {
++		if (app->app_id == app_id) {
++			if (app->gen != gen)
++				return false;
++			app->users++;
++			return true;
++		}
++	}
+ 
+ 	return false;
+ }
+@@ -664,7 +671,7 @@ static bool qseecom_tee_uuid_is_null(const u8 *uuid)
+ static int qseecom_tee_get_app_name(struct tee_param *param, char *name,
+ 				    size_t name_len)
+ {
+-	size_t size;
++	size_t size, len;
+ 	void *va;
+ 
+ 	if ((param->attr & TEE_IOCTL_PARAM_ATTR_TYPE_MASK) !=
+@@ -682,18 +689,24 @@ static int qseecom_tee_get_app_name(struct tee_param *param, char *name,
+ 	if (IS_ERR(va))
+ 		return PTR_ERR(va);
+ 
+-	if (strnlen(va, size) == size)
+-		return -EINVAL;	/* not NUL-terminated within the memref */
++	/*
++	 * Snapshot from userspace-writable shared memory once before validating
++	 * so a racing thread cannot clear the NUL terminator or inject path
++	 * separators between validation and request_firmware().
++	 */
++	memcpy(name, va, size);
++
++	len = strnlen(name, size);
++	if (!len || len == size)
++		return -EINVAL;	/* empty or not NUL-terminated within memref */
+ 
+ 	/*
+ 	 * The name becomes part of a firmware path, so it must name a file and
+ 	 * not a route out of the firmware directory.
+ 	 */
+-	if (strchr(va, '/') || !strcmp(va, ".") || !strcmp(va, ".."))
++	if (strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, ".."))
+ 		return -EINVAL;
+ 
+-	strscpy(name, va, name_len);
+-
+ 	return 0;
+ }
+ 
+@@ -914,29 +927,28 @@ static int qseecom_tee_invoke_func(struct tee_context *ctx,
+ 		return -EINVAL;
+ 
+ 	/*
+-	 * The application this session names may have been unloaded since,
+-	 * and TZ reuses application ids. Without this the command would be
+-	 * delivered to whatever now holds the id -- an unprivileged client's
+-	 * request arriving at a trusted application it never opened.
++	 * Hold a reference to the application across the entire invoke so a
++	 * concurrent close_session cannot drop the last user, unload the TA,
++	 * and let TZ reuse app_id before qcom_scm_qseecom_app_send() runs.
+ 	 */
+-	if (!qseecom_tee_app_current(ctxdata->qtee, app_id, app_gen))
++	if (!qseecom_tee_app_get_gen(ctxdata->qtee, app_id, app_gen))
+ 		return -ENOENT;
+ 
+ 	ret = qseecom_tee_memref(&param[0], TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_INPUT,
+ 				 &req, &req_size);
+ 	if (ret)
+-		return ret;
++		goto out_put_app;
+ 
+ 	ret = qseecom_tee_memref(&param[1], TEE_IOCTL_PARAM_ATTR_TYPE_MEMREF_OUTPUT,
+ 				 &rsp, &rsp_size);
+ 	if (ret)
+-		return ret;
++		goto out_put_app;
+ 
+ 	for (i = 2; i < arg->num_params; i += 2) {
+ 		ret = qseecom_tee_check_patch(&param[i], &param[i + 1],
+ 					      req_size);
+ 		if (ret)
+-			return ret;
++			goto out_put_app;
+ 	}
+ 
+ 	{
+@@ -965,20 +977,25 @@ static int qseecom_tee_invoke_func(struct tee_context *ctx,
+ 		 * staging buffer is sized from, and a wrapped total would size
+ 		 * it far too small for the copies that follow.
+ 		 */
+-		if (need < req_size || need > QSEECOM_TEE_MAX_XFER)
+-			return -EINVAL;
++		if (need < req_size || need > QSEECOM_TEE_MAX_XFER) {
++			ret = -EINVAL;
++			goto out_put_app;
++		}
+ 
+ 		bc.initial_size = PAGE_ALIGN(need) + PAGE_SIZE;
+ 		bc.max_size = bc.initial_size;
+ 
+ 		bp = qcom_tzmem_pool_new(&bc);
+-		if (IS_ERR(bp))
+-			return PTR_ERR(bp);
++		if (IS_ERR(bp)) {
++			ret = PTR_ERR(bp);
++			goto out_put_app;
++		}
+ 
+ 		b = qcom_tzmem_alloc(bp, bc.initial_size, GFP_KERNEL);
+ 		if (!b) {
+ 			qcom_tzmem_pool_free(bp);
+-			return -ENOMEM;
++			ret = -ENOMEM;
++			goto out_put_app;
+ 		}
+ 
+ 		memset(b, 0, bc.initial_size);
+@@ -1059,7 +1076,7 @@ static int qseecom_tee_invoke_func(struct tee_context *ctx,
+ 		qcom_tzmem_pool_free(bp);
+ 
+ 		if (ret)
+-			return ret;
++			goto out_put_app;
+ 	}
+ 
+ 	/*
+@@ -1069,7 +1086,9 @@ static int qseecom_tee_invoke_func(struct tee_context *ctx,
+ 	arg->ret = 0;
+ 	arg->ret_origin = 0;
+ 
+-	return 0;
++out_put_app:
++	qseecom_tee_app_put(ctxdata->qtee, app_id, app_gen);
++	return ret;
+ }
+ 
+ /*
+@@ -1666,16 +1685,17 @@ static int qseecom_tee_supp_load_app(struct tee_context *ctx,
+ 		goto out_release;
+ 	}
+ 
++	mutex_lock(&qtee->stage_lock);
+ 	if (qseecom_stage_from_ta_heap) {
+ 		if (!qtee->ta_virt || !qtee->ta_bridge_valid) {
+ 			dev_err(qtee->dev, "no TA heap to stage '%s'\n",
+ 				app_name);
+ 			ret = -ENODEV;
+-			goto out_release;
++			goto out_stage_unlock;
+ 		}
+ 		if (img_len > qtee->ta_size) {
+ 			ret = -EFBIG;
+-			goto out_release;
++			goto out_stage_unlock;
+ 		}
+ 		img_phys = qtee->ta_phys;
+ 		aligned = qtee->ta_virt;
+@@ -1686,11 +1706,11 @@ static int qseecom_tee_supp_load_app(struct tee_context *ctx,
+ 				"no qseecom working heap to stage '%s'\n",
+ 				app_name);
+ 			ret = -ENODEV;
+-			goto out_release;
++			goto out_stage_unlock;
+ 		}
+ 		if (img_len > qtee->stage_size) {
+ 			ret = -EFBIG;
+-			goto out_release;
++			goto out_stage_unlock;
+ 		}
+ 		img_phys = qtee->stage_phys;
+ 		aligned = qtee->stage_virt;
+@@ -1710,11 +1730,17 @@ static int qseecom_tee_supp_load_app(struct tee_context *ctx,
+ 		len = img_len;
+ 	}
+ 
+-	if (len < 0)
++	if (len < 0) {
+ 		ret = len;
+-	else
++	} else {
++		/* Staging heaps are mapped MEMREMAP_WC; drain write-combine buffers before SMC. */
++		wmb();
+ 		ret = qcom_scm_qseecom_app_load(img_phys, mdt_len, img_len,
+ 						&app_id);
++	}
++
++out_stage_unlock:
++	mutex_unlock(&qtee->stage_lock);
+ 
+ out_release:
+ 	release_firmware(fw);
+@@ -1775,7 +1801,7 @@ static int qseecom_tee_supp_open_session(struct tee_context *ctx,
+ 	struct qseecom_tee_context *ctxdata = ctx->data;
+ 	struct qseecom_tee *qtee = ctxdata->qtee;
+ 	struct qseecom_tee_listener *listener;
+-	struct tee_shm *shm;
++	struct tee_shm *shm, *shm_ref;
+ 	void *va;
+ 	u32 id;
+ 	int ret;
+@@ -1823,9 +1849,10 @@ static int qseecom_tee_supp_open_session(struct tee_context *ctx,
+ 		return -ENOMEM;
+ 
+ 	/* Held until the listener is withdrawn, so TZ's buffer cannot vanish. */
+-	if (!tee_shm_get_from_id(ctx, tee_shm_get_id(shm))) {
++	shm_ref = tee_shm_get_from_id(ctx, tee_shm_get_id(shm));
++	if (IS_ERR(shm_ref)) {
+ 		kfree(listener);
+-		return -EINVAL;
++		return PTR_ERR(shm_ref);
+ 	}
+ 
+ 	listener->len = param[1].u.memref.size;
+@@ -1840,12 +1867,13 @@ static int qseecom_tee_supp_open_session(struct tee_context *ctx,
+ 	listener->buf = qcom_tzmem_alloc(qtee->mempool, listener->len,
+ 					 GFP_KERNEL);
+ 	if (!listener->buf) {
++		tee_shm_put(shm_ref);
+ 		kfree(listener);
+ 		return -ENOMEM;
+ 	}
+ 
+ 	listener->qtee = qtee;
+-	listener->shm = shm;
++	listener->shm = shm_ref;
+ 	listener->scm.id = id;
+ 	listener->scm.sb = listener->buf;
+ 	listener->scm.sb_len = listener->len;
+@@ -1854,7 +1882,7 @@ static int qseecom_tee_supp_open_session(struct tee_context *ctx,
+ 	ret = qcom_scm_qseecom_listener_register(&listener->scm);
+ 	if (ret) {
+ 		qcom_tzmem_free(listener->buf);
+-		tee_shm_put(shm);
++		tee_shm_put(shm_ref);
+ 		kfree(listener);
+ 		return ret;
+ 	}
+@@ -2224,6 +2252,10 @@ static int qseecom_tee_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	ret = devm_mutex_init(dev, &qtee->stage_lock);
++	if (ret)
++		return ret;
++
+ 	init_waitqueue_head(&qtee->supp.wq);
+ 	INIT_LIST_HEAD(&qtee->apps);
+ 
+diff --git a/drivers/video/backlight/ktz8866.c b/drivers/video/backlight/ktz8866.c
+index b0506dc21..208e9fa2a 100644
+--- a/drivers/video/backlight/ktz8866.c
++++ b/drivers/video/backlight/ktz8866.c
+@@ -198,6 +198,7 @@ void ktz8866_bias_disable(void)
+ 	gpiod_set_value_cansleep(priv->enp_gpio, 0);
+ 	msleep(5);
+ 	bl_ic_ktz8866_hw_en(false);
++	priv->led_state_valid = false;
+ }
+ EXPORT_SYMBOL_GPL(ktz8866_bias_disable);
+ 
+@@ -570,6 +571,13 @@ static const struct attribute_group ktz8866_bl_group = {
+ 	.attrs = ktz8866_bl_attrs,
+ };
+ 
++static void ktz8866_bl_group_remove(void *data)
++{
++	struct backlight_device *bd = data;
++
++	sysfs_remove_group(&bd->dev.kobj, &ktz8866_bl_group);
++}
++
+ static struct attribute *ktz8866_reg_attrs[] = {
+ 	&dev_attr_reg_dump.attr,
+ 	&dev_attr_hbm_level.attr,
+@@ -695,9 +703,13 @@ static int ktz8866_probe(struct i2c_client *client)
+ 
+ 	i2c_set_clientdata(client, backlight_dev);
+ 
+-	ret = devm_device_add_group(&backlight_dev->dev, &ktz8866_bl_group);
++	ret = sysfs_create_group(&backlight_dev->dev.kobj, &ktz8866_bl_group);
+ 	if (ret)
+ 		return dev_err_probe(&client->dev, ret, "hbm attribute\n");
++	ret = devm_add_action_or_reset(&client->dev, ktz8866_bl_group_remove,
++				       backlight_dev);
++	if (ret)
++		return ret;
+ 
+ 	priv = ktz;
+ 	ret = devm_add_action_or_reset(&client->dev, ktz8866_priv_drop, ktz);

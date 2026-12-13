@@ -5,7 +5,10 @@
 set -u
 
 container_up() {
-    pgrep -x lxc-start >/dev/null
+    if command -v lxc-info >/dev/null 2>&1; then
+        [[ $(timeout 1 lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH 2>/dev/null) == RUNNING ]] && return 0
+    fi
+    pgrep -f '[l]xc-start.*(/var/lib/waydroid/lxc|-n[[:space:]]+waydroid)' >/dev/null
 }
 
 while true; do
@@ -15,7 +18,7 @@ while true; do
             --who=Waydroid \
             --why="Waydroid is open" \
             --mode=block \
-            bash -c 'while pgrep -x lxc-start >/dev/null; do sleep 3; done'
+            bash -c 'while [[ $(timeout 1 lxc-info -P /var/lib/waydroid/lxc -n waydroid -sH 2>/dev/null) == RUNNING ]] || pgrep -f "[l]xc-start.*(/var/lib/waydroid/lxc|-n[[:space:]]+waydroid)" >/dev/null; do sleep 3; done'
     fi
     sleep 2
 done

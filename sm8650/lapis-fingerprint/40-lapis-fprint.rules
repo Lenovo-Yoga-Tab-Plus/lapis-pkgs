@@ -1,6 +1,7 @@
 // GNOME runs the shell and Settings as user services, outside the logind
 // session scope. Polkit then treats them as inactive, and fprintd's
-// allow_active policy hides the fingerprint section.
+// allow_active policy hides the fingerprint section. Verify the user has an
+// active local seat session (not just a remote SSH login) before granting.
 polkit.addRule(function(action, subject) {
     if (action.id != "net.reactivated.fprint.device.verify" &&
         action.id != "net.reactivated.fprint.device.enroll")
@@ -9,14 +10,40 @@ polkit.addRule(function(action, subject) {
     if (subject.active)
         return;
 
-    var state = "";
+    // Reject callers belonging to an explicit remote/inactive session.
+    if (subject.session && !subject.local)
+        return;
+
+    var sid = "";
     try {
-        state = polkit.spawn(["loginctl", "show-user", subject.user,
-                              "-p", "State", "--value"]);
+        sid = polkit.spawn(["loginctl", "show-user", subject.user,
+                            "-p", "Display", "--value"]).trim();
     } catch (e) {
         return;
     }
-    if (state.trim() != "active")
+    if (!sid)
+        return;
+
+    var props = "";
+    try {
+        props = polkit.spawn(["loginctl", "show-session", sid,
+                              "-p", "Active", "-p", "Remote", "-p", "Seat"]);
+    } catch (e) {
+        return;
+    }
+    var active = false;
+    var remote = true;
+    var seat = "";
+    var lines = props.split("\n");
+    for (var i = 0; i < lines.length; i++) {
+        if (lines[i] == "Active=yes")
+            active = true;
+        else if (lines[i] == "Remote=no")
+            remote = false;
+        else if (lines[i].indexOf("Seat=") === 0)
+            seat = lines[i].slice(5).trim();
+    }
+    if (!active || remote || !seat)
         return;
 
     if (action.id == "net.reactivated.fprint.device.verify")

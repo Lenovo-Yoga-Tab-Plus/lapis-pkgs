@@ -496,12 +496,28 @@ lapis_delete (FpDevice *device)
     fpi_device_delete_complete (device, error);
 }
 
+static guint32
+lapis_configured_gid (void)
+{
+  const gchar *env = g_getenv ("LAPIS_GID");
+  guint64 val;
+  gchar *end = NULL;
+
+  if (!env || !*env)
+    return LAPIS_DEFAULT_GID;
+  errno = 0;
+  val = g_ascii_strtoull (env, &end, 10);
+  if (errno || !end || *end != '\0' || val > G_MAXUINT32)
+    return LAPIS_DEFAULT_GID;
+  return (guint32) val;
+}
+
 static void
 lapis_clear_storage (FpDevice *device)
 {
   FpiDeviceLapis *self = FPI_DEVICE_LAPIS (device);
   g_autofree gchar *helper = lapis_helper_path ("lapis-fp-delete");
-  g_autofree gchar *gid_str = g_strdup_printf ("%u", LAPIS_DEFAULT_GID);
+  g_autofree gchar *gid_str = g_strdup_printf ("%u", lapis_configured_gid ());
   const gchar *argv[] = { helper, gid_str, "0", NULL };
   GError *error = NULL;
 

@@ -1,6 +1,6 @@
 pkgname=lapis-hotspot
 pkgver=1.0
-pkgrel=6
+pkgrel=7
 pkgdesc='Concurrent Wi-Fi hotspot for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('GPL-2.0-only')
@@ -12,8 +12,9 @@ source=(
   'lapis-hotspot.service'
   '80-lapis-hotspot.rules'
   '99-lapis-hotspot.conf'
+  'lapis-hotspot.xml'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm755 lapis-hotspot "$pkgdir/usr/bin/lapis-hotspot"
@@ -24,4 +25,6 @@ package() {
     "$pkgdir/usr/lib/udev/rules.d/80-lapis-hotspot.rules"
   install -Dm644 99-lapis-hotspot.conf \
     "$pkgdir/usr/lib/NetworkManager/conf.d/99-lapis-hotspot.conf"
+  install -Dm644 lapis-hotspot.xml \
+    "$pkgdir/usr/lib/firewalld/zones/lapis-hotspot.xml"
 }

@@ -57,14 +57,15 @@ PlasmoidItem {
             return
         poll.connectSource("bash -lc " + shellQuote(
             "printf 'TORCH '\n" +
+            "t=0; " +
             "for d in /sys/class/leds/white:torch /sys/class/leds/white:flash; do " +
             "  if [ -f \"$d/brightness\" ]; then " +
             "    b=$(cat \"$d/brightness\" 2>/dev/null || echo 0); " +
             "    m=$(cat \"$d/max_brightness\" 2>/dev/null || echo 1); " +
             "    [ \"$m\" -gt 0 ] || m=1; " +
-            "    echo $(( b * 100 / m )); exit 0; " +
+            "    t=$(( b * 100 / m )); break; " +
             "  fi; " +
-            "done; echo 0\n" +
+            "done; echo \"$t\"\n" +
             "printf 'DOLBY '; /usr/bin/lapis-dolby status 2>/dev/null | awk 'BEGIN{o=0;p=\"dynamic\"} /^on$/{o=1} /^off$/{o=0} /^profile=/{p=substr($0,9)} END{print o, p}'; echo\n" +
             "printf 'CONS '; " +
             "s=$(cat /sys/class/power_supply/qcom-battmgr-bat/charge_control_start_threshold 2>/dev/null || echo); " +

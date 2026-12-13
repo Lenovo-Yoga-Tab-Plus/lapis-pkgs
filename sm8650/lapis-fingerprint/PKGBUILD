@@ -1,6 +1,6 @@
 pkgname=lapis-fingerprint
 pkgver=0.2.0
-pkgrel=7
+pkgrel=8
 pkgdesc='Goodix TEE fingerprint driver and fprintd/GNOME integration for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 license=('LGPL-2.1-or-later' 'BSD-3-Clause' 'BSD-3-Clause-Clear' 'LicenseRef-Goodix-Firmware')
@@ -52,9 +52,9 @@ source=(
 sha256sums=(
   'edc90e02f330a7595ceaf37f2c6ec32ed43541347fe936d3273b0bb2524fd19c'
   '342331a086e07c88d08c3aeafa44af07969fbec7d4725b0eec366399224eca1e'
-  '7270b793de2277c7eaeb9f74523bc7cc1ab91fe7164d25f3d4b48e3165babebc'
+  '8e6cb311c8c0e5ed2293e85d0f4e5a2480b768d615e713e16fd87322831c7336'
   '62de3fc1044b18e08afa01a0dc755b9694b16fb1878d6722ff0433277b86556f'
-  '6ebad58bcf99ffb5fe87184869815236deba91d882cfc69e5fa1c5136fbd6723'
+  'fc7c45ff9e393c48192059efab248fe5c53ea8280caec8e2cf61eb3081d389b6'
   'a194c254d9382cf9d9829361a02c102c574baf9e6b9deea2b1cdc56a8beb9dcc'
   '3cc351e60dd577dd2e393f4303c6dbc08c8b0e352f62d7b28c11556222ae3d63'
   '7a4c017af89e0b13289c8cdc3ae3f011d859be96b740fcff9269c081e4d06fd4'
@@ -67,7 +67,7 @@ sha256sums=(
   '880f01ce4b99b950fc05adb4d9e73d8271a0ed908e33ab6f2ab68549fe2f7e48'
   '025340428982c87175b882c08223daa63945f91ff0648eee4f8f22a454cfe683'
   '4820dec46490ee0973c63006e12beadaad3dcabae61b65d381451b53cd47973e'
-  'fbeca395e397c49d5d74d3dc5bf3c4dd88a688c917287a82ed51e7a8b2cb0d66'
+  'e870d61d4e8cbfddf2fe35125ce770cb0a7ec2f22cdecd4d728b12d5d7f75177'
   'b63330a91ebcae9663f83d00d568298b352c4c4e66bceb931fe00f5aada84f68'
 )
 

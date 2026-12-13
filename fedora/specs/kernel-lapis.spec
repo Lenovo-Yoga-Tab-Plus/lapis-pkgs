@@ -1,4 +1,4 @@
-%global lapis_rel 20
+%global lapis_rel 21
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -87,6 +87,7 @@ patch -Np1 -i %{lapis_sourcedir}/0007-lapis-stock-thermal.patch
 patch -Np1 -i %{lapis_sourcedir}/0008-lapis-cpu-thermal-lmh.patch
 patch -Np1 -i %{lapis_sourcedir}/0009-lapis-geni-uart-mask-io-data-irqs.patch
 patch -Np1 -i %{lapis_sourcedir}/0010-lapis-dpu-vrr.patch
+patch -Np1 -i %{lapis_sourcedir}/0011-lapis-security-and-driver-fixes.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
@@ -119,10 +120,22 @@ make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -e SECURITY_SELINUX_AVC_STATS
 ./scripts/config --file .config -e SECURITY_YAMA
 ./scripts/config --file .config -e SECURITY_LANDLOCK
+./scripts/config --file .config -e SECURITY_LOCKDOWN_LSM
+./scripts/config --file .config -e HARDENED_USERCOPY
+./scripts/config --file .config -e FORTIFY_SOURCE
+./scripts/config --file .config -e SLAB_FREELIST_HARDENED
+./scripts/config --file .config -e SLAB_FREELIST_RANDOM
+./scripts/config --file .config -e INIT_ON_ALLOC_DEFAULT_ON
+./scripts/config --file .config -e LIST_HARDENED
+./scripts/config --file .config -e BUG_ON_DATA_CORRUPTION
+./scripts/config --file .config -e SCHED_STACK_END_CHECK
+./scripts/config --file .config -e SHUFFLE_PAGE_ALLOCATOR
+./scripts/config --file .config -e IO_STRICT_DEVMEM
+./scripts/config --file .config -d LEGACY_PTYS
 ./scripts/config --file .config --set-str LSM "landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"
 ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
 make ARCH=%{karch} olddefconfig
-for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA; do
+for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA SECURITY_LOCKDOWN_LSM HARDENED_USERCOPY FORTIFY_SOURCE SLAB_FREELIST_HARDENED; do
   grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
 done
 

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 import gi
@@ -62,7 +63,18 @@ def which(cmd: str) -> str | None:
 
 
 def run(argv: list[str]) -> None:
-    subprocess.Popen(argv, start_new_session=True)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        log(f"spawn {argv[0]}: {exc}")
+        return
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 def launch_desktop(name: str) -> bool:
@@ -168,35 +180,49 @@ def notify(summary: str, body: str) -> None:
         log(f"notify: {exc}")
 
 
+_toolbox_lock = threading.Lock()
+
+
 def toolbox_menu() -> None:
     if which("kdialog"):
-        result = subprocess.run(
-            [
-                "kdialog",
-                "--title",
-                "Tab Pen Pro",
-                "--menu",
-                "Choose an action",
-                "screenshot",
-                "Screenshot",
-                "easyjot",
-                "Easy Jot",
-                "note",
-                "New note",
-                "magnifier",
-                "Magnifier",
-                "overview",
-                "Overview",
-                "settings",
-                "Pen settings",
-            ],
-            check=False,
-            text=True,
-            capture_output=True,
-        )
-        choice = (result.stdout or "").strip()
-        if result.returncode == 0 and choice:
-            run_action(choice)
+        if not _toolbox_lock.acquire(blocking=False):
+            return
+
+        def _worker() -> None:
+            try:
+                result = subprocess.run(
+                    [
+                        "kdialog",
+                        "--title",
+                        "Tab Pen Pro",
+                        "--menu",
+                        "Choose an action",
+                        "screenshot",
+                        "Screenshot",
+                        "easyjot",
+                        "Easy Jot",
+                        "note",
+                        "New note",
+                        "magnifier",
+                        "Magnifier",
+                        "overview",
+                        "Overview",
+                        "settings",
+                        "Pen settings",
+                    ],
+                    check=False,
+                    text=True,
+                    capture_output=True,
+                )
+                choice = (result.stdout or "").strip()
+                if result.returncode == 0 and choice:
+                    GLib.idle_add(run_action, choice)
+            except OSError as exc:
+                log(f"kdialog: {exc}")
+            finally:
+                _toolbox_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
         return
     notify("Tab Pen Pro", "Open Pen settings from the Lapis tray applet.")
     launch_desktop("page.lapis.Pen.desktop")

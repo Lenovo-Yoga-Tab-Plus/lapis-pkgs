@@ -975,24 +975,28 @@ def follow():
                 ["pactl", "subscribe"],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                text=True,
-                bufsize=1,
+                bufsize=0,
             )
         except OSError:
             time.sleep(2)
             continue
 
         try:
+            fd = proc.stdout.fileno()
+            pending = b""
             while proc.poll() is None:
-                ready, _, _ = select.select([proc.stdout], [], [], 60.0)
+                ready, _, _ = select.select([fd], [], [], 60.0)
                 should_check = False
                 if ready:
-                    line = proc.stdout.readline()
-                    if not line:
+                    chunk = os.read(fd, 4096)
+                    if not chunk:
                         break
-                    lower = line.lower()
-                    if "on sink" in lower or "on server" in lower or "on card" in lower:
-                        should_check = True
+                    pending += chunk
+                    while b"\n" in pending:
+                        raw_line, pending = pending.split(b"\n", 1)
+                        lower = raw_line.decode("utf-8", errors="replace").lower()
+                        if "on sink" in lower or "on server" in lower or "on card" in lower:
+                            should_check = True
                 else:
                     # Periodic safety check if PipeWire rebuilt nodes without an event.
                     should_check = True

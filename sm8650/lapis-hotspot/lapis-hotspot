@@ -6,7 +6,7 @@ set -Eeuo pipefail
 readonly config_file=/etc/lapis-hotspot.conf
 readonly state_dir=/run/lapis-hotspot
 readonly lock_file=/run/lock/lapis-hotspot.lock
-readonly ap_interface=${LAPIS_HOTSPOT_INTERFACE:-lapis-ap0}
+ap_interface=${LAPIS_HOTSPOT_INTERFACE:-lapis-ap0}
 
 die()
 {
@@ -216,21 +216,26 @@ state_value()
 write_state()
 {
 	local temporary=$state_dir/state.new
-	{
-		printf 'parent=%s\n' "$parent_interface"
-		printf 'ap_mac=%s\n' "$ap_mac"
-		printf 'channel=%s\n' "$channel"
-		printf 'address=%s\n' "$HOTSPOT_ADDRESS"
-		printf 'upstream=%s\n' "$upstream_interface"
-		printf 'hostapd_pidfile=%s\n' "$hostapd_pidfile"
-		printf 'dnsmasq_pidfile=%s\n' "$dnsmasq_pidfile"
-		printf 'ip_forward_before=%s\n' "${ip_forward_before:-}"
-		printf 'nat_backend=%s\n' "${nat_backend:-none}"
-		printf 'ap_interface=%s\n' "${ap_interface:-lapis-ap0}"
-		printf 'firewalld_masquerade_added=%s\n' "${firewalld_masquerade_added:-0}"
-		printf 'firewalld_masquerade_zone=%s\n' "${firewalld_masquerade_zone:-}"
-		printf 'passphrase=%s\n' "$HOTSPOT_PASSPHRASE"
-	} >"$temporary"
+	rm -f -- "$temporary"
+	(
+		umask 077
+		{
+			printf 'parent=%s\n' "$parent_interface"
+			printf 'ap_mac=%s\n' "$ap_mac"
+			printf 'channel=%s\n' "$channel"
+			printf 'address=%s\n' "$HOTSPOT_ADDRESS"
+			printf 'upstream=%s\n' "$upstream_interface"
+			printf 'hostapd_pidfile=%s\n' "$hostapd_pidfile"
+			printf 'dnsmasq_pidfile=%s\n' "$dnsmasq_pidfile"
+			printf 'ip_forward_before=%s\n' "${ip_forward_before:-}"
+			printf 'nat_backend=%s\n' "${nat_backend:-none}"
+			printf 'ap_interface=%s\n' "${ap_interface:-lapis-ap0}"
+			printf 'firewalld_ap_zone=%s\n' "${firewalld_ap_zone:-}"
+			printf 'firewalld_masquerade_added=%s\n' "${firewalld_masquerade_added:-0}"
+			printf 'firewalld_masquerade_zone=%s\n' "${firewalld_masquerade_zone:-}"
+			printf 'passphrase=%s\n' "$HOTSPOT_PASSPHRASE"
+		} >"$temporary"
+	)
 	chmod 0600 "$temporary"
 	mv -f "$temporary" "$state_dir/state"
 }
@@ -307,13 +312,24 @@ firewalld_running()
 
 setup_firewalld()
 {
-	# AP stays in trusted. Masquerade belongs on the egress (upstream) zone
-	# — firewalld's nftables backend applies zone masquerade to that zone's
-	# outbound interfaces.
+	# Place the AP in a scoped zone (DHCP/DNS/ICMP + forwarding, rejecting
+	# all other local ports) rather than trusted. Masquerade belongs on the
+	# egress (upstream) zone.
+	firewalld_ap_zone=
 	firewalld_masquerade_added=0
 	firewalld_masquerade_zone=
-	firewall-cmd --zone=trusted --add-interface="$ap_interface" >/dev/null ||
+	local zones ap_zone=
+	zones=$(firewall-cmd --get-zones 2>/dev/null || true)
+	if [[ " $zones " == *" lapis-hotspot "* ]]; then
+		ap_zone=lapis-hotspot
+	elif [[ " $zones " == *" nm-shared "* ]]; then
+		ap_zone=nm-shared
+	else
 		return 1
+	fi
+	firewall-cmd --zone="$ap_zone" --add-interface="$ap_interface" >/dev/null ||
+		return 1
+	firewalld_ap_zone=$ap_zone
 	local zone
 	zone=$(firewall-cmd --get-zone-of-interface="$upstream_interface" 2>/dev/null || true)
 	[[ -n $zone && $zone != no\ zone ]] || zone=public
@@ -324,7 +340,8 @@ setup_firewalld()
 		firewalld_masquerade_added=1
 		firewalld_masquerade_zone=$zone
 	else
-		firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+		firewall-cmd --zone="$ap_zone" --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+		firewalld_ap_zone=
 		return 1
 	fi
 	nat_backend=firewalld
@@ -334,6 +351,7 @@ setup_firewalld()
 setup_nat()
 {
 	nat_backend=none
+	firewalld_ap_zone=
 	firewalld_masquerade_added=0
 	firewalld_masquerade_zone=
 	ip_forward_before=$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null ||
@@ -343,7 +361,9 @@ setup_nat()
 			return 0
 		fi
 		if [[ ${nat_backend:-none} == firewalld ]]; then
-			firewall-cmd --zone=trusted --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+			if [[ -n ${firewalld_ap_zone:-} ]]; then
+				firewall-cmd --zone="$firewalld_ap_zone" --remove-interface="$ap_interface" >/dev/null 2>&1 || true
+			fi
 			if [[ ${firewalld_masquerade_added:-0} == 1 && -n ${firewalld_masquerade_zone:-} ]]; then
 				firewall-cmd --zone="$firewalld_masquerade_zone" --remove-masquerade >/dev/null 2>&1 || true
 			fi
@@ -379,7 +399,8 @@ remove_nat()
 	case ${nat_backend:-none} in
 		nft) nft delete table ip lapis_hotspot 2>/dev/null || true ;;
 		firewalld)
-			firewall-cmd --zone=trusted --remove-interface="${ap_interface:-lapis-ap0}" >/dev/null 2>&1 || true
+			local ap_zone=${firewalld_ap_zone:-trusted}
+			firewall-cmd --zone="$ap_zone" --remove-interface="${ap_interface:-lapis-ap0}" >/dev/null 2>&1 || true
 			if [[ ${firewalld_masquerade_added:-0} == 1 ]]; then
 				# A state file from before the zone was recorded added
 				# masquerade on trusted. Do not guess the upstream zone:
@@ -432,6 +453,7 @@ stop_hotspot()
 	nat_backend=$(state_value nat_backend)
 	ip_forward_before=$(state_value ip_forward_before)
 	ap_interface=$(state_value ap_interface)
+	firewalld_ap_zone=$(state_value firewalld_ap_zone)
 	firewalld_masquerade_added=$(state_value firewalld_masquerade_added)
 	firewalld_masquerade_zone=$(state_value firewalld_masquerade_zone)
 	upstream_interface=$(state_value upstream)

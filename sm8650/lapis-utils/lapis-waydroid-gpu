@@ -36,7 +36,7 @@ can_boost() {
             break
         done
     fi
-    if [[ -z $zone || $(<"$zone/mode") != enabled ]] ||
+    if [[ -z $zone || ! -r $zone/mode || $(<"$zone/mode") != enabled ]] ||
        ! read -r temp < "$zone/temp" || [[ ! $temp =~ ^[0-9]+$ ]]; then
         cool=0
         return 1

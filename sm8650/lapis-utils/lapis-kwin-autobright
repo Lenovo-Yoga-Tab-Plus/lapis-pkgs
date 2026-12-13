@@ -201,7 +201,9 @@ def reload_kwin():
     import signal
     import subprocess
     try:
-        out = subprocess.check_output(["pgrep", "-x", "kwin_wayland"], text=True)
+        out = subprocess.check_output(
+            ["pgrep", "-u", str(os.getuid()), "-x", "kwin_wayland"], text=True
+        )
     except (OSError, subprocess.CalledProcessError):
         return False
     killed = False

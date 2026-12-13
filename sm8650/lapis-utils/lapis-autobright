@@ -25,6 +25,7 @@ import math
 import os
 import pwd
 import signal
+import stat
 import subprocess
 import time
 
@@ -333,16 +334,32 @@ class AutoBright:
 
     def lapis_ambient(self, uid):
         """Optional ~/.config/lapis/autobright (0/1). None if unset."""
+        uid_int = int(uid)
         try:
-            entry = pwd.getpwuid(int(uid))
+            entry = pwd.getpwuid(uid_int)
         except KeyError:
             return None
-        path = os.path.join(entry.pw_dir, ".config", "lapis", "autobright")
+        dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        home_fd = config_fd = lapis_fd = file_fd = None
         try:
-            with open(path, encoding="ascii") as handle:
-                raw = handle.read().strip().lower()
-        except OSError:
+            home_fd = os.open(entry.pw_dir, os.O_RDONLY | os.O_DIRECTORY)
+            config_fd = os.open(".config", dir_flags, dir_fd=home_fd)
+            lapis_fd = os.open("lapis", dir_flags, dir_fd=config_fd)
+            file_fd = os.open(
+                "autobright",
+                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                dir_fd=lapis_fd,
+            )
+            info = os.fstat(file_fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid_int or info.st_size > 65536:
+                return None
+            raw = os.read(file_fd, 65536).decode("ascii", errors="strict").strip().lower()
+        except (OSError, UnicodeDecodeError):
             return None
+        finally:
+            for fd in (file_fd, lapis_fd, config_fd, home_fd):
+                if fd is not None:
+                    os.close(fd)
         if raw in ("1", "true", "on", "yes"):
             return True
         if raw in ("0", "false", "off", "no"):

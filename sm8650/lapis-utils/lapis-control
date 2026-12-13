@@ -71,13 +71,21 @@ class Video(Adw.Window):
         box.append(controls)
         self.set_content(box)
         self.connect("close-request", self.stop)
+        self.closed = False
         self.playing = True
         self.player.set_state(Gst.State.PLAYING)
 
+    def _set_decoder_label(self, name):
+        if not self.closed:
+            self.label.set_label(name)
+        return False
+
     def element_added(self, player, parent, element):
+        if self.closed:
+            return
         factory = element.get_factory()
         if factory and "Decoder/Video" in (factory.get_metadata("klass") or ""):
-            GLib.idle_add(self.label.set_label, factory.get_metadata("long-name"))
+            GLib.idle_add(self._set_decoder_label, factory.get_metadata("long-name"))
 
     def pause(self, button):
         self.playing = not self.playing
@@ -95,6 +103,7 @@ class Video(Adw.Window):
             self.close()
 
     def stop(self, *_):
+        self.closed = True
         self.bus.remove_signal_watch()
         self.player.set_state(self.gst.State.NULL)
         return False
@@ -597,8 +606,10 @@ class Control(Adw.ApplicationWindow):
                 elif method == "HoldProfile":
                     self.release_on_exit(value[0])
             except GLib.Error as exc:
-                self.notify_error(exc.message)
-            self.sync_power()
+                if not self.closed:
+                    self.notify_error(exc.message)
+            if not self.closed:
+                self.sync_power()
         self.proxy.call(method, params, Gio.DBusCallFlags.NONE, 15000, None, finish)
 
     def change_profile(self, row, _):

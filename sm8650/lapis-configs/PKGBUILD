@@ -1,11 +1,11 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=37
+pkgrel=38
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
 depends=('glib2' 'iw')
-backup=('etc/machine-info')
+backup=('etc/machine-info' 'etc/xdg/kwinrc')
 install=lapis-configs.install
 source=(
   'lapis.conf'

@@ -122,12 +122,14 @@ def proxy_lux():
     proxy = _sensor_proxy()
     if proxy is None:
         return None
+    claimed = False
     try:
         from gi.repository import Gio, GLib
         has = proxy.get_cached_property("HasAmbientLight")
         if has is None or not has.unpack():
             return None
         proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+        claimed = True
         level = proxy.get_cached_property("LightLevel")
         if level is None:
             reply = proxy.get_connection().call_sync(
@@ -142,6 +144,13 @@ def proxy_lux():
         return float(level)
     except Exception:
         return None
+    finally:
+        if claimed:
+            try:
+                from gi.repository import Gio
+                proxy.call_sync("ReleaseLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+            except Exception:
+                pass
 
 
 def read_lux(iio):
