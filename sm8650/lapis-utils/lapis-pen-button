@@ -331,6 +331,31 @@ def as_user(user, uid, argv):
     ]
 
 
+def game_session(session):
+    """An exclusive lock disappears even if the desktop application crashes."""
+    if not session:
+        return False
+    uid = int(session[1])
+    try:
+        fd = os.open(f"/run/user/{uid}/lapis-game.lock",
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            pass
+        return False
+    finally:
+        os.close(fd)
+
+
 def find_nt36532e_sysfs():
     for path in sorted(glob.glob("/sys/bus/spi/devices/*/pen_uplink")):
         return os.path.dirname(path)
@@ -827,14 +852,16 @@ def main():
     anchor.open()
 
     def apply_hw_settings(current_cfg):
-        base = find_nt36532e_sysfs()
-        if not base:
-            return
         want = {
             "pen_vibrator": 1 if current_cfg["pen_vibrator"] else 0,
             "pen_uplink": int(current_cfg["pen_uplink"]),
-            "game_mode": int(current_cfg["game_mode"]),
+            "game_mode": 2 if game_session(session_user()) else int(current_cfg["game_mode"]),
         }
+        if want == applied_hw:
+            return
+        base = find_nt36532e_sysfs()
+        if not base:
+            return
         for attr, val in want.items():
             if applied_hw[attr] != val:
                 if write_sysfs_attr(base, attr, val):
@@ -863,7 +890,6 @@ def main():
                 stamp = new_stamp
                 cfg = fresh
                 set_inhibit(cfg["palm"] and in_range)
-                apply_hw_settings(cfg)
                 if cfg["haptic"] and cfg["haptic"] != old_haptic:
                     haptic.play(cfg["haptic"])
                 print(
@@ -873,6 +899,8 @@ def main():
                     f"game={cfg['game_mode']}",
                     flush=True,
                 )
+
+            apply_hw_settings(cfg)
 
         if now >= next_scan:
             next_scan = now + SCAN_INTERVAL
