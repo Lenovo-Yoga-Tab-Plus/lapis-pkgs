@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=17
+pkgrel=18
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -30,6 +30,7 @@ source=(
   '0007-lapis-stock-thermal.patch'
   '0008-lapis-cpu-thermal-lmh.patch'
   '0009-lapis-geni-uart-mask-io-data-irqs.patch'
+  '0010-lapis-dpu-vrr.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -42,6 +43,7 @@ sha256sums=(
   '25200e9ffb4e9504b03c55da4f7f72a156d0b3e16d559dcf48f3bdb18aa1042f'
   '93c2947fe6612912e824c2d3430633a9479a0439299a3b00be7d6cd1bb7fca81'
   'a922f033afb7af33b9597b07df845e5d8395becea6f681895a07490034d26fc4'
+  '4fb45131cf7f03e99ad337738623f95f46fd68c42755098e39c30ac49d25a1fa'
 )
 
 prepare() {
@@ -55,6 +57,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0007-lapis-stock-thermal.patch"
   patch -Np1 -i "$srcdir/0008-lapis-cpu-thermal-lmh.patch"
   patch -Np1 -i "$srcdir/0009-lapis-geni-uart-mask-io-data-irqs.patch"
+  patch -Np1 -i "$srcdir/0010-lapis-dpu-vrr.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"

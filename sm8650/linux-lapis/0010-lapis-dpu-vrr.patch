@@ -1,0 +1,539 @@
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_crtc.c
+@@ -313,7 +313,7 @@
+ 	if (line < vactive_start)
+ 		line -= vactive_start;
+ 	else if (line > vactive_end)
+-		line = line - vfp_end - vactive_start;
++		line = min(line, vfp_end) - vfp_end - vactive_start;
+ 	else
+ 		line -= vactive_start;
+ 
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -198,6 +198,9 @@
+ 	wait_queue_head_t pending_kickoff_wq;
+ 	unsigned int irq[INTR_IDX_MAX];
+ 	bool has_intf_te;
++	struct dpu_hw_intf_timing_params timing_params;
++	u32 avr_min_fps;
++	bool avr_enabled;
+ };
+ 
+ static inline int dpu_encoder_phys_inc_pending(struct dpu_encoder_phys *phys)
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -338,6 +338,66 @@
+ 	spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 
+ 	programmable_fetch_config(phys_enc, &timing_params);
++
++	phys_enc->timing_params = timing_params;
++	phys_enc->avr_min_fps = msm_dsi_manager_get_vrr_min_fps(
++					phys_enc->parent,
++					&phys_enc->cached_mode);
++}
++
++static bool dpu_encoder_phys_vid_needs_single_flush(
++		struct dpu_encoder_phys *phys_enc);
++
++static void dpu_encoder_phys_vid_update_avr(struct dpu_encoder_phys *phys_enc,
++					    bool force_setup)
++{
++	struct drm_crtc *crtc = phys_enc->parent ? phys_enc->parent->crtc : NULL;
++	u32 default_fps = drm_mode_vrefresh(&phys_enc->cached_mode);
++	u32 min_fps = phys_enc->avr_min_fps;
++	bool vrr_on = crtc && crtc->state && crtc->state->vrr_enabled;
++	bool want_avr;
++	unsigned long lock_flags;
++
++	if (!phys_enc->hw_intf || !phys_enc->hw_intf->ops.setup_avr ||
++	    !phys_enc->hw_intf->ops.avr_ctrl)
++		return;
++
++	want_avr = vrr_on && min_fps > 0 && default_fps > min_fps;
++	if (!force_setup && want_avr == phys_enc->avr_enabled)
++		return;
++
++	if (want_avr) {
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, true);
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		phys_enc->hw_intf->ops.setup_avr(phys_enc->hw_intf,
++						 &phys_enc->timing_params,
++						 default_fps, min_fps);
++		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, true);
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++	} else {
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
++		if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_trigger)
++			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++	}
++
++	if (phys_enc->hw_ctl && phys_enc->hw_ctl->ops.update_pending_flush_intf &&
++	    (!dpu_encoder_phys_vid_needs_single_flush(phys_enc) ||
++	     dpu_encoder_phys_vid_is_master(phys_enc)))
++		phys_enc->hw_ctl->ops.update_pending_flush_intf(
++			phys_enc->hw_ctl, phys_enc->hw_intf->idx);
++
++	if (want_avr != phys_enc->avr_enabled && dpu_encoder_phys_vid_is_master(phys_enc))
++		DRM_INFO("dpu_avr: intf%d %s (%u-%u Hz)\n",
++			 phys_enc->hw_intf->idx - INTF_0,
++			 want_avr ? "ON" : "OFF",
++			 min_fps, default_fps);
++
++	phys_enc->avr_enabled = want_avr;
+ }
+ 
+ static void dpu_encoder_phys_vid_vblank_irq(void *arg)
+@@ -396,6 +456,20 @@
+ 		struct drm_crtc_state *crtc_state,
+ 		struct drm_connector_state *conn_state)
+ {
++	unsigned long lock_flags;
++
++	if (phys_enc->avr_enabled && phys_enc->hw_intf &&
++	    phys_enc->hw_intf->ops.avr_ctrl) {
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
++		if (phys_enc->hw_intf->ops.avr_trigger)
++			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++		phys_enc->avr_enabled = false;
++	}
++
+ 	phys_enc->irq[INTR_IDX_VSYNC] = phys_enc->hw_intf->cap->intr_vsync;
+ 
+ 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
+@@ -473,6 +547,7 @@
+ 	dpu_encoder_helper_phys_setup_cdm(phys_enc, fmt, CDM_CDWN_OUTPUT_HDMI);
+ 
+ 	dpu_encoder_phys_vid_setup_timing_engine(phys_enc);
++	dpu_encoder_phys_vid_update_avr(phys_enc, true);
+ 
+ 	/*
+ 	 * For single flush cases (dual-ctl or pp-split), skip setting the
+@@ -547,8 +622,11 @@
+ 		return 0;
+ 
+ 	ret = wait_event_timeout(phys_enc->pending_kickoff_wq,
+-		(hw_ctl->ops.get_flush_register(hw_ctl) == 0),
+-		msecs_to_jiffies(50));
++		(hw_ctl->ops.get_flush_register(hw_ctl) == 0) &&
++		(!phys_enc->avr_enabled ||
++		 !dpu_encoder_phys_vid_is_master(phys_enc) ||
++		 !atomic_read(&phys_enc->pending_kickoff_cnt)),
++		msecs_to_jiffies(phys_enc->avr_enabled ? 100 : 50));
+ 	if (ret <= 0) {
+ 		DPU_ERROR("vblank timeout: %x\n", hw_ctl->ops.get_flush_register(hw_ctl));
+ 		return -ETIMEDOUT;
+@@ -566,6 +644,8 @@
+ 
+ 	drm_enc = phys_enc->parent;
+ 
++	dpu_encoder_phys_vid_update_avr(phys_enc, false);
++
+ 	ctl = phys_enc->hw_ctl;
+ 	if (!ctl->ops.wait_reset_status)
+ 		return;
+@@ -609,6 +689,17 @@
+ 		return;
+ 	}
+ 
++	if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_ctrl) {
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		phys_enc->hw_intf->ops.avr_ctrl(phys_enc->hw_intf, false);
++		if (phys_enc->hw_intf->ops.avr_trigger)
++			phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++		if (dpu_encoder_phys_vid_is_master(phys_enc))
++			msm_dsi_manager_setup_avr(phys_enc->parent, false);
++		phys_enc->avr_enabled = false;
++	}
++
+ 	spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
+ 	phys_enc->hw_intf->ops.enable_timing(phys_enc->hw_intf, 0);
+ 	if (dpu_encoder_phys_vid_is_master(phys_enc))
+@@ -674,6 +765,12 @@
+ 		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
+ 		phys_enc->enable_state = DPU_ENC_ENABLED;
+ 	}
++
++	if (phys_enc->avr_enabled && phys_enc->hw_intf->ops.avr_trigger) {
++		spin_lock_irqsave(phys_enc->enc_spinlock, lock_flags);
++		phys_enc->hw_intf->ops.avr_trigger(phys_enc->hw_intf);
++		spin_unlock_irqrestore(phys_enc->enc_spinlock, lock_flags);
++	}
+ }
+ 
+ static void dpu_encoder_phys_vid_irq_enable(struct dpu_encoder_phys *phys_enc)
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.c
+@@ -609,6 +609,47 @@
+  * @addr: mapped register io address of MDP
+  * @mdss_rev: dpu core's major and minor versions
+  */
++static void dpu_hw_intf_setup_avr(struct dpu_hw_intf *intf,
++				  const struct dpu_hw_intf_timing_params *p,
++				  u32 default_fps, u32 min_fps)
++{
++	struct dpu_hw_blk_reg_map *c = &intf->hw;
++	u32 hsync_period, vsync_period;
++	u32 add_porches = 0;
++	u32 avr_vtotal;
++
++	if (!p || !min_fps || min_fps > default_fps)
++		return;
++
++	hsync_period = p->hsync_pulse_width + p->h_back_porch +
++		       p->width + p->h_front_porch;
++	vsync_period = p->vsync_pulse_width + p->v_back_porch +
++		       p->height + p->v_front_porch;
++
++	if (default_fps > min_fps)
++		add_porches = div_u64((u64)vsync_period * (default_fps - min_fps),
++				      min_fps);
++
++	avr_vtotal = (vsync_period + add_porches) * hsync_period;
++	DPU_REG_WRITE(c, INTF_AVR_VTOTAL, avr_vtotal);
++}
++
++static void dpu_hw_intf_avr_ctrl(struct dpu_hw_intf *intf, bool enable)
++{
++	struct dpu_hw_blk_reg_map *c = &intf->hw;
++
++	DPU_REG_WRITE(c, INTF_AVR_CONTROL, enable ? BIT(0) : 0);
++	/* Continuous AVR mode: hold in extended VFP until AVR_TRIGGER or AVR_VTOTAL. */
++	DPU_REG_WRITE(c, INTF_AVR_MODE, 0);
++}
++
++static void dpu_hw_intf_avr_trigger(struct dpu_hw_intf *intf)
++{
++	struct dpu_hw_blk_reg_map *c = &intf->hw;
++
++	DPU_REG_WRITE(c, INTF_AVR_TRIGGER, 0x1);
++}
++
+ struct dpu_hw_intf *dpu_hw_intf_init(struct drm_device *dev,
+ 				     const struct dpu_intf_cfg *cfg,
+ 				     void __iomem *addr,
+@@ -659,6 +700,9 @@
+ 		else
+ 			c->ops.vsync_sel = dpu_hw_intf_vsync_sel;
+ 		c->ops.disable_autorefresh = dpu_hw_intf_disable_autorefresh;
++		c->ops.setup_avr = dpu_hw_intf_setup_avr;
++		c->ops.avr_ctrl = dpu_hw_intf_avr_ctrl;
++		c->ops.avr_trigger = dpu_hw_intf_avr_trigger;
+ 	}
+ 
+ 	/* Technically, INTF_CONFIG2 is present for DPU 5.0+, but
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_hw_intf.h
+@@ -112,6 +112,14 @@
+ 
+ 	void (*program_intf_cmd_cfg)(struct dpu_hw_intf *intf,
+ 				     struct dpu_hw_intf_cmd_mode_cfg *cmd_mode_cfg);
++
++	void (*setup_avr)(struct dpu_hw_intf *intf,
++			  const struct dpu_hw_intf_timing_params *p,
++			  u32 default_fps, u32 min_fps);
++
++	void (*avr_ctrl)(struct dpu_hw_intf *intf, bool enable);
++
++	void (*avr_trigger)(struct dpu_hw_intf *intf);
+ };
+ 
+ struct dpu_hw_intf {
+--- a/drivers/gpu/drm/msm/dsi/dsi.h
++++ b/drivers/gpu/drm/msm/dsi/dsi.h
+@@ -94,6 +94,7 @@
+ bool msm_dsi_host_timing_db_enabled(struct mipi_dsi_host *host);
+ void msm_dsi_host_flush_timing(struct mipi_dsi_host *host);
+ void msm_dsi_host_disable_timing_db(struct mipi_dsi_host *host);
++void msm_dsi_host_setup_avr(struct mipi_dsi_host *host, bool enable);
+ enum drm_mode_status msm_dsi_host_check_dsc(struct mipi_dsi_host *host,
+ 					    const struct drm_display_mode *mode);
+ unsigned long msm_dsi_host_get_mode_flags(struct mipi_dsi_host *host);
+--- a/drivers/gpu/drm/msm/dsi/dsi_host.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_host.c
+@@ -187,6 +187,7 @@
+ 	bool power_on;
+ 	bool enabled;
+ 	bool timing_db_enabled;
++	bool avr_enabled;
+ 	int irq;
+ };
+ 
+@@ -845,6 +846,8 @@
+ 		data |= DSI_VID_CFG0_VIRT_CHANNEL(msm_host->channel);
+ 		if (msm_dsi_host_is_wide_bus_enabled(&msm_host->base))
+ 			data |= DSI_VID_CFG0_DATABUS_WIDEN;
++		if (msm_host->avr_enabled)
++			data |= DSI_VID_CFG0_AVR_SUPPORT_ENABLE;
+ 		dsi_write(msm_host, REG_DSI_VID_CFG0, data);
+ 
+ 		/* Do not swap RGB colors */
+@@ -2801,6 +2804,25 @@
+ 	mutex_unlock(&msm_host->dev_mutex);
+ }
+ 
++void msm_dsi_host_setup_avr(struct mipi_dsi_host *host, bool enable)
++{
++	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
++	u32 data;
++
++	mutex_lock(&msm_host->dev_mutex);
++	msm_host->avr_enabled = enable;
++	if (msm_host->power_on && (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO)) {
++		data = dsi_read(msm_host, REG_DSI_VID_CFG0);
++		if (enable)
++			data |= DSI_VID_CFG0_AVR_SUPPORT_ENABLE;
++		else
++			data &= ~DSI_VID_CFG0_AVR_SUPPORT_ENABLE;
++		dsi_write(msm_host, REG_DSI_VID_CFG0, data);
++		wmb(); /* Ensure DSI video engine latches AVR_SUPPORT_ENABLE. */
++	}
++	mutex_unlock(&msm_host->dev_mutex);
++}
++
+ enum drm_mode_status msm_dsi_host_check_dsc(struct mipi_dsi_host *host,
+ 					    const struct drm_display_mode *mode)
+ {
+--- a/drivers/gpu/drm/msm/dsi/dsi_manager.c
++++ b/drivers/gpu/drm/msm/dsi/dsi_manager.c
+@@ -921,6 +921,62 @@
+ 	drm_bridge_put(bridge);
+ }
+ 
++unsigned int msm_dsi_manager_get_vrr_min_fps(struct drm_encoder *encoder,
++					     const struct drm_display_mode *mode)
++{
++	struct drm_bridge *bridge;
++	struct msm_dsi *dsi;
++	unsigned int min_fps = 0;
++	int id;
++
++	if (!encoder || !mode)
++		return 0;
++
++	bridge = drm_bridge_chain_get_first_bridge(encoder);
++	if (!bridge || bridge->funcs != &dsi_mgr_bridge_funcs)
++		goto out;
++
++	id = dsi_mgr_bridge_get_id(bridge);
++	dsi = dsi_mgr_get_dsi(id);
++	if (dsi && dsi->next_bridge)
++		min_fps = nt36532_vrr_min_fps(
++				drm_panel_bridge_get_panel(dsi->next_bridge),
++				mode);
++
++out:
++	drm_bridge_put(bridge);
++	return min_fps;
++}
++
++void msm_dsi_manager_setup_avr(struct drm_encoder *encoder, bool enable)
++{
++	struct drm_bridge *bridge;
++	struct msm_dsi *dsi, *other;
++	int id;
++
++	if (!encoder)
++		return;
++
++	bridge = drm_bridge_chain_get_first_bridge(encoder);
++	if (!bridge || bridge->funcs != &dsi_mgr_bridge_funcs)
++		goto out;
++
++	id = dsi_mgr_bridge_get_id(bridge);
++	if (IS_BONDED_DSI() && !IS_MASTER_DSI_LINK(id))
++		goto out;
++
++	dsi = dsi_mgr_get_dsi(id);
++	if (dsi && dsi->host)
++		msm_dsi_host_setup_avr(dsi->host, enable);
++
++	other = dsi_mgr_get_other_dsi(id);
++	if (IS_BONDED_DSI() && other && other->host)
++		msm_dsi_host_setup_avr(other->host, enable);
++
++out:
++	drm_bridge_put(bridge);
++}
++
+ /* initialize bridge */
+ int msm_dsi_manager_connector_init(struct msm_dsi *msm_dsi,
+ 				   struct drm_encoder *encoder)
+--- a/drivers/gpu/drm/msm/msm_atomic.c
++++ b/drivers/gpu/drm/msm/msm_atomic.c
+@@ -157,6 +157,8 @@
+ 			return false;
+ 		if (!crtc_state->active)
+ 			return false;
++		if (crtc_state->vrr_enabled)
++			return false;
+ 		if (++num_crtcs > 1)
+ 			return false;
+ 		*async_crtc = crtc;
+--- a/drivers/gpu/drm/msm/msm_drv.h
++++ b/drivers/gpu/drm/msm/msm_drv.h
+@@ -312,6 +312,9 @@
+ void msm_dsi_manager_pre_kickoff(struct drm_encoder *encoder);
+ void msm_dsi_manager_post_kickoff(struct drm_encoder *encoder);
+ bool msm_dsi_manager_mode_switch_failed(struct drm_encoder *encoder);
++unsigned int msm_dsi_manager_get_vrr_min_fps(struct drm_encoder *encoder,
++					     const struct drm_display_mode *mode);
++void msm_dsi_manager_setup_avr(struct drm_encoder *encoder, bool enable);
+ #else
+ static inline void __init msm_dsi_register(void)
+ {
+@@ -379,6 +382,18 @@
+ {
+ }
+ 
++static inline unsigned int
++msm_dsi_manager_get_vrr_min_fps(struct drm_encoder *encoder,
++				const struct drm_display_mode *mode)
++{
++	return 0;
++}
++
++static inline void msm_dsi_manager_setup_avr(struct drm_encoder *encoder,
++					     bool enable)
++{
++}
++
+ static inline bool
+ msm_dsi_manager_mode_switch_failed(struct drm_encoder *encoder)
+ {
+--- a/drivers/gpu/drm/msm/registers/display/dsi.xml
++++ b/drivers/gpu/drm/msm/registers/display/dsi.xml
+@@ -154,6 +154,7 @@
+ 		<bitfield name="HFP_POWER_STOP" pos="24" type="boolean"/>
+ 		<bitfield name="DATABUS_WIDEN" pos="25" type="boolean"/>
+ 		<bitfield name="PULSE_MODE_HSA_HE" pos="28" type="boolean"/>
++		<bitfield name="AVR_SUPPORT_ENABLE" pos="29" type="boolean"/>
+ 	</reg32>
+ 	<reg32 offset="0x0001c" name="VID_CFG1">
+ 		<bitfield name="R_SEL" pos="0" type="boolean"/>
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36532.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+@@ -637,7 +637,7 @@
+ 	edid[21] = 27;
+ 	edid[22] = 17;
+ 	edid[23] = 120; /* gamma 2.2 */
+-	edid[24] = 0;
++	edid[24] = 0x01; /* EDID 1.4 Continuous Frequency (VRR range limits valid) */
+ 
+ 	wx = DIV_ROUND_CLOSEST((u32)primaries[0] * 1024, 50000);
+ 	wy = DIV_ROUND_CLOSEST((u32)primaries[1] * 1024, 50000);
+@@ -667,7 +667,20 @@
+ 
+ 	edid[57] = 0xfc;
+ 	memcpy(&edid[59], name, sizeof(name));
+-	edid[75] = 0x10;
++	/*
++	 * EDID 1.4 Display Range Limits (0xfd): 48-144 Hz V, 30-300 kHz H
++	 * (byte 76 bit 3 = +255 kHz max H offset), 940 MHz max pixel clock.
++	 */
++	edid[75] = 0xfd;
++	edid[76] = 0x08;
++	edid[77] = 48;
++	edid[78] = 144;
++	edid[79] = 30;
++	edid[80] = 45;
++	edid[81] = 94;
++	edid[82] = 0x01;
++	edid[83] = 0x0a;
++	memset(&edid[84], 0x20, 6);
+ 	edid[93] = 0x10;
+ 	edid[111] = 0x10;
+ 	edid[126] = 1;
+@@ -1329,12 +1342,57 @@
+ 	if (!drm_mode_create_dp_colorspace_property(connector,
+ 						    BIT(DRM_MODE_COLORIMETRY_BT2020_RGB)))
+ 		drm_connector_attach_colorspace_property(connector);
++	if (ctx->panel_info->stage_120_after_kickoff) {
++		drm_connector_attach_vrr_capable_property(connector);
++		drm_connector_set_vrr_capable_property(connector, true);
++		connector->display_info.monitor_range.min_vfreq = 48;
++		connector->display_info.monitor_range.max_vfreq = 144;
++	}
+ 	ctx->hdr_props = true;
+ 	dev_info(dev->dev,
+ 		 "NT36532 HDR: 673 cd/m2 peak, 400 cd/m2 avg, DCI-P3, PQ + SDR gamma\n");
+ }
+ EXPORT_SYMBOL_GPL(nt36532_connector_init);
+ 
++unsigned int nt36532_vrr_min_fps(struct drm_panel *panel,
++				 const struct drm_display_mode *mode)
++{
++	struct nt36532 *ctx;
++	const struct nt36532_panel_mode *pmode;
++	int index;
++	unsigned int hz;
++
++	if (IS_ERR_OR_NULL(panel) || panel->funcs != &nt36532_panel_funcs ||
++	    !mode)
++		return 0;
++
++	ctx = to_nt36532(panel);
++	if (!ctx->panel_info->stage_120_after_kickoff)
++		return 0;
++
++	index = nt36532_find_mode(ctx, mode);
++	if (index < 0)
++		return 0;
++
++	pmode = &ctx->panel_info->modes[index];
++	hz = drm_mode_vrefresh(mode);
++
++	/*
++	 * Stay strictly inside each page's stock VFP-extension envelope:
++	 * - Page 0x91 (HFP 139, 120/60/30 Hz): continuous VRR down to 48 Hz
++	 *   (well within stock 30 Hz VFP, avoids IPS 30 Hz polarity flicker).
++	 * - Page 0x80 (HFP 37, 144/90 Hz): continuous VRR down to 90 Hz
++	 *   (exact stock 90 Hz VFP limit = 3280 lines).
++	 */
++	if (pmode->refresh_b2 == 0x91 && hz > 48)
++		return 48;
++	if (pmode->refresh_b2 == 0x80 && hz > 90)
++		return 90;
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(nt36532_vrr_min_fps);
++
+ void nt36532_pen_set_present(struct drm_panel *panel, bool present)
+ {
+ 	struct nt36532 *ctx;
+--- a/include/drm/panel-novatek-nt36532.h
++++ b/include/drm/panel-novatek-nt36532.h
+@@ -30,6 +30,8 @@
+ const struct drm_display_mode *
+ nt36532_link_mode(struct drm_panel *panel,
+ 		  const struct drm_display_mode *requested);
++unsigned int nt36532_vrr_min_fps(struct drm_panel *panel,
++				 const struct drm_display_mode *mode);
+ #else
+ static inline bool nt36532_touch_wake_power(struct drm_panel *panel, bool hold)
+ {
+@@ -77,6 +79,12 @@
+ {
+ 	return NULL;
+ }
++
++static inline unsigned int nt36532_vrr_min_fps(struct drm_panel *panel,
++					       const struct drm_display_mode *mode)
++{
++	return 0;
++}
+ #endif
+ 
+ #endif
