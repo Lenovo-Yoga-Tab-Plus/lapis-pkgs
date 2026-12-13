@@ -23,11 +23,13 @@ post_upgrade() {
   # Drop the short-lived user-session unit from the review-fixes packaging.
   rm -f /usr/lib/systemd/user/lapis-autobright.service \
     /usr/lib/systemd/user/graphical-session.target.wants/lapis-autobright.service
+  # Waydroid GPU floor daemon removed (optional polling boost).
+  systemctl disable --now lapis-waydroid-gpu.service 2>/dev/null || true
+  rm -f /etc/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service
   systemctl daemon-reload 2>/dev/null || true
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
-  systemctl enable --now lapis-waydroid-gpu.service 2>/dev/null || true
   systemctl enable --now lapis-charge-thermal.service 2>/dev/null || true
   glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 }
@@ -37,7 +39,6 @@ post_install() {
   systemctl enable --now lapis-autobright.service 2>/dev/null || true
   systemctl enable mark-boot-successful.service 2>/dev/null || true
   systemctl enable --now lapis-pen-button.service 2>/dev/null || true
-  systemctl enable --now lapis-waydroid-gpu.service 2>/dev/null || true
   systemctl enable --now lapis-charge-thermal.service 2>/dev/null || true
   glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
 }
