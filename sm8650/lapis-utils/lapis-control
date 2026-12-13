@@ -105,8 +105,11 @@ PPD_PATH = "/org/freedesktop/UPower/PowerProfiles"
 PROPS = "org.freedesktop.DBus.Properties"
 PROFILES = {"power-saver": "Power saver", "balanced": "Balanced", "performance": "Performance"}
 CABC = ("off", "ui", "still", "moving")
+CABC_LABELS = ("Off", "Interface", "Still images", "Motion")
 TOUCH = Path("/sys/bus/spi/devices/spi0.0")
 GPU = Path("/sys/class/devfreq/3d00000.gpu")
+BAT = Path("/sys/class/power_supply/qcom-battmgr-bat")
+USB = Path("/sys/class/power_supply/qcom-battmgr-usb")
 
 
 def read(path):
@@ -129,6 +132,8 @@ def frequency(path, divisor):
 
 
 _THERMAL_CACHE = None
+_PREV_TIS = {}
+_PREV_GPU_TRANS = None
 
 
 def _thermal_paths():
@@ -157,38 +162,98 @@ def _thermal_paths():
     return _THERMAL_CACHE
 
 
-def _peak_temp(entries):
-    best_val, best_name = None, ""
+def _read_temps(entries):
+    vals = []
     for name, path in entries:
         value = number(path)
         if value is not None and -40000 <= value <= 150000:
-            temp = value / 1000
-            if best_val is None or temp > best_val:
-                best_val, best_name = temp, name
-    return best_val, best_name
+            vals.append((value / 1000, name))
+    return vals
+
+
+def _avg_cpu_freq(cpu):
+    policy = Path(f"/sys/devices/system/cpu/cpufreq/policy{cpu}")
+    text = read(policy / "stats/time_in_state")
+    cur = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2:
+            try:
+                cur[int(parts[0])] = int(parts[1])
+            except ValueError:
+                pass
+    prev = _PREV_TIS.get(cpu)
+    _PREV_TIS[cpu] = cur
+    if prev and cur:
+        total_t = 0
+        weighted = 0
+        for freq, ticks in cur.items():
+            dt = ticks - prev.get(freq, 0)
+            if dt > 0:
+                total_t += dt
+                weighted += freq * dt
+        if total_t > 0:
+            return f"{(weighted / total_t) / 1000:,.0f} MHz"
+    return frequency(policy / "scaling_cur_freq", 1000)
+
+
+def _avg_gpu_freq():
+    global _PREV_GPU_TRANS
+    text = read(GPU / "trans_stat")
+    cur = {}
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        head, tail = line.split(":", 1)
+        head = head.strip().lstrip("*").strip()
+        if head.isdigit():
+            cols = tail.split()
+            if cols and cols[-1].isdigit():
+                cur[int(head)] = int(cols[-1])
+    prev = _PREV_GPU_TRANS
+    _PREV_GPU_TRANS = cur
+    if prev and cur:
+        total_t = 0
+        weighted = 0
+        for freq, ms in cur.items():
+            dt = ms - prev.get(freq, 0)
+            if dt > 0:
+                total_t += dt
+                weighted += freq * dt
+        if total_t > 0:
+            return f"{(weighted / total_t) / 1_000_000:,.0f} MHz"
+    return frequency(GPU / "cur_freq", 1000000)
 
 
 def sample():
     """Run on a worker thread. Battery and ADC reads may sleep."""
     groups, cooling_paths, cabc_path = _thermal_paths()
     data = {}
-    cpu_peak, _ = _peak_temp(groups["cpuss"] or groups["cpu"])
-    hot_peak, hot_sensor = _peak_temp(groups["cpu"])
-    gpu_peak, _ = _peak_temp(groups["gpu"])
-    board_peak, _ = _peak_temp(groups["board"])
-    for key, peak in (("cpu", cpu_peak), ("gpu", gpu_peak), ("board", board_peak)):
-        data[key] = f"{peak:.1f} °C" if peak is not None else "—"
-    if hot_sensor and hot_peak is not None:
+    cpuss_vals = _read_temps(groups["cpuss"])
+    core_vals = _read_temps(groups["cpu"])
+    gpu_vals = _read_temps(groups["gpu"])
+    board_vals = _read_temps(groups["board"])
+    if cpuss_vals:
+        cpu_temp = sum(v for v, _ in cpuss_vals) / len(cpuss_vals)
+    elif core_vals:
+        cpu_temp = max(v for v, _ in core_vals)
+    else:
+        cpu_temp = None
+    gpu_temp = max((v for v, _ in gpu_vals), default=None)
+    board_temp = max((v for v, _ in board_vals), default=None)
+    for key, temp in (("cpu", cpu_temp), ("gpu", gpu_temp), ("board", board_temp)):
+        data[key] = f"{temp:.1f} °C" if temp is not None else "—"
+    if core_vals:
+        hot_peak, hot_sensor = max(core_vals)
         data["hotspot"] = f"{hot_sensor.removesuffix('-thermal')} · {hot_peak:.1f} °C"
     else:
         data["hotspot"] = "Unavailable"
     for cpu in (0, 2, 5, 7):
-        policy = Path(f"/sys/devices/system/cpu/cpufreq/policy{cpu}")
-        data[cpu] = frequency(policy / "scaling_cur_freq", 1000)
+        data[cpu] = _avg_cpu_freq(cpu)
     cooling = [s for path in cooling_paths if (s := number(path)) is not None]
     data["cooling"] = (f"{sum(bool(i) for i in cooling)} of {len(cooling)} devices active"
                        if cooling else "Unavailable")
-    data["graphics"] = frequency(GPU / "cur_freq", 1000000)
+    data["graphics"] = _avg_gpu_freq()
     data["floor"] = frequency(GPU / "min_freq", 1000000)
     data["touch"] = {"0": "Normal", "1": "Pen", "2": "Gaming"}.get(
         read(TOUCH / "game_mode"), "Unavailable")
@@ -202,10 +267,30 @@ def sample():
     if len(mem) == 2:
         total = mem["MemTotal:"]
         data["memory"] = f"{(total - mem['MemAvailable:']) / 2**20:.1f} of {total / 2**20:.1f} GiB in use"
-    usb = Path("/sys/class/power_supply/qcom-battmgr-usb")
-    volts, amps = number(usb / "voltage_now"), number(usb / "current_now")
-    data["usb"] = (f"{volts / 1e6:.2f} V · {amps / 1e6:.2f} A · {volts * amps / 1e12:.1f} W"
-                   if volts and volts > 0 and amps is not None and amps > 0 else "No input reading")
+    online = number(USB / "online")
+    volts, amps = number(USB / "voltage_now"), number(USB / "current_now")
+    if online == 0:
+        data["usb"] = "Unplugged"
+    elif volts and volts > 0 and amps is not None and amps > 0:
+        data["usb"] = f"{volts / 1e6:.2f} V · {amps / 1e6:.2f} A · {volts * amps / 1e12:.1f} W"
+    else:
+        data["usb"] = "Connected · idle" if online == 1 else "Unavailable"
+    cap = number(BAT / "capacity")
+    status = read(BAT / "status")
+    btemp = number(BAT / "temp")
+    pnow = number(BAT / "power_now")
+    if pnow is None:
+        bv, bi = number(BAT / "voltage_now"), number(BAT / "current_now")
+        if bv is not None and bi is not None:
+            pnow = (bv * bi) // 1_000_000
+    if cap is not None and status:
+        watts = ""
+        if pnow is not None and abs(pnow) >= 100_000:
+            w = abs(pnow) / 1e6
+            watts = f" · {w:.1f} W"
+        data["bat_title"] = f"{cap}% · {status}{watts}"
+    if btemp is not None:
+        data["bat_temp_c"] = btemp / 10
     return data
 
 
@@ -247,6 +332,10 @@ class Control(Adw.ApplicationWindow):
         self.game = GameSession(self)
         self.busy = self.sampling = self.closed = False
         self.proxy = None
+        self._bat_meta = None
+        self._poll_wake = threading.Event()
+        self._worker = threading.Thread(target=self._sample_loop, daemon=True)
+        self._worker.start()
         self.stack = Adw.ViewStack()
         layout = Adw.ToolbarView()
         header = Adw.HeaderBar()
@@ -321,7 +410,7 @@ class Control(Adw.ApplicationWindow):
         self.row(clocks, "Linux CPU and GPU cooling", "cooling")
         display = self.group(device, "Display")
         self.cabc = Adw.ComboRow(title="Adaptive panel contrast", sensitive=False,
-                                 model=Gtk.StringList.new(["Off", "Interface", "Still images", "Motion"]))
+                                 model=Gtk.StringList.new(list(CABC_LABELS)))
         display.add(self.cabc)
         self.cabc_button = self.button(self.cabc, "Apply", self.set_cabc)
         self.cabc_current = None
@@ -396,18 +485,29 @@ class Control(Adw.ApplicationWindow):
     def set_cabc(self, button):
         self.modify(button, "lapis-charge", "cabc", CABC[self.cabc.get_selected()])
 
+    def _sample_loop(self):
+        # Keep polling on the efficiency cluster so sampling never wakes big/X4 cores.
+        try:
+            os.sched_setaffinity(0, {0, 1})
+        except OSError:
+            pass
+        while self._poll_wake.wait():
+            self._poll_wake.clear()
+            if self.closed:
+                return
+            try:
+                data = sample()
+            except (ValueError, OSError):
+                data = {}
+            GLib.idle_add(self.render, data)
+
     def poll(self):
         if self.closed:
             return False
-        if self.get_mapped() and self.is_active() and not self.sampling:
+        visible = self.get_mapped() and not (hasattr(self, "is_suspended") and self.is_suspended())
+        if visible and not self.sampling:
             self.sampling = True
-            def worker():
-                try:
-                    data = sample()
-                except (ValueError, OSError):
-                    data = {}
-                GLib.idle_add(self.render, data)
-            threading.Thread(target=worker, daemon=True).start()
+            self._poll_wake.set()
         return True
 
     def render(self, data):
@@ -419,6 +519,12 @@ class Control(Adw.ApplicationWindow):
                 self.metrics[key].set_label(value)
             elif key in self.metrics:
                 self.metrics[key].set_subtitle(value)
+        if "bat_title" in data:
+            self.battery.set_title(data["bat_title"])
+        if "bat_temp_c" in data and self._bat_meta:
+            cycles, low, high = self._bat_meta
+            self.battery.set_subtitle(
+                f'{data["bat_temp_c"]:.1f} °C · {cycles} cycles · Limits {low}–{high}%')
         mode = data.get("cabc")
         if mode != self.cabc_current:
             self.cabc_current = mode
@@ -426,7 +532,7 @@ class Control(Adw.ApplicationWindow):
             self.cabc.set_sensitive(supported)
             if supported:
                 self.cabc.set_selected(int(mode))
-            self.cabc.set_subtitle("Current · " + CABC[int(mode)].capitalize() if supported else "Unavailable")
+            self.cabc.set_subtitle("Current · " + CABC_LABELS[int(mode)] if supported else "Unavailable")
 
     def connected(self, source, result):
         if self.closed:
@@ -517,6 +623,7 @@ class Control(Adw.ApplicationWindow):
 
     def on_close(self, *_):
         self.closed = True
+        self._poll_wake.set()
         GLib.source_remove(self.timer)
         if self.game.cookie is not None:
             self.release_on_exit(self.game.cookie)
@@ -553,7 +660,10 @@ class Control(Adw.ApplicationWindow):
                 info = json.loads(out)
                 low = info["charge_control_start_threshold"]
                 high = info["charge_control_end_threshold"]
-                self.battery.set_title(f'{info["capacity"]}% · {info["status"]}')
+                self._bat_meta = (info["cycle_count"], low, high)
+                watts = info.get("power_watts")
+                wstr = f" · {abs(watts):.1f} W" if isinstance(watts, (int, float)) and abs(watts) >= 0.1 else ""
+                self.battery.set_title(f'{info["capacity"]}% · {info["status"]}{wstr}')
                 self.battery.set_subtitle(f'{info["temp_c"]} °C · {info["cycle_count"]} cycles · Limits {low}–{high}%')
                 health = info.get("full_to_design_percent")
                 self.health.set_subtitle(f"{health}% of design capacity" if health else "Unavailable")
