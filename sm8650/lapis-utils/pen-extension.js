@@ -141,9 +141,13 @@ class PenFloat extends St.Widget {
         this._monitorsChangedId = Main.layoutManager.connect('monitors-changed', () => {
             this._onMonitorsChanged();
         });
+        this._fullscreenChangedId = global.display.connect('in-fullscreen-changed', () => {
+            this._syncHandleVisibility();
+        });
 
         this._restore();
         this._place();
+        this._syncHandleVisibility();
         log('pen: floating icon');
     }
 
@@ -227,15 +231,23 @@ class PenFloat extends St.Widget {
         }
     }
 
-    setHandleVisible(visible) {
-        this._floatVisible = !!visible;
-        if (!this._floatVisible) {
+    _isMonitorFullscreen() {
+        return !!this._monitor()?.inFullscreen;
+    }
+
+    _syncHandleVisibility() {
+        if (!this._floatVisible || this._isMonitorFullscreen()) {
             this.closeMenu();
             this._handle.hide();
         } else {
             this._handle.show();
             this._place();
         }
+    }
+
+    setHandleVisible(visible) {
+        this._floatVisible = !!visible;
+        this._syncHandleVisibility();
     }
 
     _place() {
@@ -420,6 +432,10 @@ class PenFloat extends St.Widget {
         if (this._monitorsChangedId) {
             Main.layoutManager.disconnect(this._monitorsChangedId);
             this._monitorsChangedId = 0;
+        }
+        if (this._fullscreenChangedId) {
+            global.display.disconnect(this._fullscreenChangedId);
+            this._fullscreenChangedId = 0;
         }
         if (this._fadeId) {
             GLib.source_remove(this._fadeId);
