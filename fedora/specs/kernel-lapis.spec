@@ -1,4 +1,4 @@
-%global lapis_rel 17
+%global lapis_rel 18
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -85,6 +85,7 @@ patch -Np1 -i %{lapis_sourcedir}/0005-lapis-backlight-resume.patch
 patch -Np1 -i %{lapis_sourcedir}/0006-lapis-x4-cooling.patch
 patch -Np1 -i %{lapis_sourcedir}/0007-lapis-stock-thermal.patch
 patch -Np1 -i %{lapis_sourcedir}/0008-lapis-cpu-thermal-lmh.patch
+patch -Np1 -i %{lapis_sourcedir}/0009-lapis-geni-uart-mask-io-data-irqs.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO

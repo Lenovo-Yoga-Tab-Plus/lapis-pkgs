@@ -1,0 +1,48 @@
+From: Ayman Ragab <aymanrar2c@gmail.com>
+Subject: [PATCH] tty: serial: qcom-geni-serial: mask unused IO data edge interrupts
+
+geni_se_init() sets M_COMMON_GENI_M_IRQ_EN in SE_GENI_M_IRQ_EN, which
+enables M_IO_DATA_ASSERT_EN and M_IO_DATA_DEASSERT_EN (bits 22 and 23).
+qcom_geni_serial_isr() never handles either bit because hardware CTS
+flow control is handled inside the GENI UART sequencer via
+SE_UART_TX_TRANS_CFG.
+
+On TB520FU (SM8650 + WCN7850 Bluetooth UART at 898000.serial), leaving
+these bits unmasked causes 150-195 idle interrupts per second on cpu0
+whenever a paired BLE peripheral (such as the Lenovo Tab Pen Pro) wakes
+the controller on its 15 ms connection interval and toggles CTS.
+
+Mask and clear M_IO_DATA_ASSERT_EN and M_IO_DATA_DEASSERT_EN in
+qcom_geni_serial_port_setup() right after geni_se_select_mode().
+
+---
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -1338,6 +1338,7 @@
+ 	u32 rxstale = DEFAULT_BITS_PER_CHAR * STALE_TIMEOUT;
+ 	u32 proto;
+ 	u32 pin_swap;
++	u32 irq_en;
+ 	int ret;
+ 
+ 	proto = geni_se_read_proto(&port->se);
+@@ -1383,6 +1384,19 @@
+ 			       false, true, true);
+ 	geni_se_init(&port->se, UART_RX_WM, port->rx_fifo_depth - 2);
+ 	geni_se_select_mode(&port->se, port->dev_data->mode);
++	/*
++	 * geni_se_init() enables M_IO_DATA_{ASSERT,DEASSERT}_EN in
++	 * SE_GENI_M_IRQ_EN, firing an interrupt on every IO/CTS edge.
++	 * qcom_geni_serial_isr() ignores these bits (hardware flow control
++	 * is handled autonomously by SE_UART_TX_TRANS_CFG), so leaving them
++	 * unmasked causes an IRQ storm when an idle peer (e.g. Bluetooth)
++	 * toggles CTS on radio wake cycles.
++	 */
++	irq_en = readl(uport->membase + SE_GENI_M_IRQ_EN);
++	irq_en &= ~(M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN);
++	writel(irq_en, uport->membase + SE_GENI_M_IRQ_EN);
++	writel(M_IO_DATA_ASSERT_EN | M_IO_DATA_DEASSERT_EN,
++	       uport->membase + SE_GENI_M_IRQ_CLEAR);
+ 	port->setup = true;
+ 
+ 	return 0;
