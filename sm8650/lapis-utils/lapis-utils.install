@@ -1,4 +1,5 @@
 post_upgrade() {
+  systemctl try-restart lapis-pen-button.service 2>/dev/null || true
   # The privacy-LED daemon modprobed a removed module and spun forever.
   # Kernel v4l2 privacy-LED handles the indicator; stop the leftover unit.
   if systemctl is-enabled --quiet lapis-privacy-led.service 2>/dev/null; then
