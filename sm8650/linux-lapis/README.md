@@ -73,10 +73,16 @@ The CPU sampling period is 1 second and the GPU period is 2 seconds.
 | 48 °C | 1190.4 | 1017.6 | 629 |
 | 50 °C | 1190.4 | 1017.6 | 500 |
 
-Linux uses these values as cooling range endpoints. The step_wise governor
-adjusts states with temperature trends and polls every 250 ms during
-passive cooling. Expect different timing from Android. To audit CPU state
-indices, count down from the highest entry in each policy's stats/time_in_state,
+Linux pins the lower and upper cooling states at each listed cap.
+The CPU zone uses the PMIC ADC thermal monitor. The quiet-gpu-therm
+zone reads the same thermistor through IIO channel 0x14b using
+thermal-generic-adc. Separate zones allow 1000 ms CPU and 2000 ms GPU
+polling, including while cooling. The PMIC can also notify the CPU zone
+on threshold crossings. Other thermal zones may impose stricter caps.
+This implements the case 0 set points and limits under Linux step_wise.
+Lenovo's Android thermal engine and automatic case selection are separate.
+
+To audit CPU state indices, count down from the highest entry in each policy's stats/time_in_state,
 including disabled boost entries. On the tested tablet policy 7 includes
 3302400 kHz at state 0. State 7 selects 2688000 kHz.
 

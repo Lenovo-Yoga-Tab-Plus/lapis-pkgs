@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=14
+pkgrel=15
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -27,6 +27,7 @@ source=(
   '0004-lapis-early-gesture.patch'
   '0005-lapis-backlight-resume.patch'
   '0006-lapis-x4-cooling.patch'
+  '0007-lapis-stock-thermal.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -36,6 +37,7 @@ sha256sums=(
   '9919b3a839a39d951497dade5cf8928b1978195057ec04cdc4e35bb0ede99493'
   '8b5b06a825733fdcfaca2c2e676e54b5d967d9d53431b9aed62d05d35e0054da'
   '2db7e85457753477679f0f2cfc3411a2fe9bd675b6a5498b2a1c348c795552ae'
+  '25200e9ffb4e9504b03c55da4f7f72a156d0b3e16d559dcf48f3bdb18aa1042f'
 )
 
 prepare() {
@@ -46,6 +48,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0004-lapis-early-gesture.patch"
   patch -Np1 -i "$srcdir/0005-lapis-backlight-resume.patch"
   patch -Np1 -i "$srcdir/0006-lapis-x4-cooling.patch"
+  patch -Np1 -i "$srcdir/0007-lapis-stock-thermal.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"

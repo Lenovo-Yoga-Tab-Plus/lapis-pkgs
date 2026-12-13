@@ -1,4 +1,4 @@
-%global lapis_rel 15
+%global lapis_rel 16
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -83,6 +83,7 @@ patch -Np1 -i %{lapis_sourcedir}/0003-lapis-touch-wake.patch
 patch -Np1 -i %{lapis_sourcedir}/0004-lapis-early-gesture.patch
 patch -Np1 -i %{lapis_sourcedir}/0005-lapis-backlight-resume.patch
 patch -Np1 -i %{lapis_sourcedir}/0006-lapis-x4-cooling.patch
+patch -Np1 -i %{lapis_sourcedir}/0007-lapis-stock-thermal.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
