@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        33%{?dist}
+Release:        34%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -80,6 +80,10 @@ install -Dm644 %{lapis_sourcedir}/plasma-keyboard.sh \
     %{buildroot}/etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh
 install -Dm644 %{lapis_sourcedir}/plasma-kwinrc \
     %{buildroot}/etc/xdg/kwinrc
+install -Dm755 %{lapis_sourcedir}/lapis-gnome-uclamp \
+    %{buildroot}/usr/bin/lapis-gnome-uclamp
+install -Dm644 %{lapis_sourcedir}/10-lapis-uclamp.conf \
+    %{buildroot}/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf
 
 mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
@@ -147,3 +151,5 @@ fi
 /usr/bin/lapis-waydroid-identity
 /etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh
 %config(noreplace) /etc/xdg/kwinrc
+/usr/bin/lapis-gnome-uclamp
+/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf

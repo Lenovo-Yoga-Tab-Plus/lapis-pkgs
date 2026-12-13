@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=33
+pkgrel=34
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -37,8 +37,10 @@ source=(
   'plasma-keyboard.sh'
   'plasma-kwinrc'
   'lapis-wifi-suspend'
+  'lapis-gnome-uclamp'
+  '10-lapis-uclamp.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -100,6 +102,10 @@ package() {
     "$pkgdir/etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh"
   install -Dm644 plasma-kwinrc \
     "$pkgdir/etc/xdg/kwinrc"
+  install -Dm755 lapis-gnome-uclamp \
+    "$pkgdir/usr/bin/lapis-gnome-uclamp"
+  install -Dm644 10-lapis-uclamp.conf \
+    "$pkgdir/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf"
 
   install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.

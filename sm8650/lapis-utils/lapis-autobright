@@ -71,6 +71,9 @@ SLOW_PER_S = 0.04
 FAST_PER_S = 0.06
 RAMP_MAX_S = 3.0
 TICK_MS = 50
+IDLE_TICK_MS = 500
+BLANK_TICK_MS = 2000
+PD_CHECK_S = 15.0
 FILTER_S = 0.8
 
 
@@ -165,6 +168,9 @@ class AutoBright:
         self.slider_ready = False
         self.ambient = True
         self.next_setting_check = 0.0
+        self.next_pd_check = 0.0
+        self._pd_sessions = None
+        self._dconf_cache = {}
         self.live_lux = None
         self.live_lux_at = 0.0
         self.sessions = None
@@ -378,10 +384,16 @@ class AutoBright:
         if now < self.next_setting_check:
             return self.ambient
         self.next_setting_check = now + 1.0
-        if self.sync_desktop():
+        users = tuple(self.session_uids())
+        if users != self._pd_sessions or now >= self.next_pd_check:
+            self._pd_sessions = users
+            self.next_pd_check = now + PD_CHECK_S
+            if self.sync_desktop():
+                self.ambient = False
+                return False
+        elif self._plasma:
             self.ambient = False
             return False
-        users = self.session_uids()
         saw = False
         enabled = False
         for uid in users:
@@ -394,6 +406,17 @@ class AutoBright:
             if not os.path.exists(f"/run/user/{uid}/bus"):
                 continue
             try:
+                dconf_path = os.path.join(pwd.getpwuid(int(uid)).pw_dir, ".config", "dconf", "user")
+                mtime_ns = os.stat(dconf_path).st_mtime_ns
+            except (KeyError, OSError):
+                mtime_ns = None
+            cached = self._dconf_cache.get(uid)
+            if mtime_ns is not None and cached is not None and cached[0] == mtime_ns:
+                saw = True
+                if cached[1]:
+                    enabled = True
+                continue
+            try:
                 current = self.gsettings(
                     uid, "get",
                     "org.gnome.settings-daemon.plugins.power",
@@ -402,8 +425,11 @@ class AutoBright:
                 continue
             if current.returncode != 0:
                 continue
+            val = current.stdout.strip() == "true"
+            if mtime_ns is not None:
+                self._dconf_cache[uid] = (mtime_ns, val)
             saw = True
-            if current.stdout.strip() == "true":
+            if val:
                 enabled = True
         if saw:
             self.ambient = enabled
@@ -473,13 +499,13 @@ class AutoBright:
             self.anchor = None
             self.pending_since = None
             self.last_tick = now
-            return
+            return BLANK_TICK_MS
         if not self.ambient_on():
             self.anchor = None
             self.pending_since = None
             self.slider_ready = False
             self.last_tick = now
-            return
+            return IDLE_TICK_MS
         # The cached property can sit at the startup reading. Refresh the
         # live lux a few times a second.
         if self.live_lux is None or now - self.live_lux_at >= 0.5:
@@ -495,14 +521,14 @@ class AutoBright:
             except (GLib.Error, TypeError, ValueError):
                 self.live_lux = None
                 self.last_tick = now
-                return
+                return IDLE_TICK_MS
         lux = self.live_lux
         changed = self.update_anchor(lux, now)
         if now < self.armed_at:
             self.anchor = None
             self.pending_since = None
             self.last_tick = now
-            return
+            return IDLE_TICK_MS
         if not self.slider_ready:
             self.last_written = self.read_pwm()
             self.current = self.last_written / self.max_brightness
@@ -529,6 +555,9 @@ class AutoBright:
         elif self.current > self.target:
             self.current = max(self.target, self.current - self.rate * dt)
         self.write_pwm(round(self.current * self.max_brightness))
+        if abs(self.current - self.target) > 0.0005:
+            return TICK_MS
+        return IDLE_TICK_MS
 
     def close(self):
         self.release_light()
@@ -539,11 +568,13 @@ def main():
     loop = GLib.MainLoop()
 
     def tick():
+        delay = IDLE_TICK_MS
         try:
-            bright.step()
+            delay = bright.step() or IDLE_TICK_MS
         except Exception as exc:
             print(f"brightness step failed: {exc}", flush=True)
-        return True
+        GLib.timeout_add(delay, tick)
+        return GLib.SOURCE_REMOVE
 
     def stop():
         bright.close()
