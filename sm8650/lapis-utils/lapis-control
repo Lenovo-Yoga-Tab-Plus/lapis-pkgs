@@ -128,33 +128,64 @@ def frequency(path, divisor):
     return f"{value / divisor:,.0f} MHz" if value else "—"
 
 
-def sample():
-    """Run on a worker thread. Battery and ADC reads may sleep."""
-    temps = {}
+_THERMAL_CACHE = None
+
+
+def _thermal_paths():
+    global _THERMAL_CACHE
+    if _THERMAL_CACHE is not None:
+        return _THERMAL_CACHE
+    groups = {"cpuss": [], "cpu": [], "gpu": [], "board": []}
     for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
         name = read(zone / "type")
-        if name == "quiet-therm" or name.startswith("gpuss") or (
-                name.startswith("cpu") and name[3:4].isdigit()):
-            value = number(zone / "temp")
-            if value is not None and -40000 <= value <= 150000:
-                temps[name] = value / 1000
+        temp = zone / "temp"
+        if name == "quiet-therm":
+            groups["board"].append((name, temp))
+        elif name.startswith("gpuss"):
+            groups["gpu"].append((name, temp))
+        elif name.startswith("cpuss"):
+            groups["cpuss"].append((name, temp))
+        elif name.startswith("cpu") and name[3:4].isdigit():
+            groups["cpu"].append((name, temp))
+    cooling = [
+        dev / "cur_state"
+        for dev in Path("/sys/class/thermal").glob("cooling_device*")
+        if read(dev / "type").startswith(("cpufreq-", "devfreq-"))
+    ]
+    cabc = next(Path("/sys/class/backlight").glob("*/cabc_mode"), None)
+    _THERMAL_CACHE = (groups, cooling, cabc)
+    return _THERMAL_CACHE
+
+
+def _peak_temp(entries):
+    best_val, best_name = None, ""
+    for name, path in entries:
+        value = number(path)
+        if value is not None and -40000 <= value <= 150000:
+            temp = value / 1000
+            if best_val is None or temp > best_val:
+                best_val, best_name = temp, name
+    return best_val, best_name
+
+
+def sample():
+    """Run on a worker thread. Battery and ADC reads may sleep."""
+    groups, cooling_paths, cabc_path = _thermal_paths()
     data = {}
-    for key, prefix in (("cpu", "cpu"), ("gpu", "gpuss"), ("board", "quiet-therm")):
-        peak, sensor = max(((v, k) for k, v in temps.items() if k.startswith(prefix)),
-                           default=(None, ""))
+    cpu_peak, _ = _peak_temp(groups["cpuss"] or groups["cpu"])
+    hot_peak, hot_sensor = _peak_temp(groups["cpu"])
+    gpu_peak, _ = _peak_temp(groups["gpu"])
+    board_peak, _ = _peak_temp(groups["board"])
+    for key, peak in (("cpu", cpu_peak), ("gpu", gpu_peak), ("board", board_peak)):
         data[key] = f"{peak:.1f} °C" if peak is not None else "—"
-        if key == "cpu":
-            data["hotspot"] = sensor.removesuffix("-thermal") or "Unavailable"
+    if hot_sensor and hot_peak is not None:
+        data["hotspot"] = f"{hot_sensor.removesuffix('-thermal')} · {hot_peak:.1f} °C"
+    else:
+        data["hotspot"] = "Unavailable"
     for cpu in (0, 2, 5, 7):
         policy = Path(f"/sys/devices/system/cpu/cpufreq/policy{cpu}")
         data[cpu] = frequency(policy / "scaling_cur_freq", 1000)
-    cooling = []
-    for dev in Path("/sys/class/thermal").glob("cooling_device*"):
-        name = read(dev / "type")
-        if name.startswith(("cpufreq-", "devfreq-")):
-            state = number(dev / "cur_state")
-            if state is not None:
-                cooling.append(state)
+    cooling = [s for path in cooling_paths if (s := number(path)) is not None]
     data["cooling"] = (f"{sum(bool(i) for i in cooling)} of {len(cooling)} devices active"
                        if cooling else "Unavailable")
     data["graphics"] = frequency(GPU / "cur_freq", 1000000)
@@ -162,7 +193,7 @@ def sample():
     data["touch"] = {"0": "Normal", "1": "Pen", "2": "Gaming"}.get(
         read(TOUCH / "game_mode"), "Unavailable")
     data["wake"] = read(TOUCH / "power/wakeup").capitalize() or "Unavailable"
-    data["cabc"] = next((read(p) for p in Path("/sys/class/backlight").glob("*/cabc_mode")), "")
+    data["cabc"] = read(cabc_path) if cabc_path else ""
     stats = dict(pair.split("=", 1) for pair in read(TOUCH / "touch_stats").split() if "=" in pair)
     data["input"] = (f"{stats.get('frames', '—')} frames · {stats.get('spi_errors', '—')} SPI errors"
                      f" · {stats.get('checksum_errors', '—')} checksum errors")
@@ -238,7 +269,7 @@ class Control(Adw.ApplicationWindow):
             pages.append(page)
         home, gaming, device, checks = pages
         self.metrics = {}
-        overview = self.group(home, "Live temperatures", "Hottest CPU and GPU sensors · Board uses quiet-therm")
+        overview = self.group(home, "Live temperatures", "CPU cluster (cpuss) and GPU sensors · Board uses quiet-therm")
         tiles = Gtk.Box(homogeneous=True, spacing=8)
         for key, title in (("cpu", "CPU"), ("gpu", "GPU"), ("board", "Board")):
             tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card"])
