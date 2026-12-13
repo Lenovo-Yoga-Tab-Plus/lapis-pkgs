@@ -9,6 +9,10 @@ Thresholds:
 Panel CABC, when the backlight exports it:
   /sys/class/backlight/<device>/cabc_mode
   0 off, 1 UI, 2 still, 3 moving.
+
+Double-tap to wake, when the Novatek touchscreen exports gesture_stats:
+  /sys/bus/spi/devices/spi0.0/power/wakeup
+  enabled or disabled.
 """
 
 import argparse
@@ -20,6 +24,7 @@ import time
 
 
 BATTERY = Path("/sys/class/power_supply/qcom-battmgr-bat")
+TOUCH = Path("/sys/bus/spi/devices/spi0.0")
 CONFIG = Path("/etc/lapis-charge.json")
 
 PRESETS = {
@@ -160,10 +165,72 @@ def set_cabc(mode):
     path.write_text(values[mode] + "\n")
 
 
+def validate_dt2w(value):
+    if type(value) is not bool:
+        raise ValueError("dt2w must be a boolean")
+    return value
+
+
+def validate_saved(config):
+    if not isinstance(config, dict):
+        raise ValueError("config must be a JSON object")
+    out = {}
+    if "start" in config or "end" in config:
+        out.update(validate(config))
+    if "dt2w" in config:
+        out["dt2w"] = validate_dt2w(config["dt2w"])
+    if not out:
+        raise ValueError("config has no recognized settings")
+    return out
+
+
+def load_saved():
+    if not CONFIG.exists():
+        return {}
+    try:
+        data = json.loads(CONFIG.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    if "start" in data and "end" in data:
+        try:
+            out.update(validate(data))
+        except ValueError:
+            pass
+    if "dt2w" in data and type(data["dt2w"]) is bool:
+        out["dt2w"] = data["dt2w"]
+    return out
+
+
+def set_dt2w(state, wait_timeout=0):
+    """Write the Novatek touchscreen power/wakeup attribute."""
+    values = {"enabled": "enabled", "on": "enabled", "disabled": "disabled", "off": "disabled"}
+    if isinstance(state, bool):
+        normalized = "enabled" if state else "disabled"
+    elif state in values:
+        normalized = values[state]
+    else:
+        raise ValueError("dt2w state must be enabled, disabled, on, or off")
+    wakeup = TOUCH / "power/wakeup"
+    gesture = TOUCH / "gesture_stats"
+    deadline = time.monotonic() + wait_timeout
+    while not (wakeup.exists() and gesture.exists()):
+        if time.monotonic() >= deadline:
+            raise RuntimeError("double-tap to wake sysfs is not present")
+        time.sleep(0.5)
+    wakeup.write_text(normalized + "\n")
+    return normalized
+
+
 def save(config):
+    merged = load_saved()
+    merged.update(config)
+    validated = validate_saved(merged)
     temporary = CONFIG.with_suffix(".new")
     with temporary.open("w") as stream:
-        json.dump(config, stream, indent=2)
+        json.dump(validated, stream, indent=2)
         stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
@@ -196,6 +263,9 @@ def main():
     commands.add_parser("apply")
     cabc = commands.add_parser("cabc")
     cabc.add_argument("mode", choices=("off", "ui", "on", "still", "moving"))
+    dt2w = commands.add_parser("dt2w")
+    dt2w.add_argument("state", choices=("enabled", "disabled", "on", "off"))
+    add_save(dt2w)
     arguments = parser.parse_args()
 
     if arguments.command in ("status", "health"):
@@ -214,8 +284,24 @@ def main():
         print(f"{path}: {path.read_text().strip() if path else 'missing'}")
         return
 
+    if arguments.command == "dt2w":
+        normalized = set_dt2w(arguments.state)
+        if getattr(arguments, "save", False):
+            save({"dt2w": normalized == "enabled"})
+        print(f"{TOUCH / 'power/wakeup'}: {(TOUCH / 'power/wakeup').read_text().strip()}")
+        return
+
     if arguments.command == "apply":
-        config = validate(json.loads(CONFIG.read_text()))
+        saved = validate_saved(json.loads(CONFIG.read_text()))
+        if "start" in saved and "end" in saved:
+            apply(saved)
+        if "dt2w" in saved:
+            try:
+                set_dt2w(saved["dt2w"], wait_timeout=10)
+            except (OSError, RuntimeError) as error:
+                print(f"lapis-charge: dt2w: {error}", file=sys.stderr)
+        print(json.dumps(status(), indent=2))
+        return
     elif arguments.command == "limit":
         config = {"start": arguments.start, "end": arguments.end}
     elif arguments.command == "preset":

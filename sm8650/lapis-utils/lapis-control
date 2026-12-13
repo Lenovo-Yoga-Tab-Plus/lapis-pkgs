@@ -266,7 +266,9 @@ def sample():
     data["floor"] = frequency(GPU / "min_freq", 1000000)
     data["touch"] = {"0": "Normal", "1": "Pen", "2": "Gaming"}.get(
         read(TOUCH / "game_mode"), "Unavailable")
-    data["wake"] = read(TOUCH / "power/wakeup").capitalize() or "Unavailable"
+    wake_raw = read(TOUCH / "power/wakeup")
+    data["wake"] = wake_raw.capitalize() or "Unavailable"
+    data["dt2w"] = wake_raw if (TOUCH / "gesture_stats").exists() and wake_raw in ("enabled", "disabled") else ""
     data["cabc"] = read(cabc_path) if cabc_path else ""
     stats = dict(pair.split("=", 1) for pair in read(TOUCH / "touch_stats").split() if "=" in pair)
     data["input"] = (f"{stats.get('frames', '—')} frames · {stats.get('spi_errors', '—')} SPI errors"
@@ -423,6 +425,16 @@ class Control(Adw.ApplicationWindow):
         display.add(self.cabc)
         self.cabc_button = self.button(self.cabc, "Apply", self.set_cabc)
         self.cabc_current = None
+        self.dt2w = Adw.SwitchRow(
+            title="Double-tap to wake",
+            subtitle="Wake display with a double tap on the touchscreen",
+            sensitive=False,
+        )
+        display.add(self.dt2w)
+        self.dt2w_current = None
+        self._dt2w_updating = False
+        self._dt2w_busy = False
+        self.dt2w.connect("notify::active", self.set_dt2w)
         if "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", ""):
             for schema, key, title in [
                     ("org.gnome.settings-daemon.plugins.power", "ambient-enabled", "Automatic brightness"),
@@ -494,6 +506,33 @@ class Control(Adw.ApplicationWindow):
     def set_cabc(self, button):
         self.modify(button, "lapis-charge", "cabc", CABC[self.cabc.get_selected()])
 
+    def set_dt2w(self, switch, _):
+        if self._dt2w_updating or self._dt2w_busy:
+            return
+        want = "enabled" if switch.get_active() else "disabled"
+        if want == self.dt2w_current:
+            return
+        self._dt2w_busy = True
+        switch.set_sensitive(False)
+        def done(out, error):
+            self._dt2w_busy = False
+            if self.closed:
+                return
+            if error:
+                self._dt2w_updating = True
+                switch.set_active(self.dt2w_current == "enabled")
+                self._dt2w_updating = False
+                switch.set_sensitive(self.dt2w_current in ("enabled", "disabled"))
+                self.notify_error(error)
+            else:
+                self.dt2w_current = want
+                switch.set_sensitive(True)
+                self.notify_error(
+                    "Double-tap to wake enabled" if want == "enabled" else "Double-tap to wake disabled"
+                )
+            self.poll()
+        run(["pkexec", "/usr/bin/lapis-charge", "dt2w", want, "--save"], done)
+
     def _sample_loop(self):
         # Keep polling on the efficiency cluster so sampling never wakes big/X4 cores.
         try:
@@ -542,6 +581,18 @@ class Control(Adw.ApplicationWindow):
             if supported:
                 self.cabc.set_selected(int(mode))
             self.cabc.set_subtitle("Current · " + CABC_LABELS[int(mode)] if supported else "Unavailable")
+        dt2w = data.get("dt2w")
+        if not self._dt2w_busy and dt2w != self.dt2w_current:
+            self.dt2w_current = dt2w
+            supported = dt2w in ("enabled", "disabled")
+            self._dt2w_updating = True
+            self.dt2w.set_active(dt2w == "enabled")
+            self._dt2w_updating = False
+            self.dt2w.set_sensitive(supported)
+            self.dt2w.set_subtitle(
+                "Wake display with a double tap on the touchscreen"
+                if supported else "Unavailable on this kernel"
+            )
 
     def connected(self, source, result):
         if self.closed:

@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=63
+pkgrel=64
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -99,7 +99,7 @@ source=(
   'lapis-touch-wake.service'
 )
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            '94ed039934065415e2fede6791c36564839e6636d3ed9c1c07e0b2465f0a69ed'
+            '47e332b8a677cad01c228417fe7af1bc4e437963f56a19f124391c201d9ab49f'
             '49b9babb0bf9a4b16f6338ce0b6097b2451b85cbbf84786aea62bfc1b555ebd6'
             '8e4429a7063ac38d30c86c5d27ebde13010bb319f8ddf21cd5e94d14b4484379'
             'df6547db1cf52a5b22625fd99be391b344d844c4e45bf1ac68a1e40be96face0'
