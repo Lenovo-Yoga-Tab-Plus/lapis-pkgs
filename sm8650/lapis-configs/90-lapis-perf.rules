@@ -7,7 +7,7 @@ ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyGS0", TAG+="systemd", ENV{SYSTEMD_W
 # random reads.
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="128"
 
-# Poll Adreno 750 and UFS devfreq every 10 ms instead of 50-60 ms so 144 Hz
-# UI animations and scroll bursts ramp frequency within ~1-2 frames.
+# Poll Adreno 750 every 10 ms so 120-144 Hz animations ramp within ~1-2 frames,
+# and keep UFS devfreq at 50 ms so idle storage does not wake the CPU 100 Hz.
 ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="3d00000.gpu", ATTR{polling_interval}="10"
-ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{polling_interval}="10"
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{polling_interval}="50"

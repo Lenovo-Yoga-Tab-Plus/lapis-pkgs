@@ -22,14 +22,17 @@ LIM=(6000000 3000000 2000000 500000)
 [ -e "$ICL" ] || exit 0
 [ -e "$CMAX" ] || exit 0
 
-zone_temp() {
-    local z
+ZONE=""
+find_zone() {
+    local z type
     for z in /sys/class/thermal/thermal_zone*; do
-        if [ "$(cat "$z/type" 2>/dev/null)" = "ufs-therm" ]; then
-            cat "$z/temp" 2>/dev/null
-            return
+        read -r type < "$z/type" 2>/dev/null || continue
+        if [ "$type" = "ufs-therm" ]; then
+            ZONE=$z
+            return 0
         fi
     done
+    return 1
 }
 
 current_level=0
@@ -40,7 +43,7 @@ apply_level() {
     if [ "$level" -gt 0 ]; then
         want=${LIM[$((level - 1))]}
     else
-        want=$(cat "$CMAX" 2>/dev/null) || return 0
+        read -r want < "$CMAX" 2>/dev/null || return 0
     fi
     if [ "$applied" != "$want" ]; then
         if echo "$want" > "$ICL" 2>/dev/null; then
@@ -51,20 +54,30 @@ apply_level() {
 
 restore() {
     local want
-    want=$(cat "$CMAX" 2>/dev/null) && echo "$want" > "$ICL" 2>/dev/null
+    read -r want < "$CMAX" 2>/dev/null && echo "$want" > "$ICL" 2>/dev/null
     applied=0
 }
 trap 'restore; exit 0' TERM INT
 
 while true; do
-    temp=$(zone_temp)
+    online=0
+    read -r online < "$ONLINE" 2>/dev/null || online=0
+    if [ "$online" != "1" ] && [ "$current_level" -eq 0 ] && [ "$applied" = "0" ] && [ -z "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
+        sleep 5
+        continue
+    fi
+    if [ -n "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
+        temp=$LAPIS_CHARGE_THERMAL_FORCE_TEMP
+    else
+        temp=""
+        if [ -z "$ZONE" ] || [ ! -r "$ZONE/temp" ]; then
+            find_zone || true
+        fi
+        [ -n "$ZONE" ] && read -r temp < "$ZONE/temp" 2>/dev/null || temp=""
+    fi
     if [ -z "${temp:-}" ] || ! [ "$temp" -ge 0 ] 2>/dev/null; then
         sleep 2
         continue
-    fi
-    # Test hook: LAPIS_CHARGE_THERMAL_FORCE_TEMP overrides the sensor.
-    if [ -n "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
-        temp=$LAPIS_CHARGE_THERMAL_FORCE_TEMP
     fi
     while [ "$current_level" -lt 4 ] && [ "$temp" -ge "${THR[$current_level]}" ]; do
         current_level=$((current_level + 1))
@@ -72,9 +85,9 @@ while true; do
     while [ "$current_level" -gt 0 ] && [ "$temp" -lt "${CLR[$((current_level - 1))]}" ]; do
         current_level=$((current_level - 1))
     done
-    if [ "$(cat "$ONLINE" 2>/dev/null)" = "1" ]; then
+    if [ "$online" = "1" ]; then
         apply_level "$current_level"
-    elif [ "$current_level" -gt 0 ]; then
+    elif [ "$current_level" -gt 0 ] || [ "$applied" != "0" ]; then
         restore
         current_level=0
     fi

@@ -984,7 +984,7 @@ def follow():
 
         try:
             while proc.poll() is None:
-                ready, _, _ = select.select([proc.stdout], [], [], 10.0)
+                ready, _, _ = select.select([proc.stdout], [], [], 60.0)
                 should_check = False
                 if ready:
                     line = proc.stdout.readline()

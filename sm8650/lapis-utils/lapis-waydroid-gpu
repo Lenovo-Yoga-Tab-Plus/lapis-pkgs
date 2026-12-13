@@ -72,6 +72,10 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     trap 'exit 0' TERM INT
     while true; do
         update_floor
-        sleep 2
+        if (( boosted )); then
+            sleep 2
+        else
+            sleep 5
+        fi
     done
 fi
