@@ -1,6 +1,6 @@
 Name:           lapis-fingerprint
 Version:        0.2.0
-Release:        8%{?dist}
+Release:        9%{?dist}
 Summary:        Goodix TEE fingerprint support for the Lenovo Yoga Tab Plus
 License:        LGPL-2.1-or-later AND BSD-3-Clause AND BSD-3-Clause-Clear AND LicenseRef-Goodix-Firmware
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -110,6 +110,8 @@ install -Dm644 lapis-fingerprint.tmpfiles \
     %{buildroot}/usr/lib/tmpfiles.d/lapis-fingerprint.conf
 install -Dm644 40-lapis-fprint.rules \
     %{buildroot}/usr/share/polkit-1/rules.d/40-lapis-fprint.rules
+install -Dm644 lapis_fprintd.te \
+    %{buildroot}/usr/share/selinux/packages/%{name}/lapis_fprintd.te
 cp runtime/licenses/* "$licenses/"
 install -m644 libfprint-v1.94.100/COPYING "$licenses/libfprint"
 install -Dm644 README.md %{buildroot}/usr/share/doc/%{name}/driver.md
@@ -118,9 +120,19 @@ install -Dm644 README.md %{buildroot}/usr/share/doc/%{name}/driver.md
 if command -v semanage >/dev/null 2>&1; then
     semanage fcontext -a -t bin_t '/usr/lib/lapis-fingerprint/bin(/.*)?' >/dev/null 2>&1 || \
         semanage fcontext -m -t bin_t '/usr/lib/lapis-fingerprint/bin(/.*)?' >/dev/null 2>&1 || :
+    semanage fcontext -a -t fprintd_var_lib_t '/var/lib/lapis-fingerprint(/.*)?' >/dev/null 2>&1 || \
+        semanage fcontext -m -t fprintd_var_lib_t '/var/lib/lapis-fingerprint(/.*)?' >/dev/null 2>&1 || :
 fi
 if command -v restorecon >/dev/null 2>&1; then
-    restorecon -RF /usr/lib/lapis-fingerprint/bin >/dev/null 2>&1 || :
+    restorecon -RF /usr/lib/lapis-fingerprint/bin /var/lib/lapis-fingerprint >/dev/null 2>&1 || :
+fi
+if command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1 && command -v semodule >/dev/null 2>&1; then
+    _sel_tmp=$(mktemp -d)
+    if checkmodule -M -m -o "$_sel_tmp/lapis_fprintd.mod" /usr/share/selinux/packages/%{name}/lapis_fprintd.te >/dev/null 2>&1 && \
+       semodule_package -o "$_sel_tmp/lapis_fprintd.pp" -m "$_sel_tmp/lapis_fprintd.mod" >/dev/null 2>&1; then
+        semodule -i "$_sel_tmp/lapis_fprintd.pp" >/dev/null 2>&1 || :
+    fi
+    rm -rf "$_sel_tmp"
 fi
 systemd-tmpfiles --create lapis-fingerprint.conf >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -151,5 +163,6 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/lib/modules-load.d/lapis-fingerprint.conf
 /usr/lib/tmpfiles.d/lapis-fingerprint.conf
 /usr/share/polkit-1/rules.d/40-lapis-fprint.rules
+/usr/share/selinux/packages/%{name}/lapis_fprintd.te
 /usr/share/licenses/%{name}
 /usr/share/doc/%{name}

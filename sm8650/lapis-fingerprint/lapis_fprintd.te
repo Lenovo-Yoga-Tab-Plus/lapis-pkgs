@@ -1,0 +1,23 @@
+module lapis_fprintd 1.0;
+
+require {
+    type fprintd_t;
+    type device_t;
+    type dma_device_t;
+    type unconfined_service_t;
+    class chr_file { getattr ioctl map open read write };
+    class netlink_socket { bind create getattr getopt read setattr setopt write };
+    class dir { getattr open read search };
+    class file { open read };
+}
+
+# Goodix /dev/goodix_fp and QTEE /dev/tee0 + /dev/dma_heap/*
+allow fprintd_t device_t:chr_file { getattr ioctl map open read write };
+allow fprintd_t dma_device_t:chr_file { getattr ioctl map open read write };
+
+# Goodix fingerprint IRQ Netlink protocol 25
+allow fprintd_t self:netlink_socket { bind create getattr getopt read setattr setopt write };
+
+# Allow lapis-fp-* helpers to detect running qtee_supplicant (lapis-qtee.service)
+allow fprintd_t unconfined_service_t:dir { getattr open read search };
+allow fprintd_t unconfined_service_t:file { open read };
