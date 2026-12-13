@@ -1,4 +1,4 @@
-%global lapis_rel 19
+%global lapis_rel 20
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -105,9 +105,24 @@ make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -e ANDROID_BINDER_IPC
 ./scripts/config --file .config -e ANDROID_BINDERFS
 ./scripts/config --file .config --set-str ANDROID_BINDER_DEVICES ""
+./scripts/config --file .config -e AUDIT
+./scripts/config --file .config -e AUDITSYSCALL
+./scripts/config --file .config -e TMPFS_XATTR
+./scripts/config --file .config -e SECURITY
+./scripts/config --file .config -e SECURITYFS
+./scripts/config --file .config -e SECURITY_NETWORK
+./scripts/config --file .config -e SECURITY_PATH
+./scripts/config --file .config -e SECURITY_DMESG_RESTRICT
+./scripts/config --file .config -e SECURITY_SELINUX
+./scripts/config --file .config -e SECURITY_SELINUX_BOOTPARAM
+./scripts/config --file .config -e SECURITY_SELINUX_DEVELOP
+./scripts/config --file .config -e SECURITY_SELINUX_AVC_STATS
+./scripts/config --file .config -e SECURITY_YAMA
+./scripts/config --file .config -e SECURITY_LANDLOCK
+./scripts/config --file .config --set-str LSM "landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"
 ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
 make ARCH=%{karch} olddefconfig
-for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS; do
+for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA; do
   grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
 done
 

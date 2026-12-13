@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=18
+pkgrel=19
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -83,11 +83,27 @@ prepare() {
   ./scripts/config --file .config -e ANDROID_BINDER_IPC
   ./scripts/config --file .config -e ANDROID_BINDERFS
   ./scripts/config --file .config --set-str ANDROID_BINDER_DEVICES ""
+  # Security: SELinux (for Fedora targeted policy), Landlock, Yama ptrace, dmesg restrict.
+  ./scripts/config --file .config -e AUDIT
+  ./scripts/config --file .config -e AUDITSYSCALL
+  ./scripts/config --file .config -e TMPFS_XATTR
+  ./scripts/config --file .config -e SECURITY
+  ./scripts/config --file .config -e SECURITYFS
+  ./scripts/config --file .config -e SECURITY_NETWORK
+  ./scripts/config --file .config -e SECURITY_PATH
+  ./scripts/config --file .config -e SECURITY_DMESG_RESTRICT
+  ./scripts/config --file .config -e SECURITY_SELINUX
+  ./scripts/config --file .config -e SECURITY_SELINUX_BOOTPARAM
+  ./scripts/config --file .config -e SECURITY_SELINUX_DEVELOP
+  ./scripts/config --file .config -e SECURITY_SELINUX_AVC_STATS
+  ./scripts/config --file .config -e SECURITY_YAMA
+  ./scripts/config --file .config -e SECURITY_LANDLOCK
+  ./scripts/config --file .config --set-str LSM "landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"
   # Dracut builds the initramfs when this package is installed. The
   # kernel image itself stays without one.
   ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} olddefconfig
-  for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS; do
+  for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA; do
     grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
   done
 }
