@@ -2,7 +2,7 @@
 Name=Lapis Control Center
 Comment=Monitor your tablet, start Game Mode, and manage power, display, pen and audio
 Exec=lapis-control
-Icon=preferences-system
+Icon=page.lapis.Control
 Terminal=false
 Type=Application
 Categories=Settings;HardwareSettings;

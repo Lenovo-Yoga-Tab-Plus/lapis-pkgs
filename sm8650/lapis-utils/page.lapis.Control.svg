@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Lapis Control Center</title>
+  <defs>
+    <linearGradient id="edge">
+      <stop stop-color="#143987"/>
+      <stop offset=".1" stop-color="#2655c0"/>
+      <stop offset=".3" stop-color="#152e95"/>
+      <stop offset=".8" stop-color="#152e95"/>
+      <stop offset=".92" stop-color="#244bbc"/>
+      <stop offset="1" stop-color="#112e81"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".34" y2="1">
+      <stop stop-color="#518dff"/>
+      <stop offset=".55" stop-color="#2f5fe0"/>
+      <stop offset="1" stop-color="#223fc1"/>
+    </linearGradient>
+    <linearGradient id="facet" x2=".6" y2="1">
+      <stop stop-color="#d6f4ff"/>
+      <stop offset="1" stop-color="#80beff"/>
+    </linearGradient>
+    <linearGradient id="dial" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#e2eaff"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="112" height="108" rx="26" fill="url(#edge)"/>
+  <rect x="8" y="8" width="112" height="108" rx="26" fill="url(#face)"/>
+  <rect x="9" y="9" width="110" height="106" rx="25" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2"/>
+  <g stroke-linecap="round" stroke-width="9">
+    <path d="M28 47h72M28 85h72" stroke="#759bff"/>
+    <path d="M28 46h72M28 84h72" stroke="#122f91"/>
+    <path d="M28 46h19M28 84h53" stroke="#72e5ff"/>
+  </g>
+  <path d="M27 61 47 26l20 35Z" fill="#132f91"/>
+  <path d="M27 58 47 23l20 35Z" fill="#f6fbff"/>
+  <path d="M27 58 47 23v35Z" fill="url(#facet)"/>
+  <circle cx="81" cy="86" r="15" fill="#102c87"/>
+  <circle cx="81" cy="85" r="15" fill="#abc6ff"/>
+  <circle cx="81" cy="82" r="15" fill="url(#dial)"/>
+</svg>
