@@ -16,6 +16,19 @@ Pacman repository for the Lenovo Yoga Tab Plus (TB520FU, codename lapis, SM8650P
 
 The kernel package builds Linux 7.4-rc6 from the v7.4-rc6 tag archive and `sm8650/linux-lapis/0001-lenovo-tb520fu-lapis.patch`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
 
+## Lapis Control Center
+
+Open **Lapis Control Center** from the launcher or run `lapis-control` in a graphical session.
+
+- **Overview** shows CPU, GPU and board temperatures, memory use, USB input, power profiles, battery health and charging presets. USB input includes charging and other tablet loads.
+- **Gaming** requests the desktop performance profile, inhibits idle blanking and asks the active seat’s pen service to use Novatek gaming input. Minimize the window while playing. Select **End** or close the window to release the requests. The pen service reapplies the current saved touch preference on its next poll. Game Mode works across applications and leaves thermal limits and display timing alone.
+- **Device** provides panel contrast, supported desktop display switches, flashlight, pen and audio controls.
+- **Tools** shows touch counters and wake status, tests motion and identifies the decoder used for local videos.
+
+Game Mode needs the desktop power profiles D-Bus service and a performance profile. The touch override requires the updated `lapis-pen-button` service. Monitor values marked with a dash are unavailable. Linux cooling states do not include every firmware limit.
+
+Run `python3 tests/game-tablet.py` in an active tablet desktop to test activation and both exit paths. Close other Game Mode sessions first. Run `python3 tests/control-tablet.py` for the battery, gyroscope and video checks.
+
 ## Local build
 
 On an aarch64 host, from this directory:

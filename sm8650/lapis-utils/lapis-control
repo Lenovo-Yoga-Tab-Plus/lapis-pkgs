@@ -1,8 +1,13 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-2.0-only
 """Tablet controls and on-demand hardware checks for the Lenovo TB520FU."""
+import fcntl
 import json
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import threading
 
 import gi
 
@@ -95,18 +100,161 @@ class Video(Adw.Window):
         return False
 
 
+PPD = "org.freedesktop.UPower.PowerProfiles"
+PPD_PATH = "/org/freedesktop/UPower/PowerProfiles"
+PROPS = "org.freedesktop.DBus.Properties"
+PROFILES = {"power-saver": "Power saver", "balanced": "Balanced", "performance": "Performance"}
+CABC = ("off", "ui", "still", "moving")
+TOUCH = Path("/sys/bus/spi/devices/spi0.0")
+GPU = Path("/sys/class/devfreq/3d00000.gpu")
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def number(path):
+    try:
+        return int(read(path))
+    except ValueError:
+        return None
+
+
+def frequency(path, divisor):
+    value = number(path)
+    return f"{value / divisor:,.0f} MHz" if value else "—"
+
+
+def sample():
+    """Run on a worker thread. Battery and ADC reads may sleep."""
+    temps = {}
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        name = read(zone / "type")
+        if name == "quiet-therm" or name.startswith("gpuss") or (
+                name.startswith("cpu") and name[3:4].isdigit()):
+            value = number(zone / "temp")
+            if value is not None and -40000 <= value <= 150000:
+                temps[name] = value / 1000
+    data = {}
+    for key, prefix in (("cpu", "cpu"), ("gpu", "gpuss"), ("board", "quiet-therm")):
+        peak, sensor = max(((v, k) for k, v in temps.items() if k.startswith(prefix)),
+                           default=(None, ""))
+        data[key] = f"{peak:.1f} °C" if peak is not None else "—"
+        if key == "cpu":
+            data["hotspot"] = sensor.removesuffix("-thermal") or "Unavailable"
+    for cpu in (0, 2, 5, 7):
+        policy = Path(f"/sys/devices/system/cpu/cpufreq/policy{cpu}")
+        data[cpu] = frequency(policy / "scaling_cur_freq", 1000)
+    cooling = []
+    for dev in Path("/sys/class/thermal").glob("cooling_device*"):
+        name = read(dev / "type")
+        if name.startswith(("cpufreq-", "devfreq-")):
+            state = number(dev / "cur_state")
+            if state is not None:
+                cooling.append(state)
+    data["cooling"] = (f"{sum(bool(i) for i in cooling)} of {len(cooling)} devices active"
+                       if cooling else "Unavailable")
+    data["graphics"] = frequency(GPU / "cur_freq", 1000000)
+    data["floor"] = frequency(GPU / "min_freq", 1000000)
+    data["touch"] = {"0": "Normal", "1": "Pen", "2": "Gaming"}.get(
+        read(TOUCH / "game_mode"), "Unavailable")
+    data["wake"] = read(TOUCH / "power/wakeup").capitalize() or "Unavailable"
+    data["cabc"] = next((read(p) for p in Path("/sys/class/backlight").glob("*/cabc_mode")), "")
+    stats = dict(pair.split("=", 1) for pair in read(TOUCH / "touch_stats").split() if "=" in pair)
+    data["input"] = (f"{stats.get('frames', '—')} frames · {stats.get('spi_errors', '—')} SPI errors"
+                     f" · {stats.get('checksum_errors', '—')} checksum errors")
+    mem = {s[0]: int(s[1]) for line in read(Path("/proc/meminfo")).splitlines()
+           if (s := line.split()) and s[0] in ("MemTotal:", "MemAvailable:")}
+    if len(mem) == 2:
+        total = mem["MemTotal:"]
+        data["memory"] = f"{(total - mem['MemAvailable:']) / 2**20:.1f} of {total / 2**20:.1f} GiB in use"
+    usb = Path("/sys/class/power_supply/qcom-battmgr-usb")
+    volts, amps = number(usb / "voltage_now"), number(usb / "current_now")
+    data["usb"] = (f"{volts / 1e6:.2f} V · {amps / 1e6:.2f} A · {volts * amps / 1e12:.1f} W"
+                   if volts and volts > 0 and amps is not None and amps > 0 else "No input reading")
+    return data
+
+
+class GameSession:
+    """All three requests are tied to this process. Never change saved profiles."""
+    def __init__(self, window):
+        self.window = window
+        self.lock = None
+        self.inhibitor = 0
+        self.cookie = None
+
+    def start(self, cookie):
+        self.cookie = cookie
+        self.inhibitor = self.window.get_application().inhibit(
+            self.window, Gtk.ApplicationInhibitFlags.IDLE, "Lapis Game Mode")
+        try:
+            path = Path(GLib.get_user_runtime_dir()) / "lapis-game.lock"
+            self.lock = path.open("a")
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            if self.lock:
+                self.lock.close()
+            self.lock = None
+
+    def clear(self):
+        if self.lock:
+            self.lock.close()
+            self.lock = None
+        if self.inhibitor:
+            self.window.get_application().uninhibit(self.inhibitor)
+            self.inhibitor = 0
+        self.cookie = None
+
+
 class Control(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Lapis Control Center",
-                         default_width=650, default_height=740)
-        page = Adw.PreferencesPage()
+                         default_width=760, default_height=780)
+        self.game = GameSession(self)
+        self.busy = self.sampling = self.closed = False
+        self.proxy = None
+        self.stack = Adw.ViewStack()
         layout = Adw.ToolbarView()
-        layout.add_top_bar(Adw.HeaderBar())
-        layout.set_content(page)
+        header = Adw.HeaderBar()
+        self.indicator = Gtk.Button(icon_name="input-gaming-symbolic", tooltip_text="Game Mode")
+        self.indicator.connect("clicked", lambda _: self.stack.set_visible_child_name("game"))
+        header.pack_start(self.indicator)
+        layout.add_top_bar(header)
+        layout.set_content(self.stack)
+        layout.add_bottom_bar(Adw.ViewSwitcherBar(stack=self.stack, reveal=True))
         self.overlay = Adw.ToastOverlay(child=layout)
         self.set_content(self.overlay)
-        power = Adw.PreferencesGroup(title="Battery")
-        page.add(power)
+        pages = []
+        for name, title, icon in [
+                ("home", "Overview", "computer-symbolic"),
+                ("game", "Gaming", "input-gaming-symbolic"),
+                ("device", "Device", "preferences-system-symbolic"),
+                ("tools", "Tools", "applications-utilities-symbolic")]:
+            page = Adw.PreferencesPage()
+            self.stack.add_titled_with_icon(page, name, title, icon)
+            pages.append(page)
+        home, gaming, device, checks = pages
+        self.metrics = {}
+        overview = self.group(home, "Live temperatures", "Hottest CPU and GPU sensors · Board uses quiet-therm")
+        tiles = Gtk.Box(homogeneous=True, spacing=8)
+        for key, title in (("cpu", "CPU"), ("gpu", "GPU"), ("board", "Board")):
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card"])
+            tile.append(Gtk.Label(label=title, margin_top=16, css_classes=["dim-label"]))
+            self.metrics[key] = Gtk.Label(label="—", margin_bottom=16, css_classes=["title-3"])
+            tile.append(self.metrics[key])
+            tiles.append(tile)
+        overview.add(tiles)
+        system = self.group(home, "System")
+        self.updating = True
+        self.profile = Adw.ComboRow(title="Power profile", sensitive=False)
+        system.add(self.profile)
+        self.profile.connect("notify::selected", self.change_profile)
+        self.row(system, "Memory", "memory")
+        self.row(system, "USB input", "usb")
+        power = self.group(home, "Battery")
         self.battery = Adw.ActionRow(title="Reading battery…")
         power.add(self.battery)
         self.reload = self.button(self.battery, "Refresh", lambda _: self.refresh())
@@ -115,8 +263,55 @@ class Control(Adw.ApplicationWindow):
             "Conservation · 75–80%", "Balanced · 80–85%", "Travel · 90–95%", "Full · 95–100%"]))
         power.add(self.limits)
         self.apply = self.button(self.limits, "Apply", self.charge)
-        tools = Adw.PreferencesGroup(title="Tablet")
-        page.add(tools)
+        self.health = Adw.ActionRow(title="Battery health")
+        power.add(self.health)
+        session = self.group(gaming, "Game Mode",
+            "Applies to all games. Minimize this window to keep playing. Closing it ends the session.")
+        self.game_row = Adw.ActionRow(title="Game Mode", subtitle="Connecting to power profiles…")
+        self.game_row.add_prefix(Gtk.Image(icon_name="input-gaming-symbolic", pixel_size=32))
+        session.add(self.game_row)
+        self.toggle = self.button(self.game_row, "Start", self.toggle_game)
+        self.toggle.set_sensitive(False)
+        self.toggle.add_css_class("suggested-action")
+        self.row(session, "Power profile", "profile")
+        self.row(session, "Keep screen awake", "awake")
+        self.row(session, "Touch input", "touch")
+        self.row(session, "GPU minimum", "floor")
+        self.hide_game = self.button(self.metrics["awake"], "Minimize", lambda _: self.minimize())
+        self.hide_game.set_visible(False)
+        self.metrics["awake"].set_subtitle("Off")
+        session.add(Gtk.Label(label="Gaming input relaxes touch palm rejection. Thermal protection stays active.",
+                              wrap=True, xalign=0, css_classes=["dim-label"], margin_top=10))
+        clocks = self.group(gaming, "Live clocks", "Reported by Linux · Refreshes every two seconds")
+        for key, label in [(0, "CPU 0–1 · Cortex-A520"), (2, "CPU 2–4 · Cortex-A720"),
+                           (5, "CPU 5–6 · Cortex-A720"), (7, "CPU 7 · Cortex-X4"),
+                           ("graphics", "Adreno GPU"), ("hotspot", "Hottest CPU sensor")]:
+            self.row(clocks, label, key)
+        self.row(clocks, "Linux CPU and GPU cooling", "cooling")
+        display = self.group(device, "Display")
+        self.cabc = Adw.ComboRow(title="Adaptive panel contrast", sensitive=False,
+                                 model=Gtk.StringList.new(["Off", "Interface", "Still images", "Motion"]))
+        display.add(self.cabc)
+        self.cabc_button = self.button(self.cabc, "Apply", self.set_cabc)
+        self.cabc_current = None
+        if "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", ""):
+            for schema, key, title in [
+                    ("org.gnome.settings-daemon.plugins.power", "ambient-enabled", "Automatic brightness"),
+                    ("org.gnome.settings-daemon.peripherals.touchscreen", "orientation-lock", "Lock rotation"),
+                    ("org.gnome.settings-daemon.plugins.color", "night-light-enabled", "Night Light")]:
+                source = Gio.SettingsSchemaSource.get_default()
+                item = source.lookup(schema, True) if source else None
+                if item and item.has_key(key):
+                    switch = Adw.SwitchRow(title=title)
+                    Gio.Settings.new(schema).bind(key, switch, "active", Gio.SettingsBindFlags.DEFAULT)
+                    display.add(switch)
+        for command in (["gnome-control-center", "display"], ["systemsettings", "kcm_kscreen"]):
+            if shutil.which(command[0]):
+                row = Adw.ActionRow(title="Resolution and refresh rate")
+                display.add(row)
+                self.button(row, "Open", lambda _: self.launch(*command))
+                break
+        tools = self.group(device, "Accessories and sound")
         for title, subtitle, cmd in [
             ("Tab Pen Pro", "Buttons, palm rejection and haptics", "lapis-pen-settings"),
             ("Audio", "Speaker and headphone profiles", "lapis-dolby-settings"),
@@ -124,13 +319,178 @@ class Control(Adw.ApplicationWindow):
             row = Adw.ActionRow(title=title, subtitle=subtitle)
             tools.add(row)
             self.button(row, "Open", lambda _, cmd=cmd: self.launch(cmd))
+        torch = Adw.ActionRow(title="Flashlight", subtitle="Rear LED · 45% brightness")
+        tools.add(torch)
+        self.button(torch, "Toggle", lambda b: self.modify(b, "lapis-flashlight", "toggle"))
+        tools = self.group(checks, "Diagnostics")
+        self.row(tools, "Touch controller", "input")
+        self.row(tools, "Double-tap wake source", "wake")
+        tools.add(Adw.ActionRow(title="Kernel", subtitle=os.uname().release, use_markup=False))
         self.gyro = Adw.ActionRow(title="Gyroscope", subtitle="Move the tablet during the 1.5-second test")
         tools.add(self.gyro)
         self.test = self.button(self.gyro, "Test", self.measure)
         video = Adw.ActionRow(title="Video playback", subtitle="Play a local file and see the active decoder")
         tools.add(video)
         self.button(video, "Choose file", self.choose)
+        self.test.set_sensitive(bool(shutil.which("lapis-gyro")))
+        if not self.test.get_sensitive():
+            self.gyro.set_subtitle("Install lapis-sensor-proxy 3.9-4 or newer for this test")
         self.refresh()
+        self.connect("close-request", self.on_close)
+        self.connect("map", lambda *_: self.poll())
+        self.connect("notify::is-active", lambda *_: self.poll())
+        self.timer = GLib.timeout_add_seconds(2, self.poll)
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE,
+                                  None, PPD, PPD_PATH, PPD, None, self.connected)
+
+    @staticmethod
+    def group(page, title, description=None):
+        group = Adw.PreferencesGroup(title=title, description=description)
+        page.add(group)
+        return group
+
+    def row(self, group, title, key):
+        row = Adw.ActionRow(title=title, subtitle="—", use_markup=False)
+        self.metrics[key] = row
+        group.add(row)
+
+    def modify(self, button, helper, *args):
+        button.set_sensitive(False)
+        def done(out, error):
+            button.set_sensitive(True)
+            self.notify_error(error or "Applied")
+            self.poll()
+        run(["pkexec", "/usr/bin/" + helper, *args], done)
+
+    def set_cabc(self, button):
+        self.modify(button, "lapis-charge", "cabc", CABC[self.cabc.get_selected()])
+
+    def poll(self):
+        if self.closed:
+            return False
+        if self.get_mapped() and self.is_active() and not self.sampling:
+            self.sampling = True
+            def worker():
+                try:
+                    data = sample()
+                except (ValueError, OSError):
+                    data = {}
+                GLib.idle_add(self.render, data)
+            threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def render(self, data):
+        self.sampling = False
+        if self.closed:
+            return
+        for key, value in data.items():
+            if key in ("cpu", "gpu", "board"):
+                self.metrics[key].set_label(value)
+            elif key in self.metrics:
+                self.metrics[key].set_subtitle(value)
+        mode = data.get("cabc")
+        if mode != self.cabc_current:
+            self.cabc_current = mode
+            supported = mode in ("0", "1", "2", "3")
+            self.cabc.set_sensitive(supported)
+            if supported:
+                self.cabc.set_selected(int(mode))
+            self.cabc.set_subtitle("Current · " + CABC[int(mode)].capitalize() if supported else "Unavailable")
+
+    def connected(self, source, result):
+        if self.closed:
+            return
+        try:
+            self.proxy = Gio.DBusProxy.new_for_bus_finish(result)
+            self.proxy.connect("g-properties-changed", self.sync_power)
+            self.proxy.connect("notify::g-name-owner", self.sync_power)
+            self.proxy.connect("g-signal", self.signal)
+        except GLib.Error as exc:
+            self.notify_error(exc.message)
+        self.sync_power()
+
+    def signal(self, proxy, sender, name, params):
+        if name == "ProfileReleased" and params.unpack()[0] == self.game.cookie:
+            self.game.clear()
+            self.sync_power()
+
+    def sync_power(self, *_):
+        if self.closed:
+            return
+        online = self.proxy and self.proxy.get_name_owner()
+        if not online and self.game.cookie is not None:
+            self.game.clear()
+        active = self.proxy.get_cached_property("ActiveProfile") if online else None
+        profiles = self.proxy.get_cached_property("Profiles") if online else None
+        options = [p["Profile"] for p in profiles.unpack() if p.get("Profile") in PROFILES] if profiles else []
+        current = active.unpack() if active else ""
+        playing = self.game.cookie is not None
+        self.updating = True
+        if options != getattr(self, "options", None):
+            self.options = options
+            self.profile.set_model(Gtk.StringList.new([PROFILES[p] for p in options]))
+        self.profile.set_selected(options.index(current) if current in options else Gtk.INVALID_LIST_POSITION)
+        self.updating = False
+        self.profile.set_sensitive(bool(options) and not playing and not self.busy)
+        self.metrics["profile"].set_subtitle(PROFILES.get(current, "Unavailable"))
+        self.metrics["awake"].set_subtitle(("Requested" if self.game.inhibitor else "Unavailable") if playing else "Off")
+        available = "performance" in options
+        self.toggle.set_sensitive((playing or available) and not self.busy)
+        self.toggle.set_label("Wait…" if self.busy else "End" if playing else "Start")
+        self.hide_game.set_visible(playing)
+        self.indicator.set_css_classes(["suggested-action"] if playing else ["flat"])
+        status = "Request performance, gaming touch and an awake display"
+        if playing:
+            status = "Active" if current == "performance" else "Performance requested · limited by system"
+            if not self.game.lock:
+                status += " · Touch request unavailable"
+        elif not available:
+            status = "Performance profile unavailable"
+        self.game_row.set_subtitle(status)
+
+    def request(self, method, params, done):
+        self.busy = True
+        self.sync_power()
+        def finish(proxy, result):
+            self.busy = False
+            try:
+                value = proxy.call_finish(result).unpack()
+                if not self.closed:
+                    done(*value)
+                elif method == "HoldProfile":
+                    self.release_on_exit(value[0])
+            except GLib.Error as exc:
+                self.notify_error(exc.message)
+            self.sync_power()
+        self.proxy.call(method, params, Gio.DBusCallFlags.NONE, 15000, None, finish)
+
+    def change_profile(self, row, _):
+        i = row.get_selected()
+        if self.updating or self.busy or i >= len(self.options) or self.game.cookie is not None:
+            return
+        self.request(PROPS + ".Set", GLib.Variant("(ssv)", (
+            PPD, "ActiveProfile", GLib.Variant("s", self.options[i]))), lambda: None)
+
+    def toggle_game(self, _):
+        if self.busy:
+            return
+        if self.game.cookie is None:
+            self.request("HoldProfile", GLib.Variant("(sss)", (
+                "performance", "Lapis Game Mode", "page.lapis.Control")), self.game.start)
+        else:
+            self.request("ReleaseProfile", GLib.Variant("(u)", (self.game.cookie,)), self.game.clear)
+
+    def release_on_exit(self, cookie):
+        self.proxy.call("ReleaseProfile", GLib.Variant("(u)", (cookie,)),
+                        Gio.DBusCallFlags.NONE, 3000, None, None)
+
+    def on_close(self, *_):
+        self.closed = True
+        GLib.source_remove(self.timer)
+        if self.game.cookie is not None:
+            self.release_on_exit(self.game.cookie)
+            self.game.clear()
+        return False
 
     @staticmethod
     def button(row, text, action):
@@ -142,9 +502,9 @@ class Control(Adw.ApplicationWindow):
     def notify_error(self, message):
         self.overlay.add_toast(Adw.Toast(title=GLib.markup_escape_text(message[:180])))
 
-    def launch(self, cmd):
+    def launch(self, *cmd):
         try:
-            subprocess.Popen([cmd])
+            subprocess.Popen(cmd)
         except OSError as exc:
             self.notify_error(str(exc))
 
@@ -164,6 +524,8 @@ class Control(Adw.ApplicationWindow):
                 high = info["charge_control_end_threshold"]
                 self.battery.set_title(f'{info["capacity"]}% · {info["status"]}')
                 self.battery.set_subtitle(f'{info["temp_c"]} °C · {info["cycle_count"]} cycles · Limits {low}–{high}%')
+                health = info.get("full_to_design_percent")
+                self.health.set_subtitle(f"{health}% of design capacity" if health else "Unavailable")
                 ranges = [(75, 80), (80, 85), (90, 95), (95, 100)]
                 if (low, high) in ranges:
                     self.limits.set_selected(ranges.index((low, high)))
