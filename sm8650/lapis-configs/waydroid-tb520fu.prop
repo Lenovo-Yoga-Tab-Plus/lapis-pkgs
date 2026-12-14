@@ -93,3 +93,9 @@ ro.surface_flinger.set_display_power_timer_ms=0
 ro.surface_flinger.set_touch_timer_ms=0
 ro.surface_flinger.set_idle_timer_ms=0
 ro.vendor.display.default_fps=120
+
+# Expose TB520FU Dolby Atmos capability to Android apps and games. Actual
+# stock libswdap.so DSP processing runs single-pass on the host in PipeWire
+# (effect_output.lapis-dolby) so Waydroid audio is never double-processed.
+ro.vendor.dolby.dax.version=DAX3_3.13.0.9_r1
+dolby.ds.state=on

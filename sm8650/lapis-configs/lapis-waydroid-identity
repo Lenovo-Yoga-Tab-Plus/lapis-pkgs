@@ -190,6 +190,9 @@ show_status() {
 			mesa.force.gl.vendor \
 			mesa.force.gl.renderer \
 			ro.vendor.config.lgsi.market_name \
+			ro.vendor.dolby.dax.version \
+			dolby.ds.state \
+			waydroid.stub_sensors_hal \
 			ro.board.platform \
 			ro.soc.model; do
 			printf '  %s=%s\n' "$p" "$(waydroid prop get "$p" 2>/dev/null || echo '?')"

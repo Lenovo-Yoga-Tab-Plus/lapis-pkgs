@@ -1,0 +1,10 @@
+module lapis_waydroid_sensors 1.0;
+
+require {
+    type waydroid_t;
+    class qipcrtr_socket { bind create getattr getopt read sendto setopt write };
+}
+
+# Allow waydroid-sensord (spawned by waydroid-container in waydroid_t) to
+# open Qualcomm Sensor Core (SSC) streams over QRTR.
+allow waydroid_t self:qipcrtr_socket { bind create getattr getopt read sendto setopt write };

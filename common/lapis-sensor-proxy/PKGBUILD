@@ -1,6 +1,6 @@
 pkgname=lapis-sensor-proxy
 pkgver=3.9
-pkgrel=4
+pkgrel=5
 pkgdesc='iio-sensor-proxy daemon for the TB520FU sensor core, starting sensors claimed during startup'
 arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy'
@@ -8,16 +8,18 @@ license=('GPL-3.0-only')
 # The stock package keeps the D-Bus policy, polkit action, udev rules,
 # unit, and monitor-sensor. This one only replaces the daemon it runs.
 # Arch already has libssc; do not ship a second copy of the library.
-depends=('iio-sensor-proxy' 'libssc' 'glib2' 'libgudev' 'polkit')
+depends=('iio-sensor-proxy' 'libssc' 'glib2' 'libgbinder' 'libgudev' 'polkit')
 makedepends=('meson' 'ninja' 'gcc' 'pkgconf' 'patch')
 source=("https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${pkgver}/iio-sensor-proxy-${pkgver}.tar.gz"
         'claim-before-open.patch'
         'lapis-sensor-proxy.conf'
-        'lapis-gyro.c')
+        'lapis-gyro.c'
+        'waydroid-sensord.c')
 sha256sums=('af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4'
             'SKIP'
             'SKIP'
-            '4f177c0c1c9520e7f4e814537181d8ee27460e1bad757cb843269a8401ecafc3')
+            '4f177c0c1c9520e7f4e814537181d8ee27460e1bad757cb843269a8401ecafc3'
+            'SKIP')
 
 prepare() {
   cd "iio-sensor-proxy-${pkgver}"
@@ -34,11 +36,13 @@ build() {
     -Dudevrulesdir=/usr/lib/udev/rules.d
   meson compile -C build
   gcc $CFLAGS $LDFLAGS -o build/lapis-gyro ../lapis-gyro.c $(pkg-config --cflags --libs libssc)
+  gcc $CFLAGS $LDFLAGS -Wall -Wextra -o build/waydroid-sensord ../waydroid-sensord.c $(pkg-config --cflags --libs glib-2.0 libgbinder) -lm
 }
 
 package() {
   cd "iio-sensor-proxy-${pkgver}"
   install -Dm755 build/lapis-gyro "$pkgdir/usr/bin/lapis-gyro"
+  install -Dm755 build/waydroid-sensord "$pkgdir/usr/bin/waydroid-sensord"
   install -Dm755 build/src/iio-sensor-proxy \
     "$pkgdir/usr/lib/lapis/iio-sensor-proxy"
   install -Dm644 ../lapis-sensor-proxy.conf \
