@@ -11,7 +11,7 @@ RUN dnf -y install \
       hostname diffutils findutils gawk patch \
       meson ninja-build cmake pkgconf systemd-devel systemd-rpm-macros \
       clang llvm bpftool libbpf-devel zlib-devel fmt-devel spdlog-devel json-devel \
-      glib2-devel polkit-devel libqmi-devel protobuf-c \
+      glib2-devel polkit-devel libqmi-devel libgbinder-devel libglibutil-devel protobuf-c \
       libgusb-devel libgudev-devel pixman-devel nss-devel \
       libyaml-devel gnutls-devel libevent-devel \
       gstreamer1-devel gstreamer1-plugins-base-devel \

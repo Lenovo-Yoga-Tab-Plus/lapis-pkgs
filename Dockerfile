@@ -13,7 +13,7 @@ RUN set -eux; \
       arch-install-scripts e2fsprogs dosfstools zip unzip \
       bc bison flex cpio kmod python tar xz meson ninja cmake rsync wget curl \
       clang lld llvm \
-      glib2 libgudev polkit libqmi protobuf-c qrtr dracut android-tools \
+      glib2 libgudev polkit libqmi libgbinder protobuf-c qrtr dracut android-tools \
       pahole gtk-doc umockdev alsa-lib dbus ell json-c libical readline \
       python-docutils python-pygments autoconf automake libtool \
       libyaml gnutls libevent libdrm gstreamer gst-plugins-base-libs \
