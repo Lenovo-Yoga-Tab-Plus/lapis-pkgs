@@ -83,9 +83,12 @@ def _waydroid_running():
 def _stream_fps():
     global _CHILD
     cmd = [
-        "lxc-attach", "-P", LXC_PATH, "-n", "waydroid", "--",
+        "lxc-attach", "-P", LXC_PATH, "-n", "waydroid",
+        "--clear-env",
+        "--set-var", "PATH=/system/bin:/vendor/bin",
+        "--",
         "/system/bin/sh", "-c",
-        f"while true; do service call SurfaceFlinger 1013; sleep {INTERVAL}; done",
+        f"while true; do /system/bin/service call SurfaceFlinger 1013; /system/bin/sleep {INTERVAL}; done",
     ]
     proc = subprocess.Popen(
         cmd,
