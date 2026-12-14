@@ -84,3 +84,30 @@ for family in fedora eos; do
         echo "passed: $family / $LABEL"
     done
 done
+
+# Fedora owns the ESP stubs. Both installers update the same menu on /boot.
+findmnt() { if [[ ${!#} == "$root/boot/efi" ]]; then echo FEDORALAPIS; else echo linuxboot; fi; }
+export -f findmnt
+echo stub > "$esp"
+echo ID=fedora > "$root/os-release"
+echo root=LABEL=fedora-lapis > "$root/cmdline"
+"$root/lapis-refresh-grub-config" --transaction
+grep -q '/lapis/eos/' "$cfg"
+if grep -q fedora-old "$cfg"; then exit 1; fi
+echo changed > "$root/new.dtb"
+"$root/lapis-refresh-grub-config" --publish-dtb "$root/new.dtb"
+"$root/lapis-refresh-grub-config" --preserve
+echo ID=eos > "$root/os-release"
+echo root=LABEL=eos-lapis > "$root/cmdline"
+"$root/lapis-refresh-grub-config" --transaction
+grep -qx stub "$esp"
+grep -q 'EndeavourOS (verbose)' "$cfg"
+[[ $(awk '$1=="linux" {print $2;exit}' "$cfg") == /lapis/fedora/* ]]
+echo ID=fedora > "$root/os-release"
+echo root=LABEL=fedora-lapis > "$root/cmdline"
+"$root/lapis-refresh-grub-config" --transaction
+[[ $(grep -c '^menuentry .*EndeavourOS' "$cfg") == 3 ]]
+cp "$cfg" "$root/saved"
+echo bad >> "$b/lapis/eos/$(awk '/lapis-current-eos/ {print $3}' "$cfg")/SHA256SUMS"
+if "$root/lapis-refresh-grub-config" --transaction; then exit 1; fi
+cmp "$cfg" "$root/saved"

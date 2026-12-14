@@ -5,6 +5,7 @@ boot=/boot
 cfg=$boot/grub2/grub.cfg
 source_dir=/usr/share/kernel/lenovo-lapis/boot
 dtb=sm8650-lenovo-tb520fu
+trees=
 stage=
 unpublished=
 tmp=
@@ -22,7 +23,7 @@ case ${1:-} in
         # Installing just the menu helper has no staged kernel to publish.
         [[ -d $source_dir ]] || exit 0
         exec /usr/bin/lapis-refresh-initramfs ;;
-    --preserve|--publish) ;;
+    --preserve|--publish|--publish-dtb) ;;
     '') exec /usr/bin/lapis-refresh-initramfs ;;
     *) fail "unknown action $1" ;;
 esac
@@ -41,12 +42,16 @@ else
     title=EndeavourOS
     initrd=initramfs.img
     root_label=eos-lapis
-    # Fedora's ESP contains UUID-based stubs. Only EOS owns this full menu.
-    esp="$boot/efi/EFI/BOOT/grub.cfg"
-    [[ $(findmnt -n -o LABEL --mountpoint "$boot/efi") == EOSLAPIS ]] ||
-        fail "mount the EOSLAPIS ESP before upgrading"
-    [[ -f $esp ]] && grep -qE "^menuentry ['\"]EndeavourOS" "$esp" ||
-        fail "unrecognized ESP menu"
+    case $(findmnt -n -o LABEL --mountpoint "$boot/efi") in
+        FEDORALAPIS)
+            # Shared boot volume. Leave Fedora's UUID redirectors intact.
+            grep -q '^# lapis-current-fedora ' "$cfg" || fail "missing shared Fedora menu" ;;
+        EOSLAPIS)
+            esp="$boot/efi/EFI/BOOT/grub.cfg"
+            [[ -f $esp ]] && grep -qE "^menuentry ['\"]EndeavourOS" "$esp" ||
+                fail "unrecognized ESP menu" ;;
+        *) fail "mount the Lapis ESP before upgrading" ;;
+    esac
 fi
 
 base=lapis/$family
@@ -57,14 +62,25 @@ if [[ -f $cfg ]]; then
     current=$(sed -n 's/^# lapis-current-'"$family"' //p' "$cfg")
     previous=$(sed -n 's/^# lapis-previous-'"$family"' //p' "$cfg")
 fi
+# Adopt a dated EndeavourOS installation on the shared volume.
+if [[ $family == eos && -z $current && -f $cfg ]]; then
+    current=$(awk '$1=="linux" && $2 ~ /^\/lapis\/eos\/[0-9]{8}\/Image$/ {split($2,a,"/"); print a[4]; exit}' "$cfg")
+fi
+verify_set() {
+    local dir=$1
+    if [[ ${dir##*/} =~ ^[a-f0-9]{64}$ ]]; then
+        echo "${dir##*/}  $dir/SHA256SUMS" | sha256sum --quiet -c -
+    fi
+    (cd "$dir" && sha256sum --quiet -c SHA256SUMS)
+}
 for id in "$current" "$previous"; do
-    [[ -z $id || $id =~ ^[0-9a-f]{64}$ ]] || fail "invalid boot set identifier"
+    [[ -z $id || $id =~ ^[0-9a-f]{64}$ || ( $family == eos && $id =~ ^[0-9]{8}$ ) ]] || fail "invalid boot set identifier"
 done
 
+if [[ -n $current ]]; then verify_set "$boot/$base/$current"; fi
 if [[ $1 == --preserve ]]; then
     # Before replacing a legacy package, pin its files by hard link on ext4.
     if [[ -n $current ]]; then
-        (cd "$boot/$base/$current" && sha256sum --quiet -c SHA256SUMS)
         if [[ -n $esp ]] && ! cmp -s "$cfg" "$esp"; then
             fail "boot and ESP menus differ, refresh them before upgrading"
         fi
@@ -72,10 +88,16 @@ if [[ $1 == --preserve ]]; then
     fi
     source_dir=$boot
     image=$boot/$initrd
+elif [[ $1 == --publish-dtb ]]; then
+    [[ -n $current && -s ${2:-} ]] || fail "provide a DTB for an existing boot set"
+    source_dir=$boot/$base/$current
+    image=$source_dir/initramfs.img
+    trees=$source_dir
 else
     image=${2:?missing initramfs path}
 fi
-[[ -s $source_dir/Image && -s $source_dir/dtbs/qcom/$dtb.dtb && -s $image ]] ||
+trees=${trees:-$source_dir/dtbs/qcom}
+[[ -s $source_dir/Image && -s $trees/$dtb.dtb && -s $image ]] ||
     fail "incomplete kernel, DTB or initramfs"
 
 stage=$(mktemp -d "$boot/$base/.new.XXXXXXXX")
@@ -93,8 +115,12 @@ put() {
 }
 put "$source_dir/Image" Image
 put "$image" initramfs.img
-for file in "$source_dir/dtbs/qcom/$dtb"*.dtb; do
-    put "$file" "${file##*/}"
+for file in "$trees/$dtb"*.dtb; do
+    if [[ $1 == --publish-dtb && $file == "$trees/$dtb.dtb" ]]; then
+        install -m644 "$2" "$stage/$dtb.dtb"
+    else
+        put "$file" "${file##*/}"
+    fi
 done
 (cd "$stage" && sha256sum Image initramfs.img *.dtb > SHA256SUMS)
 id=$(sha256sum "$stage/SHA256SUMS")
@@ -154,7 +180,18 @@ menuentry '$name' {
 EOF
 }
 
+other=fedora
+if [[ $family == fedora ]]; then other=eos; fi
+saved_entries() {
+    [[ -f $cfg ]] || return 0
+    awk -v path="$1" '/^menuentry / {block=$0; keep=0; next}
+        block {block=block ORS $0; if ($1=="linux" && $2 ~ path) keep=1}
+        /^}/ {if (keep) print block; block=""; keep=0}' "$cfg"
+}
 menu() {
+    if [[ -f $cfg ]]; then
+        sed -n "/^# lapis-\(current\|previous\)-$other /p" "$cfg"
+    fi
     echo "# lapis-current-$family $id"
     if [[ -n $previous ]]; then echo "# lapis-previous-$family $previous"; fi
     echo "search --no-floppy --set=root --label $label"
@@ -165,6 +202,7 @@ menu() {
     echo "set timeout=${timeout:-15}"
     echo 'set timeout_style=menu'
     echo 'set default=0'
+    if [[ $family == eos ]]; then saved_entries "^/lapis/fedora/"; fi
     entry "$id" "$title" "$dtb" "$cmdline"
     if [[ $family == fedora ]]; then
         for variant in simplefb kms; do
@@ -172,21 +210,32 @@ menu() {
                 entry "$id" "$title - $variant" "$dtb-$variant" "$cmdline"
             fi
         done
-        entry "$id" "Fedora (userdata fallback)" "$dtb" "$(sed -E 's/(^| )root=[^ ]+/\1root=LABEL=fedora-old/' <<< "$cmdline")"
+        if [[ -e /dev/disk/by-label/fedora-old ]]; then
+            entry "$id" "Fedora (userdata fallback)" "$dtb" "$(sed -E 's/(^| )root=[^ ]+/\1root=LABEL=fedora-old/' <<< "$cmdline")"
+        fi
+        saved_entries "^/lapis/eos/"
+    elif [[ -z $esp ]]; then
+        entry "$id" "$title (verbose)" "$dtb" "${cmdline//quiet splash/}"
+
     fi
     if [[ -n $previous && $previous != "$id" ]]; then
         entry "$previous" "$title (previous kernel)" "$dtb" "$cmdline"
     fi
     # Preserve explicitly saved recovery entries with their own DTB and initrd.
-    if [[ -f $cfg ]]; then
-        awk '/^menuentry / {block=$0; keep=0; next}
-             block {block=block ORS $0; if ($1=="linux" && $2 ~ /^\/Image\./) keep=1}
-             /^}/ {if (keep) print block; block=""; keep=0}' "$cfg"
-    fi
+    saved_entries '^/Image[.]'
 }
 
 tmp=$(mktemp "$cfg.XXXXXXXX")
 menu > "$tmp"
+while read -r path; do
+    [[ $path == /* && $path != *..* && -s $boot$path ]] || fail "missing menu target $path"
+done < <(awk '$1 ~ /^(linux|initrd|devicetree)$/ {print $2}' "$tmp")
+while read -r dir; do
+    verify_set "$boot$dir"
+done < <(awk '$1=="linux" && $2 ~ /^\/lapis\// {sub("/Image$", "", $2); print $2}' "$tmp" | sort -u)
+for checker in grub2-script-check grub-script-check; do
+    if command -v "$checker" >/dev/null; then "$checker" "$tmp"; break; fi
+done
 chmod 644 "$tmp"
 sync -f "$boot"
 # Once the first menu is visible its target must survive all later failures.
@@ -201,6 +250,6 @@ if [[ -n $esp ]]; then
     sync -f "$esp"
 fi
 sync -f "$boot"
-if [[ -n $old && $old != "$id" && $old != "$previous" && $old != "$running" ]]; then
+if [[ $old =~ ^[0-9a-f]{64}$ && $old != "$id" && $old != "$previous" && $old != "$running" ]]; then
     rm -rf -- "$boot/$base/$old"
 fi
