@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        68%{?dist}
+Release:        69%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -36,6 +36,10 @@ Requires:       pulseaudio-libs
 Requires:       pulseaudio-utils
 
 %global debug_package %{nil}
+# Bundled Android AArch64 Dolby DAP library is loaded by lapis_swdap.so's
+# private ELF loader, not by glibc ld.so.
+%global __requires_exclude_from ^/usr/lib/lapis-dolby/.*$
+%global __provides_exclude_from ^/usr/lib/lapis-dolby/.*$
 
 %description
 Slot, charge, flashlight, pen settings, Dolby filter and settings, factory MAC,
@@ -115,10 +119,12 @@ install -Dm644 %{lapis_sourcedir}/page.lapis.Pen.desktop \
     %{buildroot}/usr/share/applications/page.lapis.Pen.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-dolby \
     %{buildroot}/usr/bin/lapis-dolby
-install -Dm755 %{lapis_sourcedir}/lapis-dolby-extract \
-    %{buildroot}/usr/bin/lapis-dolby-extract
 install -Dm755 lapis_swdap.so \
     %{buildroot}/usr/lib64/ladspa/lapis_swdap.so
+install -Dm644 %{lapis_sourcedir}/libswdap.so \
+    %{buildroot}/usr/lib/lapis-dolby/libswdap.so
+install -Dm644 %{lapis_sourcedir}/dax-default.xml \
+    %{buildroot}/usr/lib/lapis-dolby/dax-default.xml
 install -Dm644 %{lapis_sourcedir}/lapis-dolby.service \
     %{buildroot}/usr/lib/systemd/user/lapis-dolby.service
 install -Dm644 %{lapis_sourcedir}/dolby-extension.js \
@@ -277,9 +283,10 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-pen-button
 /usr/bin/lapis-pen-settings
 /usr/bin/lapis-dolby
-/usr/bin/lapis-dolby-extract
 /usr/bin/lapis-dolby-settings
 /usr/lib64/ladspa/lapis_swdap.so
+/usr/lib/lapis-dolby/libswdap.so
+/usr/lib/lapis-dolby/dax-default.xml
 /usr/bin/lapis-qdcm
 /usr/bin/lapis-pen-sync-bt
 /usr/bin/lapis-folio

@@ -41,8 +41,8 @@ STATE = Path.home() / ".config/lapis/dolby.json"
 LOCK = Path.home() / ".config/lapis/.dolby.lock"
 SINK = "effect_output.lapis-dolby"
 
-STOCK_SWDAP_LIB = Path("/var/lib/lapis-dolby/libswdap.so")
-STOCK_SWDAP_XML = Path("/var/lib/lapis-dolby/dax-default.xml")
+STOCK_SWDAP_LIB = Path("/usr/lib/lapis-dolby/libswdap.so")
+STOCK_SWDAP_XML = Path("/usr/lib/lapis-dolby/dax-default.xml")
 STOCK_LADSPA_PATHS = (
     Path("/usr/lib64/ladspa/lapis_swdap.so"),
     Path("/usr/lib/ladspa/lapis_swdap.so"),

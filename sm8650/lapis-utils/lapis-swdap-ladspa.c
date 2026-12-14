@@ -2,10 +2,8 @@
  * lapis-swdap-ladspa.c — Native Linux AArch64 LADSPA host for the Lenovo Yoga
  * Tab Plus (TB520FU) stock Dolby DAP engine (libswdap.so + dax-default.xml).
  *
- * No proprietary Dolby binaries or tuning files are bundled. At runtime this
- * plugin loads the tablet's own extracted /var/lib/lapis-dolby/libswdap.so and
- * /var/lib/lapis-dolby/dax-default.xml (extracted read-only from the device's
- * vendor partition by lapis-dolby-extract).
+ * Loads /usr/lib/lapis-dolby/libswdap.so via a file-backed MAP_FIXED AArch64
+ * ELF loader and parses /usr/lib/lapis-dolby/dax-default.xml at runtime.
  *
  * SPDX-License-Identifier: GPL-2.0-only
  */
@@ -94,8 +92,8 @@ typedef struct _LADSPA_Descriptor {
 #define R_AARCH64_ABS64     257
 #endif
 
-#define DEFAULT_SWDAP_LIB "/var/lib/lapis-dolby/libswdap.so"
-#define DEFAULT_SWDAP_XML "/var/lib/lapis-dolby/dax-default.xml"
+#define DEFAULT_SWDAP_LIB "/usr/lib/lapis-dolby/libswdap.so"
+#define DEFAULT_SWDAP_XML "/usr/lib/lapis-dolby/dax-default.xml"
 
 #define DAP_BLOCK_FRAMES 256
 #define DAP_NBANDS       20
