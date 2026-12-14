@@ -103,3 +103,13 @@ If publication fails, correct the reported error and run
 Run `bash tests/kernel-inputs.sh` and `bash tests/boot-update.sh` from the
 repository root. The upgrade tests use temporary directories and simulated
 mounts and dracut output.
+
+### Release verification
+
+The Pages job signs both package formats and their databases after building.
+The release fingerprint is `E8C73999696CF46270F0D0FFCB5F57315C476DE6`.
+Verify it independently before trusting config/lapis.asc. For DNF, install that
+file as /etc/pki/rpm-gpg/RPM-GPG-KEY-lapis before enabling lapis-pkgs.repo.
+For pacman, add the key with pacman-key --add, locally sign the fingerprint
+with pacman-key --lsign-key and set SigLevel = Required TrustedOnly for lapis-pkgs.
+Unsigned local build output is for staging only.

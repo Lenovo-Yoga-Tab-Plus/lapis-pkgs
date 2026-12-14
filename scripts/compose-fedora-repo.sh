@@ -34,7 +34,9 @@ cat > "$REPO_DIR/lapis-pkgs.repo" <<EOF
 name=Lapis Packages for the Lenovo Yoga Tab Plus
 baseurl=${PAGES_BASE_URL}/repo/ultramarine/
 enabled=1
-gpgcheck=0
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-lapis
 skip_if_unavailable=True
 EOF
 

@@ -216,6 +216,20 @@ jobs:
           name: fedora-repo
           path: repo/ultramarine/
 
+      - name: Prepare isolated signing tools
+        run: |
+          docker build -t lapis-signer - <<'EOF'
+          FROM fedora:45
+          RUN dnf install -y rpm-sign gnupg2 createrepo_c && dnf clean all
+          EOF
+
+      - name: Sign packages and both repository databases
+        env:
+          LAPIS_SIGNING_KEY: ${{ secrets.LAPIS_SIGNING_KEY }}
+        run: |
+          docker run --rm -e LAPIS_SIGNING_KEY -v "$PWD:/work" -w /work lapis-signer scripts/sign-release.sh
+          sudo chown -R "$USER:$USER" repo
+
       - uses: actions/configure-pages@v5
 
       - name: Stage Pages content
