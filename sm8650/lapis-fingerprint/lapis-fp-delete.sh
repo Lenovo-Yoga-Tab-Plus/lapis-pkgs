@@ -31,10 +31,6 @@ for kind in asp palm; do
 done
 set -- "$@" --cmd 1:1005:100 --cmd 1:1013:192:REMOVE
 
-if ! pgrep -x qtee_supplicant >/dev/null; then
-    "$root/bin/qtee_supplicant" 3>&- >/dev/null 2>&1 &
-    sleep 1
-fi
 
 set +e
 "$root/bin/gf_power" "$root/bin/gf_probe" goodixfp64 \

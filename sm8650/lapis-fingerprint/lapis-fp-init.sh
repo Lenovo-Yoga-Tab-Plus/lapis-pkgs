@@ -25,13 +25,6 @@ fi
 if [ "$mode" = challenge-session ]; then
     set -- "$@" --challenge-fd3
 fi
-if ! pgrep -x qtee_supplicant >/dev/null; then
-    "$root/bin/qtee_supplicant" 3>&- >/dev/null 2>&1 &
-    pid=$!
-    trap 'kill "$pid" 2>/dev/null || :' EXIT
-    sleep 1
-    kill -0 "$pid"
-fi
 # Filter out raw key-service and shared-buffer dumps. Require every reply.
 "$root/bin/gf_power" "$root/bin/gf_probe_model" goodixfp64 \
     /lib/firmware/goodixfp64.mbn --km-key --mem-size 0x401000 \

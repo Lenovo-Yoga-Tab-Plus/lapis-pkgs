@@ -54,10 +54,6 @@ if [ -x "$root/bin/lapis-gk-state" ]; then
     "$root/bin/lapis-gk-state" || true
 fi
 
-if ! pgrep -x qtee_supplicant >/dev/null; then
-    "$root/bin/qtee_supplicant" 3>&- >/dev/null 2>&1 &
-    sleep 1
-fi
 
 probe_pid=
 stop_probe() {
