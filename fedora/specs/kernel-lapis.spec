@@ -1,4 +1,4 @@
-%global lapis_rel 24
+%global lapis_rel 25
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -16,8 +16,8 @@ ExclusiveArch:  aarch64
 # then blocks upgrades. The boot publisher manages rollback separately.
 Requires:       kernel-lapis-modules = %{version}-%{release}
 Requires:       coreutils
-Requires(pre):  lapis-grub-config >= 1.0-12
-Requires:       lapis-grub-config >= 1.0-12
+Requires(pre):  lapis-grub-config >= 1.0-14
+Requires:       lapis-grub-config >= 1.0-14
 Requires:       lapis-dracut >= 1.0-10
 Requires:       dracut
 Requires:       kmod
