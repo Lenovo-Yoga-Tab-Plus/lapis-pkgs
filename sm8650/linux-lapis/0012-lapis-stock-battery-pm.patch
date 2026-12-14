@@ -1,3 +1,50 @@
+diff --git a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts b/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts
+index 9e0a9bc77..34088304b 100644
+--- a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts
++++ b/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts
+@@ -1749,10 +1749,10 @@ vreg_s4i_0p85: smps4 {
+ 		};
+ 
+ 		/*
+-		 * Stock qcom,limits-dcvs holds L1I_AO (880 mV) and L3I_AO
+-		 * (1200 mV) enabled continuously for hardware LMh current
+-		 * sensing (isens_vref_0p8 / isens_vref_1p8). Keep both rails
+-		 * always-on so LMh stays powered when display/USB/PCIe idle.
++		 * Stock qcom,limits-dcvs votes L1I_AO / L3I_AO (Active-Only,
++		 * OFF in sleep). Do not mark regulator-always-on here: mainline
++		 * qcom-rpmh-regulator holds always-on rails enabled across
++		 * sleep, keeping S1C/S3C SMPS rails in FAST mode during s2idle.
+ 		 */
+ 		vreg_l1i_0p88: ldo1 {
+ 			regulator-name = "vreg_l1i_0p88";
+@@ -1762,7 +1762,6 @@ vreg_l1i_0p88: ldo1 {
+ 			regulator-allow-set-load;
+ 			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+ 						   RPMH_REGULATOR_MODE_HPM>;
+-			regulator-always-on;
+ 		};
+ 
+ 		vreg_l2i_0p88: ldo2 {
+@@ -1783,7 +1782,6 @@ vreg_l3i_1p2: ldo3 {
+ 			regulator-allow-set-load;
+ 			regulator-allowed-modes = <RPMH_REGULATOR_MODE_LPM
+ 						   RPMH_REGULATOR_MODE_HPM>;
+-			regulator-always-on;
+ 		};
+ 	};
+ };
+@@ -2997,11 +2995,6 @@ &remoteproc_cdsp {
+ 	status = "okay";
+ };
+ 
+-&rpmhpd {
+-	qcom,domain-performance-state-floors =
+-		<RPMHPD_MMCX RPMH_REGULATOR_LEVEL_SVS>;
+-};
+-
+ &sleep_clk {
+ 	clock-frequency = <32000>;
+ };
 diff --git a/arch/arm64/configs/lapis_defconfig b/arch/arm64/configs/lapis_defconfig
 index fec7dbebe..6a86c0f06 100644
 --- a/arch/arm64/configs/lapis_defconfig
