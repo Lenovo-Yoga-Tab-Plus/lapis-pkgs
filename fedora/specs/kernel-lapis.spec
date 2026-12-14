@@ -1,4 +1,4 @@
-%global lapis_rel 21
+%global lapis_rel 22
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -88,12 +88,14 @@ patch -Np1 -i %{lapis_sourcedir}/0008-lapis-cpu-thermal-lmh.patch
 patch -Np1 -i %{lapis_sourcedir}/0009-lapis-geni-uart-mask-io-data-irqs.patch
 patch -Np1 -i %{lapis_sourcedir}/0010-lapis-dpu-vrr.patch
 patch -Np1 -i %{lapis_sourcedir}/0011-lapis-security-and-driver-fixes.patch
+patch -Np1 -i %{lapis_sourcedir}/0012-lapis-stock-battery-pm.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
 ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
 ./scripts/config --file .config -d QCOM_OCMEM
 ./scripts/config --file .config -e DRM_MSM
+./scripts/config --file .config -e PCIEASPM_POWER_SUPERSAVE
 ./scripts/config --file .config -m PCI_PWRCTRL_PWRSEQ
 ./scripts/config --file .config -m KEYBOARD_LENOVO_TB520FU_POGO
 ./scripts/config --file .config -m REGULATOR_WL2868C
@@ -135,7 +137,7 @@ make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config --set-str LSM "landlock,lockdown,yama,loadpin,safesetid,selinux,ipe,bpf"
 ./scripts/config --file .config --set-str INITRAMFS_SOURCE ""
 make ARCH=%{karch} olddefconfig
-for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA SECURITY_LOCKDOWN_LSM HARDENED_USERCOPY FORTIFY_SOURCE SLAB_FREELIST_HARDENED; do
+for symbol in MEDIA_SUPPORT VIDEO_QCOM_IRIS QCOMTEE INPUT_GOODIX_FP_SPI QCOM_Q6V5_PAS PCIEASPM_POWER_SUPERSAVE SECURITY_SELINUX SECURITY_LANDLOCK SECURITY_YAMA SECURITY_LOCKDOWN_LSM HARDENED_USERCOPY FORTIFY_SOURCE SLAB_FREELIST_HARDENED; do
   grep -qx "CONFIG_${symbol}=y" .config || { echo "Expected built-in $symbol" >&2; exit 1; }
 done
 

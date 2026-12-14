@@ -1,2 +1,6 @@
 # Avoid synchronous THP compaction micro-stutters during 144 Hz UI animations.
 w /sys/kernel/mm/transparent_hugepage/enabled - - - - madvise
+# TEO cpuidle governor improves deep rail-pc (cpu-sleep) residency on big.LITTLE.
+w- /sys/devices/system/cpu/cpuidle/current_governor - - - - teo
+# Enable PCIe ASPM L1.1/L1.2 substates for the WCN7850 Wi-Fi 7 link.
+w- /sys/module/pcie_aspm/parameters/policy - - - - powersupersave

@@ -7,7 +7,17 @@ ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyGS0", TAG+="systemd", ENV{SYSTEMD_W
 # random reads.
 ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="128"
 
-# Poll Adreno 750 every 10 ms so 120-144 Hz animations ramp within ~1-2 frames,
-# and keep UFS devfreq at 50 ms so idle storage does not wake the CPU 100 Hz.
-ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="3d00000.gpu", ATTR{polling_interval}="10"
+# Poll Adreno 750 every 25 ms in balanced mode (tuned sets 10 ms in performance,
+# 50 ms in powersave), and keep UFS devfreq at 50 ms so idle storage does not
+# wake the CPU at 100 Hz.
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="3d00000.gpu", ATTR{polling_interval}="25"
 ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="1d84000.ufshc", ATTR{polling_interval}="50"
+
+# Stock SM8650 UFS 4.0 enters Hibern8 after 5 ms (default 150 ms holds PHY on).
+ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", TEST=="auto_hibern8", ATTR{auto_hibern8}="5000"
+
+# Allow USB3 controller and USB3/DP QMP combo PHY to runtime-suspend when no
+# cable is attached, powering down usb30_prim_gdsc and dropping USB's 1 GB/s
+# DDR interconnect vote to 0.
+ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="a600000.usb", TEST=="power/control", ATTR{power/control}="auto"
+ACTION=="add|change", SUBSYSTEM=="platform", KERNEL=="88e8000.phy", TEST=="power/control", ATTR{power/control}="auto"

@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=20
+pkgrel=21
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -32,6 +32,7 @@ source=(
   '0009-lapis-geni-uart-mask-io-data-irqs.patch'
   '0010-lapis-dpu-vrr.patch'
   '0011-lapis-security-and-driver-fixes.patch'
+  '0012-lapis-stock-battery-pm.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -46,6 +47,7 @@ sha256sums=(
   'a922f033afb7af33b9597b07df845e5d8395becea6f681895a07490034d26fc4'
   '4fb45131cf7f03e99ad337738623f95f46fd68c42755098e39c30ac49d25a1fa'
   'fa61ade1e8415c312840819c97826fcce62faaa99fe2cfe3fc97fc8fa6d85aba'
+  '240aed03d821af1e5ecb828a03f5675e2dfa644f1c75f43966501284eaddfd36'
 )
 
 prepare() {
@@ -61,6 +63,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0009-lapis-geni-uart-mask-io-data-irqs.patch"
   patch -Np1 -i "$srcdir/0010-lapis-dpu-vrr.patch"
   patch -Np1 -i "$srcdir/0011-lapis-security-and-driver-fixes.patch"
+  patch -Np1 -i "$srcdir/0012-lapis-stock-battery-pm.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
@@ -70,6 +73,7 @@ prepare() {
   # build, which caps msm at m. SM8650 has no OCMEM.
   ./scripts/config --file .config -d QCOM_OCMEM
   ./scripts/config --file .config -e DRM_MSM
+  ./scripts/config --file .config -e PCIEASPM_POWER_SUPERSAVE
   ./scripts/config --file .config -m PCI_PWRCTRL_PWRSEQ
   ./scripts/config --file .config -m KEYBOARD_LENOVO_TB520FU_POGO
   ./scripts/config --file .config -m REGULATOR_WL2868C

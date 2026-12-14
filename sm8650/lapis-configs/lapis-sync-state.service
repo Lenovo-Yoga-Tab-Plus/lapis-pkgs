@@ -1,0 +1,11 @@
+[Unit]
+Description=Release stuck SM8650 interconnect and clock sync_state proxy votes
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/lapis-sync-state
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
