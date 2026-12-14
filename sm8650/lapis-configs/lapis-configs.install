@@ -39,7 +39,8 @@ post_install() {
   fi
   rm -f /usr/lib/lapis/print-renderer /usr/lib/lapis/wrap-gpu-name \
     /usr/share/libalpm/hooks/lapis-gpu-name.hook \
-    /usr/lib/systemd/system-sleep/lapis-bt-suspend
+    /usr/lib/systemd/system-sleep/lapis-bt-suspend \
+    /etc/systemd/system/multi-user.target.wants/lapis-sync-state.service
 }
 
 post_upgrade() {
