@@ -18,6 +18,7 @@ const PROFILES = [
     ['music', 'Music'],
     ['game', 'Game'],
     ['voice', 'Voice'],
+    ['spatial', 'Spatial'],
 ];
 
 const ENDPOINTS = {
@@ -182,19 +183,10 @@ class DolbyIndicator extends QuickSettings.SystemIndicator {
         if (this._busy)
             return;
         this._busy = true;
-        const args = this._on ? ['profile', key] : ['profile', key];
+        const args = this._on ? ['profile', key] : ['profile', key, '--on'];
         this._run(args, () => {
             if (this._disposed)
                 return;
-            if (!this._on) {
-                this._run(['on'], () => {
-                    if (this._disposed)
-                        return;
-                    this._busy = false;
-                    this._readState();
-                });
-                return;
-            }
             this._busy = false;
             this._readState();
         });

@@ -19,6 +19,7 @@ PROFILES = [
     ("music", "Music"),
     ("game", "Game"),
     ("voice", "Voice"),
+    ("spatial", "Spatial"),
 ]
 PRESETS = [
     ("flat", "Flat"),
@@ -48,6 +49,23 @@ BASS_CURVES = [
     (1, "Deep"),
     (2, "Wide"),
 ]
+IEQ_OPTIONS = [
+    ("auto", "Profile default"),
+    ("off", "Off"),
+    ("balanced", "Balanced"),
+    ("detailed", "Detailed"),
+    ("warm", "Warm"),
+]
+IEQ_INDEX = {key: index for index, (key, _label) in enumerate(IEQ_OPTIONS)}
+VBASS_OPTIONS = [
+    ("auto", "Profile default"),
+    ("0", "Off"),
+    ("30", "Subtle"),
+    ("55", "Standard"),
+    ("80", "Deep"),
+    ("100", "Maximum"),
+]
+VBASS_INDEX = {key: index for index, (key, _label) in enumerate(VBASS_OPTIONS)}
 DIALOG_OPTIONS = [
     ("auto", "Profile default"),
     ("0", "Off"),
@@ -62,10 +80,18 @@ SURROUND_OPTIONS = [
     ("0", "Off"),
     ("48", "Subtle"),
     ("96", "Movie / Game"),
-    ("160", "Wide"),
+    ("144", "Spatial"),
     ("224", "Maximum"),
 ]
 SURROUND_INDEX = {key: index for index, (key, _label) in enumerate(SURROUND_OPTIONS)}
+LEVELER_OPTIONS = [
+    ("auto", "Profile default"),
+    ("off", "Off"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+]
+LEVELER_INDEX = {key: index for index, (key, _label) in enumerate(LEVELER_OPTIONS)}
 LEVELS = ("bass_level", "mid_level", "treble_level")
 TONE_BANDS = ("bass", "mid", "treble")
 ENDPOINTS = {
@@ -80,13 +106,16 @@ COMMAND_ORDER = [
     "reset",
     "enabled",
     "profile",
+    "ieq",
     "preset",
     "tone:curve",
     "tone:bass",
     "tone:mid",
     "tone:treble",
+    "vbass",
     "dialog",
     "surround",
+    "leveler",
     "volmax",
 ]
 
@@ -118,20 +147,27 @@ def parse_status(text):
         "profile": "dynamic",
         "endpoint": "speaker",
         "preset": "flat",
+        "ieq": "auto",
+        "ieq_effective": "off",
         "bass_level": 0,
         "bass_curve": 0,
         "mid_level": 0,
         "treble_level": 0,
+        "vbass_level": "auto",
+        "vbass_effective": "",
         "dialog_level": "auto",
         "dialog_effective": "",
         "surround_level": "auto",
         "surround_effective": "",
+        "leveler": "auto",
+        "leveler_effective": "off",
         "volmax_on": True,
         "node": "",
         "default": "",
         "playback": "",
         "mix": "",
         "bass": "",
+        "vbass": "",
         "volmax": "",
     }
     seen = set()
@@ -162,7 +198,10 @@ def parse_status(text):
             state["bass_curve"] = 0
     if "volmax_on" in seen:
         state["volmax_on"] = str(state["volmax_on"]).lower() in ("on", "true", "1")
-    if any(key not in seen for key in (*LEVELS, "bass_curve", "dialog_level", "surround_level", "volmax_on")):
+    if any(
+        key not in seen
+        for key in (*LEVELS, "bass_curve", "ieq", "vbass_level", "dialog_level", "surround_level", "leveler", "volmax_on")
+    ):
         for key, value in levels_from_disk().items():
             if key not in seen:
                 state[key] = value
@@ -191,7 +230,7 @@ def levels_from_disk():
             found["bass_curve"] = curve if curve in (0, 1, 2) else 0
         except (TypeError, ValueError):
             pass
-    for key in ("dialog_level", "surround_level"):
+    for key in ("ieq", "vbass_level", "dialog_level", "surround_level", "leveler"):
         if key in data:
             found[key] = "auto" if data[key] is None else str(data[key])
     if "volmax_on" in data:
@@ -343,7 +382,7 @@ def main():
 
             profiles = Adw.PreferencesGroup(
                 title="Profile",
-                description="Dynamic, Movie, Music, Game, and Voice.",
+                description="Dynamic, Movie, Music, Game, Voice, and Spatial.",
             )
             self._radios = {}
             first = None
@@ -362,10 +401,17 @@ def main():
             page.add(profiles)
 
             equalizer = Adw.PreferencesGroup(
-                title="Graphic equalizer",
-                description="Lunaris 20-band EQ presets. Saved separately for each audio output and updated live.",
+                title="Equalizer",
+                description="Stock Dolby Intelligent EQ signatures and Lunaris 20-band EQ presets, saved per output.",
             )
-            self.preset_row = Adw.ComboRow(title="Preset")
+            self.ieq_row = Adw.ComboRow(
+                title="Intelligent EQ",
+                subtitle="Stock TB520FU tonal target (Balanced, Detailed, or Warm)",
+            )
+            self.ieq_row.set_model(Gtk.StringList.new([label for _key, label in IEQ_OPTIONS]))
+            self.ieq_row.connect("notify::selected", self.on_ieq)
+            equalizer.add(self.ieq_row)
+            self.preset_row = Adw.ComboRow(title="Graphic EQ preset")
             self.preset_row.set_model(Gtk.StringList.new([label for _key, label in PRESETS]))
             self.preset_row.set_enable_search(True)
             self.preset_row.connect("notify::selected", self.on_preset)
@@ -394,23 +440,39 @@ def main():
 
             enhance = Adw.PreferencesGroup(
                 title="Enhancements",
-                description="Override the active profile's speech clarity, stereo width, and loudness boost.",
+                description="Override Virtual Bass, speech clarity, spatializer, 2-band volume leveling, and boost.",
             )
+            self.vbass_row = Adw.ComboRow(
+                title="Virtual Bass",
+                subtitle="Psychoacoustic sub-bass harmonics (35–140 Hz → 94–320 Hz)",
+            )
+            self.vbass_row.set_model(Gtk.StringList.new([label for _key, label in VBASS_OPTIONS]))
+            self.vbass_row.connect("notify::selected", self.on_vbass)
+            enhance.add(self.vbass_row)
+
             self.dialog_row = Adw.ComboRow(
                 title="Dialogue enhancer",
-                subtitle="2.5 kHz voice clarity boost",
+                subtitle="Speech presence (2.5 kHz) with low-mid clarity trim",
             )
             self.dialog_row.set_model(Gtk.StringList.new([label for _key, label in DIALOG_OPTIONS]))
             self.dialog_row.connect("notify::selected", self.on_dialog)
             enhance.add(self.dialog_row)
 
             self.surround_row = Adw.ComboRow(
-                title="Surround widening",
-                subtitle="Mid/side stereo field expansion",
+                title="Surround virtualizer",
+                subtitle="Band-limited speaker XTC + Hilbert 90° ambience (crossfeed on headphones)",
             )
             self.surround_row.set_model(Gtk.StringList.new([label for _key, label in SURROUND_OPTIONS]))
             self.surround_row.connect("notify::selected", self.on_surround)
             enhance.add(self.surround_row)
+
+            self.leveler_row = Adw.ComboRow(
+                title="Volume leveler",
+                subtitle="2-band RMS dynamics for clear dialogue and smooth peaks",
+            )
+            self.leveler_row.set_model(Gtk.StringList.new([label for _key, label in LEVELER_OPTIONS]))
+            self.leveler_row.connect("notify::selected", self.on_leveler)
+            enhance.add(self.leveler_row)
 
             self.volmax_row = Adw.SwitchRow(
                 title="Volume boost",
@@ -486,6 +548,24 @@ def main():
             self.status_row.set_subtitle("Updating…")
             self.submit("tone:curve", ["tone", "curve", str(int(index))])
 
+        def on_ieq(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(IEQ_OPTIONS):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("ieq", ["ieq", IEQ_OPTIONS[int(index)][0]])
+
+        def on_vbass(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(VBASS_OPTIONS):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("vbass", ["vbass", VBASS_OPTIONS[int(index)][0]])
+
         def on_dialog(self, row, _param):
             if self._suppress or not self._ready:
                 return
@@ -503,6 +583,15 @@ def main():
                 return
             self.status_row.set_subtitle("Updating…")
             self.submit("surround", ["surround", SURROUND_OPTIONS[int(index)][0]])
+
+        def on_leveler(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            index = row.get_selected()
+            if index is None or int(index) < 0 or int(index) >= len(LEVELER_OPTIONS):
+                return
+            self.status_row.set_subtitle("Updating…")
+            self.submit("leveler", ["leveler", LEVELER_OPTIONS[int(index)][0]])
 
         def on_volmax(self, row, _param):
             if self._suppress or not self._ready:
@@ -686,18 +775,27 @@ def main():
                 radio = self._radios.get(state["profile"])
                 if radio is not None and not radio.get_active():
                     radio.set_active(True)
+                ieq_index = IEQ_INDEX.get(state.get("ieq") or "auto", 0)
+                if self.ieq_row.get_selected() != ieq_index:
+                    self.ieq_row.set_selected(ieq_index)
                 preset_index = PRESET_INDEX.get(state["preset"])
                 if preset_index is not None and self.preset_row.get_selected() != preset_index:
                     self.preset_row.set_selected(preset_index)
                 curve_index = int(state.get("bass_curve", 0))
                 if curve_index in (0, 1, 2) and self.curve_row.get_selected() != curve_index:
                     self.curve_row.set_selected(curve_index)
+                vbass_index = _nearest_option(state.get("vbass_level"), VBASS_OPTIONS, VBASS_INDEX)
+                if self.vbass_row.get_selected() != vbass_index:
+                    self.vbass_row.set_selected(vbass_index)
                 dialog_index = _nearest_option(state.get("dialog_level"), DIALOG_OPTIONS, DIALOG_INDEX)
                 if self.dialog_row.get_selected() != dialog_index:
                     self.dialog_row.set_selected(dialog_index)
                 surround_index = _nearest_option(state.get("surround_level"), SURROUND_OPTIONS, SURROUND_INDEX)
                 if self.surround_row.get_selected() != surround_index:
                     self.surround_row.set_selected(surround_index)
+                leveler_index = LEVELER_INDEX.get(state.get("leveler") or "auto", 0)
+                if self.leveler_row.get_selected() != leveler_index:
+                    self.leveler_row.set_selected(leveler_index)
                 volmax_on = bool(state.get("volmax_on", True))
                 if self.volmax_row.get_active() != volmax_on:
                     self.volmax_row.set_active(volmax_on)

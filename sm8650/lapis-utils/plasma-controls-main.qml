@@ -26,7 +26,8 @@ PlasmoidItem {
         { key: "movie", label: "Movie" },
         { key: "music", label: "Music" },
         { key: "game", label: "Game" },
-        { key: "voice", label: "Voice" }
+        { key: "voice", label: "Voice" },
+        { key: "spatial", label: "Spatial" }
     ]
 
     Plasmoid.icon: "tablet"

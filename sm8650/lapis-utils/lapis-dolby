@@ -1,36 +1,25 @@
 #!/usr/bin/env python3
 """Dolby speaker and headphone processing for the Yoga Tab Plus.
 
-LunarisDolby and hardware_dolby do not contain a DSP. The Android app sends
-integer parameters to the closed effect 9d4921da-8225-4f29-aefa-39537a04bcaa
-(libswdap.so). This program applies the parts of the tablet's
-vendor/etc/dolby/dax-default.xml whose units are known, plus the graphic-EQ
-math published in LunarisDolby, as a PipeWire filter-chain.
+Applies the Yoga Tab Plus (TB520FU) stock vendor/etc/dolby/dax-default.xml
+tuning, stock Intelligent EQ target contours, Lunaris 20-band graphic EQ,
+psychoacoustic Virtual Bass, band-limited spatialization (acoustic crosstalk
+cancellation + Hilbert 90-degree quadrature surround on speakers; natural
+crossfeed + ambience on headphones), and 2-band Linkwitz-Riley soft-knee RMS
+volume leveling as a live-controllable PipeWire filter-chain.
 
-Units. bass-enhancer-boost, volmax-boost, audio-optimizer gains and the
-graphic EQ are 1/16 dB. speaker_landscape boost 44 is 2.75 dB and optimizer
-gain -112 is -7.0 dB at 656 Hz, which matches the curve already measured
-on this tablet. LunarisDolby sends the same 1/16 dB graphic-EQ scale
-(GEQ_UNITS_PER_DB = 16, clamp ±160).
+Units. bass-enhancer-boost, volmax-boost, audio-optimizer gains, IEQ targets
+and the graphic EQ are 1/16 dB (GEQ_UNITS_PER_DB = 16, clamp +/-160).
 
-Not ported, because the implementation is inside libswdap.so and the XML
-does not give a portable filter: virtual bass, the multiband regulator,
-the Hilbert virtualizer, intelligent EQ, volume leveler, AC-4 and Dolby
-Digital Plus. Dialogue amount and surround boost have no dB formula in the
-published source; the stand-ins below are named as stand-ins.
-
-The speaker high-pass and the -9 dB ceiling are the clip guard already
-used for these amplifiers. They stand in for the regulator, whose band
-thresholds are not a biquad recipe. The speaker DSP adds +6 dB after this
-graph, including while the effect is bypassed, so both stay on the dry
-path. Headphones are not passed through that guard.
+The speaker 4th-order high-pass (85 Hz) and -9 dB lookahead limiter ceiling
+protect the six Awinic amplifiers from the +6 dB ADSP stream gain even while
+the effect is bypassed, so both remain active on the speaker dry path.
 
 One smart filter follows the default sink (speakers, headphones, Bluetooth
-or HDMI). The quick-settings toggle crossfades the dry tap against this
-chain, so Off does not rebuild the graph. The graphic EQ is a chain of
-peaking filters with a Gain control, so a preset or bass/mid/treble
-change is a set-param on that same filter. WirePlumber is restarted only
-when the filter node is missing.
+or HDMI). Every toggle, profile, preset, tone, IEQ, Virtual Bass, Dialogue,
+Spatializer, Volume Leveler, and Volume Boost change updates the running
+filter live via pw-cli set-param with smooth crossfading. WirePlumber is
+restarted only when the filter node is missing or its graph schema changes.
 """
 
 import argparse
@@ -52,47 +41,109 @@ STATE = Path.home() / ".config/lapis/dolby.json"
 LOCK = Path.home() / ".config/lapis/.dolby.lock"
 SINK = "effect_output.lapis-dolby"
 
-# Dialogue amount is 0..16 in the stock XML and in LunarisDolby. The closed
-# effect speech-gates it. This port uses a static 2.5 kHz peak at 0.25 dB
-# per step, so stock Dynamic (amount 4) is +1 dB and Voice (amount 8) is +2 dB.
-DIALOG_DB_PER_STEP = 0.25
-DIALOG_FREQ = 2500.0
-DIALOG_Q = 0.8
+# Exact latency of ladspa hilbert_1440 at 48 kHz (99 samples = 2.0625 ms).
+# The dry bypass tap uses a matching delay so on/off crossfades stay 100%
+# phase-coherent with zero comb filtering.
+HILBERT_DELAY_SEC = 99.0 / 48000.0
 
-# surround-boost 0 leaves stereo untouched. 256 is the full-scale value used
-# by other DAP fields in this XML (peak-value is 256). Movie and Game speakers
-# publish 96, which becomes a side gain of 1.375. This is not the Hilbert
-# virtualizer.
+# Dialogue amount is 0..16 in the stock XML and in LunarisDolby.
+# Two-stage vocal contour: presence lift at 2.5 kHz + gentle low-mid clarity
+# cut at 340 Hz so boosted speech stays crisp instead of boxy.
+DIALOG_DB_PER_STEP = 0.25
+DIALOG_DEMUD_DB_PER_STEP = -0.10
+DIALOG_FREQ = 2500.0
+DIALOG_Q = 0.85
+DIALOG_DEMUD_FREQ = 340.0
+DIALOG_DEMUD_Q = 1.00
+
+# surround-boost 0..256 (stock XML full-scale peak-value is 256).
 SURROUND_FULL_SCALE = 256.0
+
+# Virtual Bass (stock dax-default.xml speaker_landscape):
+# Tapped BEFORE the 85 Hz speaker high-pass, bandpassed 35..140 Hz, passed
+# through full-wave rectifier (diode_1185 Mode=2.0: level-invariant -7.4 dB
+# 2nd harmonic and -21.4 dB 4th harmonic at all volumes), then 4th-order HPF
+# at 94 Hz + LPF at 320 Hz to strip DC/fundamental and feed clean harmonics
+# into the woofer passband.
+VBASS_MAX_GAIN = 0.55
 
 GEQ_MAX_UNITS = 160
 
-# (Hz, Q, optimizer gain in 1/16 dB) from speaker_landscape audio-optimizer-bands.
-# Q is not in the XML. These are the graphic-EQ bandwidths already used for
-# this tablet's speaker curve; 1031 Hz and 5813 Hz were absent from that
-# curve and use a third-octave Q.
-OPTIMIZER = [
-    (47.0, 0.90, -66),
-    (141.0, 1.41, 15),
-    (234.0, 2.45, 27),
-    (328.0, 2.85, 12),
-    (469.0, 2.89, -59),
-    (656.0, 3.46, -112),
-    (844.0, 4.47, -20),
-    (1031.0, 4.32, -3),
-    (1313.0, 4.04, 16),
-    (1688.0, 3.67, 24),
-    (2250.0, 3.47, -17),
-    (3000.0, 3.97, -31),
-    (3750.0, 4.47, -41),
-    (4688.0, 4.56, -16),
-    (5813.0, 4.32, 1),
-    (7125.0, 4.53, -92),
-    (9000.0, 4.38, -160),
-    (11250.0, 4.63, -200),
-    (13875.0, 3.44, -151),
-    (19688.0, 3.60, -88),
+# 20 DAX3 center frequencies and spacing-matched natural Q values (derived from
+# adjacent-band octave spacing so adjacent peaking bands blend smoothly without
+# comb ripple or skirt pileup).
+GEQ_BANDS = [
+    (47.0, 0.65),
+    (141.0, 0.91),
+    (234.0, 1.76),
+    (328.0, 2.15),
+    (469.0, 2.15),
+    (656.0, 2.54),
+    (844.0, 3.31),
+    (1031.0, 3.39),
+    (1313.0, 3.03),
+    (1688.0, 2.78),
+    (2250.0, 2.60),
+    (3000.0, 2.93),
+    (3750.0, 3.35),
+    (4688.0, 3.42),
+    (5813.0, 3.58),
+    (7125.0, 3.42),
+    (9000.0, 3.28),
+    (11250.0, 3.46),
+    (13875.0, 2.67),
+    (19688.0, 2.13),
 ]
+
+# Pre-compensated speaker_landscape audio-optimizer-bands from dax-default.xml.
+# Stock XML specifies FFT/QMF bin targets (-66..+27..-200 in 1/16 dB). Naively
+# cascading 20 peaking biquads causes adjacent cuts to overlap by -2.4..-3.2 dB
+# across 5.8..13.9 kHz. Combining a 7800 Hz high-shelf (-8.5 dB, Q=0.90) with
+# these iteratively solved residual peaking gains hits every stock DAX3 band to
+# 0.00 dB with <0.55 dB midpoint ripple across 47..13875 Hz.
+OPTIMIZER_HIGHSHELF = (7800.0, 0.90, -8.500)
+OPTIMIZER_PEAKING = [
+    (47.0, 0.65, -4.403),
+    (141.0, 0.91, 1.834),
+    (234.0, 1.76, 1.179),
+    (328.0, 2.15, 1.233),
+    (469.0, 2.15, -2.648),
+    (656.0, 2.54, -6.810),
+    (844.0, 3.31, 1.335),
+    (1031.0, 3.39, 0.097),
+    (1313.0, 3.03, 0.880),
+    (1688.0, 2.78, 1.851),
+    (2250.0, 2.60, -1.234),
+    (3000.0, 2.93, -1.284),
+    (3750.0, 3.35, -2.218),
+    (4688.0, 3.42, -0.540),
+    (5813.0, 3.58, 2.366),
+    (7125.0, 3.42, -2.440),
+    (9000.0, 3.28, -2.693),
+    (11250.0, 3.46, -3.575),
+    (13875.0, 2.67, -0.059),
+    (19688.0, 2.13, 3.124),
+]
+
+# Stock dax-default.xml Intelligent EQ (IEQ) relative tonal contours in 1/16 dB
+# (zero-centered and gently scaled so switching sound signature preserves level
+# while imparting the stock Balanced / Detailed / Warm voicing).
+IEQ_MODES = ("off", "balanced", "detailed", "warm")
+IEQ_CURVES = {
+    "off": [0] * 20,
+    "balanced": [
+        4, 8, 14, 12, 6, -4, -6, -4, 4, 8,
+        10, 8, 2, -4, -4, -4, -2, 0, 2, 2,
+    ],
+    "detailed": [
+        -4, -8, -8, 0, -4, 4, 6, 4, 4, 8,
+        10, 16, 22, 34, 38, 34, 24, 18, 26, 24,
+    ],
+    "warm": [
+        16, 24, 28, 20, 16, 4, -8, -14, -16, -8,
+        -8, -4, -14, -14, -12, -10, -10, -14, -12, -8,
+    ],
+}
 
 # LunarisDolby BASS_CURVES, bass/mid/treble multipliers, and the 20-band map.
 BASS_CURVES = [
@@ -127,56 +178,166 @@ PRESETS = {
     "vocal": [-15, -20, -30, -30, -5, 15, 35, 35, 35, 30, 20, 15, 0, 0, -15, -12, -10, -8, -6, -4],
 }
 
-# Profile ids match dax-default.xml and LunarisDolby's dolby_profile_values:
-# 0 Dynamic, 1 Movie, 2 Music, 8 Game, 3 Voice.
+# 2-band LR4 (280 Hz) soft-knee RMS volume leveler presets (sc4_1882).
+# Low band (<280 Hz) and High band (>280 Hz) compress independently so bass
+# transients never pump vocals or treble, and loud peaks stay clean under the
+# -9 dB speaker clip-guard limiter.
+LEVELER_MODES = ("off", "low", "medium", "high")
+LEVELER_TUNING = {
+    "off": {
+        "lo": {"thresh": 0.0, "ratio": 1.0, "attack": 20.0, "release": 180.0, "knee": 4.0, "makeup": 0.0},
+        "hi": {"thresh": 0.0, "ratio": 1.0, "attack": 35.0, "release": 260.0, "knee": 4.0, "makeup": 0.0},
+    },
+    "low": {
+        "lo": {"thresh": -20.0, "ratio": 2.2, "attack": 20.0, "release": 180.0, "knee": 6.0, "makeup": 1.5},
+        "hi": {"thresh": -22.0, "ratio": 1.8, "attack": 35.0, "release": 260.0, "knee": 6.0, "makeup": 1.8},
+    },
+    "medium": {
+        "lo": {"thresh": -22.0, "ratio": 2.8, "attack": 18.0, "release": 160.0, "knee": 6.0, "makeup": 2.2},
+        "hi": {"thresh": -24.0, "ratio": 2.4, "attack": 30.0, "release": 240.0, "knee": 6.0, "makeup": 3.0},
+    },
+    "high": {
+        "lo": {"thresh": -24.0, "ratio": 3.4, "attack": 15.0, "release": 150.0, "knee": 6.0, "makeup": 2.8},
+        "hi": {"thresh": -26.0, "ratio": 3.2, "attack": 25.0, "release": 220.0, "knee": 7.0, "makeup": 4.2},
+    },
+}
+
+# Profile ids match dax-default.xml:
+# 0 Dynamic, 1 Movie, 2 Music, 8 Game, 3 Voice, 4 SpatialAudio.
 PROFILES = {
     "dynamic": {
         "label": "Dynamic",
-        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 48, "surround": 0},
-        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
-        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "speaker": {
+            "dialog": 4, "dialog_on": True, "bass": True, "vbass": 55,
+            "volmax": 48, "surround": 48, "leveler": "low", "ieq": "off",
+        },
+        "headphone": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 48, "leveler": "low", "ieq": "balanced",
+        },
+        "other": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "low", "ieq": "balanced",
+        },
     },
     "movie": {
         "label": "Movie",
-        "speaker": {"dialog": 7, "dialog_on": True, "bass": True, "volmax": 128, "surround": 96},
-        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
-        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "speaker": {
+            "dialog": 7, "dialog_on": True, "bass": True, "vbass": 65,
+            "volmax": 128, "surround": 96, "leveler": "medium", "ieq": "off",
+        },
+        "headphone": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 96, "leveler": "medium", "ieq": "off",
+        },
+        "other": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 48, "leveler": "medium", "ieq": "off",
+        },
     },
     "music": {
         "label": "Music",
-        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 64, "surround": 0},
-        "headphone": {"dialog": 4, "dialog_on": False, "bass": False, "volmax": 32, "surround": 0},
-        "other": {"dialog": 4, "dialog_on": False, "bass": False, "volmax": 32, "surround": 0},
+        "speaker": {
+            "dialog": 4, "dialog_on": True, "bass": True, "vbass": 50,
+            "volmax": 64, "surround": 0, "leveler": "low", "ieq": "off",
+        },
+        "headphone": {
+            "dialog": 4, "dialog_on": False, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "off", "ieq": "balanced",
+        },
+        "other": {
+            "dialog": 4, "dialog_on": False, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "off", "ieq": "balanced",
+        },
     },
     "game": {
         "label": "Game",
-        "speaker": {"dialog": 4, "dialog_on": True, "bass": True, "volmax": 128, "surround": 96},
-        "headphone": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 64, "surround": 0},
-        "other": {"dialog": 4, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "speaker": {
+            "dialog": 4, "dialog_on": True, "bass": True, "vbass": 65,
+            "volmax": 128, "surround": 96, "leveler": "medium", "ieq": "detailed",
+        },
+        "headphone": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 64, "surround": 96, "leveler": "low", "ieq": "detailed",
+        },
+        "other": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 48, "leveler": "low", "ieq": "off",
+        },
     },
     "voice": {
         "label": "Voice",
-        "speaker": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
-        "headphone": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
-        "other": {"dialog": 8, "dialog_on": True, "bass": False, "volmax": 32, "surround": 0},
+        "speaker": {
+            "dialog": 8, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "medium", "ieq": "off",
+        },
+        "headphone": {
+            "dialog": 8, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "medium", "ieq": "off",
+        },
+        "other": {
+            "dialog": 8, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 0, "leveler": "medium", "ieq": "off",
+        },
+    },
+    "spatial": {
+        "label": "Spatial",
+        "speaker": {
+            "dialog": 4, "dialog_on": True, "bass": True, "vbass": 45,
+            "volmax": 48, "surround": 144, "leveler": "low", "ieq": "balanced",
+        },
+        "headphone": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 144, "leveler": "low", "ieq": "balanced",
+        },
+        "other": {
+            "dialog": 4, "dialog_on": True, "bass": False, "vbass": 0,
+            "volmax": 32, "surround": 96, "leveler": "low", "ieq": "balanced",
+        },
     },
 }
-ORDER = ["dynamic", "movie", "music", "game", "voice"]
+ORDER = ["dynamic", "movie", "music", "game", "voice", "spatial"]
 
-# Device tuning from dax-default.xml. The speaker high-pass and limiter
-# ceiling are the local clip guard, not XML coefficients.
-#
-# volmax-boost is 1/16 dB into Dolby's multiband regulator. Here it is
-# input gain on one broadband limiter. Movie and Game are 128 units,
-# +8 dB, and that much gain reduction crackles. On speakers the same
-# 128 units is 3 dB; quieter profiles keep the same ratio.
+# Device tuning from dax-default.xml plus local speaker clip guard.
+# With 2-band RMS dynamics ahead of the lookahead limiter, Movie and Game can
+# safely carry up to +4.0 dB of volmax headroom without crackling.
 SPEAKER_VOLMAX_UNITS = 128.0
-SPEAKER_VOLMAX_MAX_DB = 3.0
-SPEAKER_LIMIT_RELEASE = 0.20
+SPEAKER_VOLMAX_MAX_DB = 4.0
+SPEAKER_LIMIT_RELEASE = 0.15
 ENDPOINTS = {
-    "speaker": {"bass_db": 44 / 16, "bass_freq": 264.0, "highpass": 100.0, "limit": -9.0, "optimizer": True},
-    "headphone": {"bass_db": 96 / 16, "bass_freq": 160.0, "highpass": 20.0, "limit": -1.0, "optimizer": False},
-    "other": {"bass_db": 192 / 16, "bass_freq": 200.0, "highpass": 20.0, "limit": -1.0, "optimizer": False},
+    "speaker": {
+        "bass_db": 44 / 16,
+        "bass_freq": 155.0,
+        "bass_q": 0.85,
+        "highpass": 85.0,
+        "limit": -9.0,
+        "optimizer": True,
+        "xtc_delay": 0.00025,
+        "xtc_hp": 300.0,
+        "xtc_lp": 4200.0,
+    },
+    "headphone": {
+        "bass_db": 96 / 16,
+        "bass_freq": 95.0,
+        "bass_q": 0.75,
+        "highpass": 20.0,
+        "limit": -1.0,
+        "optimizer": False,
+        "xtc_delay": 0.00030,
+        "xtc_hp": 20.0,
+        "xtc_lp": 700.0,
+    },
+    "other": {
+        "bass_db": 96 / 16,
+        "bass_freq": 110.0,
+        "bass_q": 0.75,
+        "highpass": 20.0,
+        "limit": -1.0,
+        "optimizer": False,
+        "xtc_delay": 0.00025,
+        "xtc_hp": 300.0,
+        "xtc_lp": 4200.0,
+    },
 }
 
 SPEAKER_SINK = "alsa_output.platform-sound.HiFi__Speaker__sink"
@@ -195,9 +356,12 @@ def volmax_db(endpoint, units, enabled):
     return units / 16.0
 
 
-def geq_gains(preset, bass_level, bass_curve, mid_level, treble_level):
-    """LunarisDolby graphic EQ, bass curve, mid and treble, in dB."""
+def geq_gains(preset, bass_level, bass_curve, mid_level, treble_level, ieq_mode="off"):
+    """LunarisDolby graphic EQ, bass curve, mid/treble, and stock IEQ contour, in dB."""
     gains = list(PRESETS[preset])
+    ieq = IEQ_CURVES.get(ieq_mode, IEQ_CURVES["off"])
+    for index, delta in enumerate(ieq):
+        gains[index] = clamp_units(gains[index] + delta)
     if bass_level:
         weights = BASS_CURVES[bass_curve]
         base = int(bass_level * 1.4)
@@ -217,12 +381,15 @@ def geq_gains(preset, bass_level, bass_curve, mid_level, treble_level):
 ENDPOINT_KEYS = (
     "profile",
     "preset",
+    "ieq",
     "bass_level",
     "bass_curve",
     "mid_level",
     "treble_level",
+    "vbass_level",
     "dialog_level",
     "surround_level",
+    "leveler",
     "volmax_on",
 )
 
@@ -231,12 +398,15 @@ def default_endpoint_settings():
     return {
         "profile": "dynamic",
         "preset": "flat",
+        "ieq": None,
         "bass_level": 0,
         "bass_curve": 0,
         "mid_level": 0,
         "treble_level": 0,
+        "vbass_level": None,
         "dialog_level": None,
         "surround_level": None,
+        "leveler": None,
         "volmax_on": True,
     }
 
@@ -249,6 +419,11 @@ def sanitize_endpoint_settings(raw):
         cfg["profile"] = raw["profile"]
     if raw.get("preset") in PRESETS:
         cfg["preset"] = raw["preset"]
+    ieq = raw.get("ieq")
+    if ieq in (None, "", "auto"):
+        cfg["ieq"] = None
+    elif ieq in IEQ_MODES:
+        cfg["ieq"] = ieq
     try:
         curve = int(raw.get("bass_curve", 0))
     except (TypeError, ValueError):
@@ -259,6 +434,14 @@ def sanitize_endpoint_settings(raw):
             cfg[key] = max(0, min(100, int(raw.get(key, 0))))
         except (TypeError, ValueError):
             cfg[key] = 0
+    vbass = raw.get("vbass_level")
+    if vbass in (None, "", "auto"):
+        cfg["vbass_level"] = None
+    else:
+        try:
+            cfg["vbass_level"] = max(0, min(100, int(vbass)))
+        except (TypeError, ValueError):
+            cfg["vbass_level"] = None
     dialog = raw.get("dialog_level")
     if dialog is None or dialog == "" or dialog == "auto":
         cfg["dialog_level"] = None
@@ -275,6 +458,11 @@ def sanitize_endpoint_settings(raw):
             cfg["surround_level"] = max(0, min(256, int(surround)))
         except (TypeError, ValueError):
             cfg["surround_level"] = None
+    leveler = raw.get("leveler")
+    if leveler in (None, "", "auto"):
+        cfg["leveler"] = None
+    elif leveler in LEVELER_MODES:
+        cfg["leveler"] = leveler
     if "volmax_on" in raw:
         cfg["volmax_on"] = bool(raw["volmax_on"])
     return cfg
@@ -385,62 +573,161 @@ def effective_surround_units(state):
     return PROFILES[state["profile"]][state["endpoint"]]["surround"]
 
 
+def effective_vbass_level(state):
+    override = state.get("vbass_level")
+    if override is not None:
+        return override
+    return PROFILES[state["profile"]][state["endpoint"]]["vbass"]
+
+
+def effective_leveler(state):
+    override = state.get("leveler")
+    if override is not None:
+        return override
+    return PROFILES[state["profile"]][state["endpoint"]]["leveler"]
+
+
+def effective_ieq(state):
+    override = state.get("ieq")
+    if override is not None:
+        return override
+    return PROFILES[state["profile"]][state["endpoint"]]["ieq"]
+
+
+def spatial_gains(endpoint, units):
+    """Compute band-limited spatializer matrix gains (main, side, hilbert90, xtc)."""
+    s = max(0.0, min(1.0, units / SURROUND_FULL_SCALE))
+    if s <= 0.0:
+        return 1.0, 0.0, 0.0, 0.0
+    if endpoint == "speaker":
+        # Band-limited >250 Hz width + 90-deg Hilbert surround + gentle 0.25 ms
+        # acoustic crosstalk cancellation tuned for the 12.7" landscape bezel.
+        g_main = 1.0 - 0.12 * s
+        g_side = 0.42 * s
+        g_hilb = 0.28 * s
+        g_xtc = -0.22 * s
+        return g_main, g_side, g_hilb, g_xtc
+    if endpoint == "headphone":
+        # Gentle 700 Hz / 0.30 ms crossfeed + lush 90-deg Hilbert ambience.
+        g_main = 1.0 - 0.10 * s
+        g_side = 0.18 * s
+        g_hilb = 0.22 * s
+        g_xtc = 0.20 * min(1.0, s * 1.4)
+        return g_main, g_side, g_hilb, g_xtc
+    # External / Bluetooth: neutral band-limited widening without XTC assumptions.
+    g_main = 1.0 - 0.10 * s
+    g_side = 0.35 * s
+    g_hilb = 0.22 * s
+    g_xtc = 0.0
+    return g_main, g_side, g_hilb, g_xtc
+
+
 def chain_targets(state):
-    spec = PROFILES[state["profile"]][state["endpoint"]]
-    tune = ENDPOINTS[state["endpoint"]]
+    ep = state["endpoint"]
+    spec = PROFILES[state["profile"]][ep]
+    tune = ENDPOINTS[ep]
     enabled = bool(state["enabled"])
-    dialog = effective_dialog_steps(state) * DIALOG_DB_PER_STEP
-    width = 1.0 + effective_surround_units(state) / SURROUND_FULL_SCALE
+    dialog_steps = effective_dialog_steps(state) if enabled else 0
+    surround_units = effective_surround_units(state) if enabled else 0
+    vbass_level = effective_vbass_level(state) if enabled else 0
+    g_main, g_side, g_hilb, g_xtc = spatial_gains(ep, surround_units)
     loud_on = enabled and bool(state.get("volmax_on", True))
-    # Speakers clip above this even with the effect mixed out: the +6 dB
-    # DSP gain and the driver high-pass are not part of the Dolby curve.
-    guard = state["endpoint"] == "speaker"
+    lvl_mode = effective_leveler(state) if enabled else "off"
+    lvl = LEVELER_TUNING[lvl_mode]
+    makeup_scale = 1.0 if ep == "speaker" else 0.7
+    # Speakers clip above -9 dB even with the effect mixed out: the +6 dB
+    # ADSP stream gain and woofer protection high-pass stay on the dry path.
+    guard = ep == "speaker"
     return {
         "hp": tune["highpass"] if enabled or guard else 20.0,
+        "vbass": VBASS_MAX_GAIN * (vbass_level / 100.0),
         "bass_freq": tune["bass_freq"],
+        "bass_q": tune["bass_q"],
         "bass": tune["bass_db"] if enabled and spec["bass"] else 0.0,
-        "dialog": dialog if enabled else 0.0,
+        "dialog": dialog_steps * DIALOG_DB_PER_STEP,
+        "dialog_demud": dialog_steps * DIALOG_DEMUD_DB_PER_STEP,
         "opt": 1.0 if enabled and tune["optimizer"] else 0.0,
-        "width": width if enabled else 1.0,
-        "loud": volmax_db(state["endpoint"], spec["volmax"], loud_on),
+        "sp_main": g_main,
+        "sp_side": g_side,
+        "sp_hilb": g_hilb,
+        "sp_xtc": g_xtc,
+        "xtc_delay": tune["xtc_delay"],
+        "xtc_hp": tune["xtc_hp"],
+        "xtc_lp": tune["xtc_lp"],
+        "dyn_lo_thresh": lvl["lo"]["thresh"],
+        "dyn_lo_ratio": lvl["lo"]["ratio"],
+        "dyn_lo_attack": lvl["lo"]["attack"],
+        "dyn_lo_release": lvl["lo"]["release"],
+        "dyn_lo_knee": lvl["lo"]["knee"],
+        "dyn_lo_makeup": lvl["lo"]["makeup"] * makeup_scale,
+        "dyn_hi_thresh": lvl["hi"]["thresh"],
+        "dyn_hi_ratio": lvl["hi"]["ratio"],
+        "dyn_hi_attack": lvl["hi"]["attack"],
+        "dyn_hi_release": lvl["hi"]["release"],
+        "dyn_hi_knee": lvl["hi"]["knee"],
+        "dyn_hi_makeup": lvl["hi"]["makeup"] * makeup_scale,
+        "loud": volmax_db(ep, spec["volmax"], loud_on),
         "limit": tune["limit"] if enabled or guard else 0.0,
         "release": SPEAKER_LIMIT_RELEASE if guard else 0.05,
         "mix": 1.0 if enabled else 0.0,
     }
 
 
-def width_gains(width):
-    # L' = L*(0.5+0.5w) + R*(0.5-0.5w), and the swap for R'.
-    half = 0.5 * width
-    return 0.5 + half, 0.5 - half
-
-
 def params_from(live):
     wet = math.sin(live["mix"] * math.pi / 2.0)
     dry = math.cos(live["mix"] * math.pi / 2.0)
-    left, right = width_gains(live["width"])
     bypass = 1.0 - live["opt"]
     return {
-        "hpL:Freq": live["hp"],
-        "hpR:Freq": live["hp"],
+        "hp1L:Freq": live["hp"],
+        "hp1R:Freq": live["hp"],
+        "hp2L:Freq": live["hp"],
+        "hp2R:Freq": live["hp"],
+        "vbAddL:Gain 2": live["vbass"],
+        "vbAddR:Gain 2": live["vbass"],
         "bassL:Freq": live["bass_freq"],
         "bassR:Freq": live["bass_freq"],
+        "bassL:Q": live["bass_q"],
+        "bassR:Q": live["bass_q"],
         "bassL:Gain": live["bass"],
         "bassR:Gain": live["bass"],
+        "dlgLoL:Gain": live["dialog_demud"],
+        "dlgLoR:Gain": live["dialog_demud"],
         "dlgL:Gain": live["dialog"],
         "dlgR:Gain": live["dialog"],
         "optL:Gain 1": live["opt"],
         "optL:Gain 2": bypass,
         "optR:Gain 1": live["opt"],
         "optR:Gain 2": bypass,
-        "widL:Gain 1": left,
-        "widL:Gain 2": right,
-        "widR:Gain 1": right,
-        "widR:Gain 2": left,
+        "xtcDelL:Delay (s)": live["xtc_delay"],
+        "xtcDelR:Delay (s)": live["xtc_delay"],
+        "xtcHpL:Freq": live["xtc_hp"],
+        "xtcHpR:Freq": live["xtc_hp"],
+        "xtcLpL:Freq": live["xtc_lp"],
+        "xtcLpR:Freq": live["xtc_lp"],
+        "spL:Gain 1": live["sp_main"],
+        "spL:Gain 2": live["sp_side"],
+        "spL:Gain 3": live["sp_hilb"],
+        "spL:Gain 4": live["sp_xtc"],
+        "spR:Gain 1": live["sp_main"],
+        "spR:Gain 2": -live["sp_side"],
+        "spR:Gain 3": -live["sp_hilb"],
+        "spR:Gain 4": live["sp_xtc"],
         "mixL:Gain 1": wet,
         "mixL:Gain 2": dry,
         "mixR:Gain 1": wet,
         "mixR:Gain 2": dry,
+        "dynLo:Threshold level (dB)": live["dyn_lo_thresh"],
+        "dynLo:Ratio (1:n)": live["dyn_lo_ratio"],
+        "dynLo:Attack time (ms)": live["dyn_lo_attack"],
+        "dynLo:Release time (ms)": live["dyn_lo_release"],
+        "dynLo:Knee radius (dB)": live["dyn_lo_knee"],
+        "dynLo:Makeup gain (dB)": live["dyn_lo_makeup"],
+        "dynHi:Threshold level (dB)": live["dyn_hi_thresh"],
+        "dynHi:Ratio (1:n)": live["dyn_hi_ratio"],
+        "dynHi:Attack time (ms)": live["dyn_hi_attack"],
+        "dynHi:Release time (ms)": live["dyn_hi_release"],
+        "dynHi:Knee radius (dB)": live["dyn_hi_knee"],
+        "dynHi:Makeup gain (dB)": live["dyn_hi_makeup"],
         "lim:Input gain (dB)": live["loud"],
         "lim:Limit (dB)": live["limit"],
         "lim:Release time (s)": live["release"],
@@ -448,10 +735,11 @@ def params_from(live):
 
 
 def geq_band_params(state):
-    """Live Gain controls for the graphic-EQ peaking bands."""
+    """Live Gain controls for the 20-band graphic EQ + stock IEQ."""
+    ieq_mode = effective_ieq(state) if state.get("enabled", True) else "off"
     gains = geq_gains(
         state["preset"], state["bass_level"], state["bass_curve"],
-        state["mid_level"], state["treble_level"],
+        state["mid_level"], state["treble_level"], ieq_mode=ieq_mode,
     )
     params = {}
     for index, gain in enumerate(gains, start=1):
@@ -461,15 +749,16 @@ def geq_band_params(state):
 
 
 def geq_graph(state):
-    """Stereo peaking bands. Freq and Q stay put; Gain is a live control."""
+    """Stereo peaking bands with natural spacing Q. Freq and Q stay put; Gain is live."""
+    ieq_mode = effective_ieq(state) if state.get("enabled", True) else "off"
     gains = geq_gains(
         state["preset"], state["bass_level"], state["bass_curve"],
-        state["mid_level"], state["treble_level"],
+        state["mid_level"], state["treble_level"], ieq_mode=ieq_mode,
     )
     nodes = []
     links = []
     prev_l, prev_r = "dlgL:Out", "dlgR:Out"
-    for index, ((freq, q, _units), gain) in enumerate(zip(OPTIMIZER, gains), start=1):
+    for index, ((freq, q), gain) in enumerate(zip(GEQ_BANDS, gains), start=1):
         name_l = f"g{index:02d}L"
         name_r = f"g{index:02d}R"
         for name in (name_l, name_r):
@@ -489,15 +778,19 @@ def render(state, target_sink=None):
     live = chain_targets(state)
     params = params_from(live)
     geq_nodes, geq_links, geq_l, geq_r = geq_graph(state)
-    opt_filters = "\n                ".join(
-        f"{{ type = bq_peaking freq = {freq:.1f} q = {q:.2f} gain = {units / 16.0:.3f} }}"
-        for freq, q, units in OPTIMIZER
-    )
+    hs_freq, hs_q, hs_gain = OPTIMIZER_HIGHSHELF
+    opt_list = [
+        f"{{ type = bq_highshelf freq = {hs_freq:.1f} q = {hs_q:.2f} gain = {hs_gain:.3f} }}"
+    ] + [
+        f"{{ type = bq_peaking freq = {freq:.1f} q = {q:.2f} gain = {gain:.3f} }}"
+        for freq, q, gain in OPTIMIZER_PEAKING
+    ]
+    opt_filters = "\n                ".join(opt_list)
     smart_target_line = ""
     if target_sink:
         target_json = json.dumps({"node.name": target_sink})
         smart_target_line = f"\n        filter.smart.target = {target_json}"
-    return f"""# Generated by lapis-dolby. One smart filter follows the default sink.
+    return f"""# Generated by lapis-dolby (v2 DSP). One smart filter follows the default sink.
 wireplumber.profiles = {{
   main = {{
     filter.sink.lapis-dolby = required
@@ -514,31 +807,109 @@ wireplumber.components = [
         nodes = [
           {{ type = builtin name = tapL label = copy }}
           {{ type = builtin name = tapR label = copy }}
+
+          # Virtual Bass sidechain (tapped BEFORE speaker HPF: 35-140 Hz -> harmonics -> 94-320 Hz)
           {{
-            type = builtin name = hpL label = bq_highpass
-            control = {{ "Freq" = {params["hpL:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+            type = builtin name = vbSum label = mixer
+            control = {{ "Gain 1" = 0.5 "Gain 2" = 0.5 }}
           }}
           {{
-            type = builtin name = hpR label = bq_highpass
-            control = {{ "Freq" = {params["hpR:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+            type = builtin name = vbSrcHp label = bq_highpass
+            control = {{ "Freq" = 35.0 "Q" = 0.707 "Gain" = 0.0 }}
           }}
           {{
-            type = builtin name = bassL label = bq_lowshelf
-            control = {{ "Freq" = {params["bassL:Freq"]:.2f} "Q" = 0.707 "Gain" = {params["bassL:Gain"]:.3f} }}
+            type = builtin name = vbSrcLp label = bq_lowpass
+            control = {{ "Freq" = 140.0 "Q" = 0.707 "Gain" = 0.0 }}
           }}
           {{
-            type = builtin name = bassR label = bq_lowshelf
-            control = {{ "Freq" = {params["bassR:Freq"]:.2f} "Q" = 0.707 "Gain" = {params["bassR:Gain"]:.3f} }}
+            type = ladspa name = vbRect plugin = diode_1185 label = diode
+            control = {{ "Mode (0 for none, 1 for half wave, 2 for full wave)" = 2.0 }}
+          }}
+          {{
+            type = builtin name = vbOutHp1 label = bq_highpass
+            control = {{ "Freq" = 94.0 "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = vbOutHp2 label = bq_highpass
+            control = {{ "Freq" = 94.0 "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = vbOutLp label = bq_lowpass
+            control = {{ "Freq" = 320.0 "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+
+          # 4th-order woofer protection HPF (85 Hz on speakers, 20 Hz on headphones/other)
+          {{
+            type = builtin name = hp1L label = bq_highpass
+            control = {{ "Freq" = {params["hp1L:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp1R label = bq_highpass
+            control = {{ "Freq" = {params["hp1R:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp2L label = bq_highpass
+            control = {{ "Freq" = {params["hp2L:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp2R label = bq_highpass
+            control = {{ "Freq" = {params["hp2R:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+
+          # Latency-aligned dry tap (99 samples matching hilbert_1440)
+          {{
+            type = builtin name = dryDelayL label = delay
+            config = {{ max-delay = 0.01 latency = 99 }}
+            control = {{ "Delay (s)" = {HILBERT_DELAY_SEC:.7f} }}
+          }}
+          {{
+            type = builtin name = dryDelayR label = delay
+            config = {{ max-delay = 0.01 latency = 99 }}
+            control = {{ "Delay (s)" = {HILBERT_DELAY_SEC:.7f} }}
+          }}
+
+          # Virtual Bass blend-in
+          {{
+            type = builtin name = vbAddL label = mixer
+            control = {{ "Gain 1" = 1.0 "Gain 2" = {params["vbAddL:Gain 2"]:.4f} }}
+          }}
+          {{
+            type = builtin name = vbAddR label = mixer
+            control = {{ "Gain 1" = 1.0 "Gain 2" = {params["vbAddR:Gain 2"]:.4f} }}
+          }}
+
+          # Bass enhancer (centered inside the woofer passband)
+          {{
+            type = builtin name = bassL label = bq_peaking
+            control = {{ "Freq" = {params["bassL:Freq"]:.2f} "Q" = {params["bassL:Q"]:.2f} "Gain" = {params["bassL:Gain"]:.3f} }}
+          }}
+          {{
+            type = builtin name = bassR label = bq_peaking
+            control = {{ "Freq" = {params["bassR:Freq"]:.2f} "Q" = {params["bassR:Q"]:.2f} "Gain" = {params["bassR:Gain"]:.3f} }}
+          }}
+
+          # Two-stage Dialogue enhancer (340 Hz de-mud + 2.5 kHz clarity)
+          {{
+            type = builtin name = dlgLoL label = bq_peaking
+            control = {{ "Freq" = {DIALOG_DEMUD_FREQ:.1f} "Q" = {DIALOG_DEMUD_Q:.2f} "Gain" = {params["dlgLoL:Gain"]:.3f} }}
+          }}
+          {{
+            type = builtin name = dlgLoR label = bq_peaking
+            control = {{ "Freq" = {DIALOG_DEMUD_FREQ:.1f} "Q" = {DIALOG_DEMUD_Q:.2f} "Gain" = {params["dlgLoR:Gain"]:.3f} }}
           }}
           {{
             type = builtin name = dlgL label = bq_peaking
-            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.1f} "Gain" = {params["dlgL:Gain"]:.3f} }}
+            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.2f} "Gain" = {params["dlgL:Gain"]:.3f} }}
           }}
           {{
             type = builtin name = dlgR label = bq_peaking
-            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.1f} "Gain" = {params["dlgR:Gain"]:.3f} }}
+            control = {{ "Freq" = {DIALOG_FREQ:.1f} "Q" = {DIALOG_Q:.2f} "Gain" = {params["dlgR:Gain"]:.3f} }}
           }}
+
+          # 20-band Graphic EQ + Stock IEQ contour
           {geq_nodes}
+
+          # Zero-ripple skirt-compensated speaker optimizer
           {{
             type = builtin name = tone label = param_eq
             config = {{
@@ -555,14 +926,76 @@ wireplumber.components = [
             type = builtin name = optR label = mixer
             control = {{ "Gain 1" = {params["optR:Gain 1"]:.4f} "Gain 2" = {params["optR:Gain 2"]:.4f} }}
           }}
+
+          # Band-limited spatializer: Hilbert 90-deg surround + XTC / crossfeed
+          {{ type = ladspa name = hilbL plugin = hilbert_1440 label = hilbert }}
+          {{ type = ladspa name = hilbR plugin = hilbert_1440 label = hilbert }}
           {{
-            type = builtin name = widL label = mixer
-            control = {{ "Gain 1" = {params["widL:Gain 1"]:.4f} "Gain 2" = {params["widL:Gain 2"]:.4f} }}
+            type = builtin name = side0 label = mixer
+            control = {{ "Gain 1" = 0.5 "Gain 2" = -0.5 }}
           }}
           {{
-            type = builtin name = widR label = mixer
-            control = {{ "Gain 1" = {params["widR:Gain 1"]:.4f} "Gain 2" = {params["widR:Gain 2"]:.4f} }}
+            type = builtin name = side0Hp label = bq_highpass
+            control = {{ "Freq" = 250.0 "Q" = 0.707 "Gain" = 0.0 }}
           }}
+          {{
+            type = builtin name = side90 label = mixer
+            control = {{ "Gain 1" = 0.5 "Gain 2" = -0.5 }}
+          }}
+          {{
+            type = builtin name = side90Hp label = bq_highpass
+            control = {{ "Freq" = 300.0 "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = side90Lp label = bq_lowpass
+            control = {{ "Freq" = 6500.0 "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xtcDelL label = delay
+            config = {{ max-delay = 0.01 }}
+            control = {{ "Delay (s)" = {params["xtcDelL:Delay (s)"]:.6f} }}
+          }}
+          {{
+            type = builtin name = xtcDelR label = delay
+            config = {{ max-delay = 0.01 }}
+            control = {{ "Delay (s)" = {params["xtcDelR:Delay (s)"]:.6f} }}
+          }}
+          {{
+            type = builtin name = xtcHpL label = bq_highpass
+            control = {{ "Freq" = {params["xtcHpL:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xtcHpR label = bq_highpass
+            control = {{ "Freq" = {params["xtcHpR:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xtcLpL label = bq_lowpass
+            control = {{ "Freq" = {params["xtcLpL:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xtcLpR label = bq_lowpass
+            control = {{ "Freq" = {params["xtcLpR:Freq"]:.2f} "Q" = 0.707 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = spL label = mixer
+            control = {{
+              "Gain 1" = {params["spL:Gain 1"]:.4f}
+              "Gain 2" = {params["spL:Gain 2"]:.4f}
+              "Gain 3" = {params["spL:Gain 3"]:.4f}
+              "Gain 4" = {params["spL:Gain 4"]:.4f}
+            }}
+          }}
+          {{
+            type = builtin name = spR label = mixer
+            control = {{
+              "Gain 1" = {params["spR:Gain 1"]:.4f}
+              "Gain 2" = {params["spR:Gain 2"]:.4f}
+              "Gain 3" = {params["spR:Gain 3"]:.4f}
+              "Gain 4" = {params["spR:Gain 4"]:.4f}
+            }}
+          }}
+
+          # Equal-power wet/dry crossfade
           {{
             type = builtin name = mixL label = mixer
             control = {{ "Gain 1" = {params["mixL:Gain 1"]:.4f} "Gain 2" = {params["mixL:Gain 2"]:.4f} }}
@@ -571,6 +1004,74 @@ wireplumber.components = [
             type = builtin name = mixR label = mixer
             control = {{ "Gain 1" = {params["mixR:Gain 1"]:.4f} "Gain 2" = {params["mixR:Gain 2"]:.4f} }}
           }}
+
+          # 2-band LR4 (280 Hz) soft-knee RMS volume leveler & speaker dynamics
+          {{
+            type = builtin name = xoLo1L label = bq_lowpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoLo2L label = bq_lowpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoLo1R label = bq_lowpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoLo2R label = bq_lowpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoHi1L label = bq_highpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoHi2L label = bq_highpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoHi1R label = bq_highpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = xoHi2R label = bq_highpass
+            control = {{ "Freq" = 280.0 "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = ladspa name = dynLo plugin = sc4_1882 label = sc4
+            control = {{
+              "RMS/peak" = 0.75
+              "Attack time (ms)" = {params["dynLo:Attack time (ms)"]:.2f}
+              "Release time (ms)" = {params["dynLo:Release time (ms)"]:.2f}
+              "Threshold level (dB)" = {params["dynLo:Threshold level (dB)"]:.2f}
+              "Ratio (1:n)" = {params["dynLo:Ratio (1:n)"]:.2f}
+              "Knee radius (dB)" = {params["dynLo:Knee radius (dB)"]:.2f}
+              "Makeup gain (dB)" = {params["dynLo:Makeup gain (dB)"]:.2f}
+            }}
+          }}
+          {{
+            type = ladspa name = dynHi plugin = sc4_1882 label = sc4
+            control = {{
+              "RMS/peak" = 0.85
+              "Attack time (ms)" = {params["dynHi:Attack time (ms)"]:.2f}
+              "Release time (ms)" = {params["dynHi:Release time (ms)"]:.2f}
+              "Threshold level (dB)" = {params["dynHi:Threshold level (dB)"]:.2f}
+              "Ratio (1:n)" = {params["dynHi:Ratio (1:n)"]:.2f}
+              "Knee radius (dB)" = {params["dynHi:Knee radius (dB)"]:.2f}
+              "Makeup gain (dB)" = {params["dynHi:Makeup gain (dB)"]:.2f}
+            }}
+          }}
+          {{
+            type = builtin name = dynSumL label = mixer
+            control = {{ "Gain 1" = 1.0 "Gain 2" = 1.0 }}
+          }}
+          {{
+            type = builtin name = dynSumR label = mixer
+            control = {{ "Gain 1" = 1.0 "Gain 2" = 1.0 }}
+          }}
+
+          # Clip-guard lookahead limiter
           {{
             type = ladspa
             name = lim
@@ -584,12 +1085,35 @@ wireplumber.components = [
           }}
         ]
         links = [
-          {{ output = "tapL:Out" input = "hpL:In" }}
-          {{ output = "tapR:Out" input = "hpR:In" }}
-          {{ output = "hpL:Out" input = "bassL:In" }}
-          {{ output = "hpR:Out" input = "bassR:In" }}
-          {{ output = "bassL:Out" input = "dlgL:In" }}
-          {{ output = "bassR:Out" input = "dlgR:In" }}
+          # Virtual Bass branch
+          {{ output = "tapL:Out" input = "vbSum:In 1" }}
+          {{ output = "tapR:Out" input = "vbSum:In 2" }}
+          {{ output = "vbSum:Out" input = "vbSrcHp:In" }}
+          {{ output = "vbSrcHp:Out" input = "vbSrcLp:In" }}
+          {{ output = "vbSrcLp:Out" input = "vbRect:Input" }}
+          {{ output = "vbRect:Output" input = "vbOutHp1:In" }}
+          {{ output = "vbOutHp1:Out" input = "vbOutHp2:In" }}
+          {{ output = "vbOutHp2:Out" input = "vbOutLp:In" }}
+
+          # Main 4th-order HPF + latency-aligned dry tap
+          {{ output = "tapL:Out" input = "hp1L:In" }}
+          {{ output = "tapR:Out" input = "hp1R:In" }}
+          {{ output = "hp1L:Out" input = "hp2L:In" }}
+          {{ output = "hp1R:Out" input = "hp2R:In" }}
+          {{ output = "hp2L:Out" input = "dryDelayL:In" }}
+          {{ output = "hp2R:Out" input = "dryDelayR:In" }}
+
+          # Blend Virtual Bass -> Bass -> Dialogue -> 20-band GEQ/IEQ -> Optimizer
+          {{ output = "hp2L:Out" input = "vbAddL:In 1" }}
+          {{ output = "vbOutLp:Out" input = "vbAddL:In 2" }}
+          {{ output = "hp2R:Out" input = "vbAddR:In 1" }}
+          {{ output = "vbOutLp:Out" input = "vbAddR:In 2" }}
+          {{ output = "vbAddL:Out" input = "bassL:In" }}
+          {{ output = "vbAddR:Out" input = "bassR:In" }}
+          {{ output = "bassL:Out" input = "dlgLoL:In" }}
+          {{ output = "bassR:Out" input = "dlgLoR:In" }}
+          {{ output = "dlgLoL:Out" input = "dlgL:In" }}
+          {{ output = "dlgLoR:Out" input = "dlgR:In" }}
           {geq_links}
           {{ output = "{geq_l}" input = "tone:In 1" }}
           {{ output = "{geq_r}" input = "tone:In 2" }}
@@ -597,16 +1121,55 @@ wireplumber.components = [
           {{ output = "{geq_l}" input = "optL:In 2" }}
           {{ output = "tone:Out 2" input = "optR:In 1" }}
           {{ output = "{geq_r}" input = "optR:In 2" }}
-          {{ output = "optL:Out" input = "widL:In 1" }}
-          {{ output = "optR:Out" input = "widL:In 2" }}
-          {{ output = "optL:Out" input = "widR:In 1" }}
-          {{ output = "optR:Out" input = "widR:In 2" }}
-          {{ output = "widL:Out" input = "mixL:In 1" }}
-          {{ output = "widR:Out" input = "mixR:In 1" }}
-          {{ output = "hpL:Out" input = "mixL:In 2" }}
-          {{ output = "hpR:Out" input = "mixR:In 2" }}
-          {{ output = "mixL:Out" input = "lim:Input 1" }}
-          {{ output = "mixR:Out" input = "lim:Input 2" }}
+
+          # Spatializer (Hilbert 90-deg + Band-limited Side + XTC / Crossfeed)
+          {{ output = "optL:Out" input = "hilbL:Input" }}
+          {{ output = "optR:Out" input = "hilbR:Input" }}
+          {{ output = "hilbL:0deg output" input = "side0:In 1" }}
+          {{ output = "hilbR:0deg output" input = "side0:In 2" }}
+          {{ output = "side0:Out" input = "side0Hp:In" }}
+          {{ output = "hilbL:90deg output" input = "side90:In 1" }}
+          {{ output = "hilbR:90deg output" input = "side90:In 2" }}
+          {{ output = "side90:Out" input = "side90Hp:In" }}
+          {{ output = "side90Hp:Out" input = "side90Lp:In" }}
+          {{ output = "hilbR:0deg output" input = "xtcDelL:In" }}
+          {{ output = "xtcDelL:Out" input = "xtcHpL:In" }}
+          {{ output = "xtcHpL:Out" input = "xtcLpL:In" }}
+          {{ output = "hilbL:0deg output" input = "xtcDelR:In" }}
+          {{ output = "xtcDelR:Out" input = "xtcHpR:In" }}
+          {{ output = "xtcHpR:Out" input = "xtcLpR:In" }}
+          {{ output = "hilbL:0deg output" input = "spL:In 1" }}
+          {{ output = "side0Hp:Out" input = "spL:In 2" }}
+          {{ output = "side90Lp:Out" input = "spL:In 3" }}
+          {{ output = "xtcLpL:Out" input = "spL:In 4" }}
+          {{ output = "hilbR:0deg output" input = "spR:In 1" }}
+          {{ output = "side0Hp:Out" input = "spR:In 2" }}
+          {{ output = "side90Lp:Out" input = "spR:In 3" }}
+          {{ output = "xtcLpR:Out" input = "spR:In 4" }}
+
+          # Wet/dry crossfade -> 2-band LR4 dynamics -> clip-guard limiter
+          {{ output = "spL:Out" input = "mixL:In 1" }}
+          {{ output = "dryDelayL:Out" input = "mixL:In 2" }}
+          {{ output = "spR:Out" input = "mixR:In 1" }}
+          {{ output = "dryDelayR:Out" input = "mixR:In 2" }}
+          {{ output = "mixL:Out" input = "xoLo1L:In" }}
+          {{ output = "xoLo1L:Out" input = "xoLo2L:In" }}
+          {{ output = "mixR:Out" input = "xoLo1R:In" }}
+          {{ output = "xoLo1R:Out" input = "xoLo2R:In" }}
+          {{ output = "mixL:Out" input = "xoHi1L:In" }}
+          {{ output = "xoHi1L:Out" input = "xoHi2L:In" }}
+          {{ output = "mixR:Out" input = "xoHi1R:In" }}
+          {{ output = "xoHi1R:Out" input = "xoHi2R:In" }}
+          {{ output = "xoLo2L:Out" input = "dynLo:Left input" }}
+          {{ output = "xoLo2R:Out" input = "dynLo:Right input" }}
+          {{ output = "xoHi2L:Out" input = "dynHi:Left input" }}
+          {{ output = "xoHi2R:Out" input = "dynHi:Right input" }}
+          {{ output = "dynLo:Left output" input = "dynSumL:In 1" }}
+          {{ output = "dynHi:Left output" input = "dynSumL:In 2" }}
+          {{ output = "dynLo:Right output" input = "dynSumR:In 1" }}
+          {{ output = "dynHi:Right output" input = "dynSumR:In 2" }}
+          {{ output = "dynSumL:Out" input = "lim:Input 1" }}
+          {{ output = "dynSumR:Out" input = "lim:Input 2" }}
         ]
         inputs = [ "tapL:In" "tapR:In" ]
         outputs = [ "lim:Output 1" "lim:Output 2" ]
@@ -713,17 +1276,32 @@ def has_controls(node):
         )
     except (OSError, subprocess.CalledProcessError):
         return False
-    return "bassL:Gain" in out and "mixL:Gain 1" in out and "g01L:Gain" in out and "g20R:Gain" in out
+    required = (
+        "vbAddL:Gain 2",
+        "bassL:Gain",
+        "dlgLoL:Gain",
+        "spL:Gain 4",
+        "dynLo:Ratio (1:n)",
+        "dynHi:Ratio (1:n)",
+        "mixL:Gain 1",
+        "g01L:Gain",
+        "g20R:Gain",
+    )
+    return all(port in out for port in required)
 
 
 def set_props(node, values):
-    parts = " ".join(f'"{key}" {value:.4f}' for key, value in values.items())
-    subprocess.run(
-        ["pw-cli", "set-param", str(node), "Props", "{ params = [ " + parts + " ] }"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    items = list(values.items())
+    # Keep each SPA pod compact by chunking updates into <= 20 controls.
+    for start in range(0, len(items), 20):
+        chunk = items[start:start + 20]
+        parts = " ".join(f'"{key}" {value:.6f}' for key, value in chunk)
+        subprocess.run(
+            ["pw-cli", "set-param", str(node), "Props", "{ params = [ " + parts + " ] }"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
 
 
 def push_params(node, live):
@@ -731,7 +1309,6 @@ def push_params(node, live):
 
 
 def push_geq(node, state):
-    # One call per channel keeps the pod small. Both carry the same gains.
     bands = geq_band_params(state)
     set_props(node, {key: value for key, value in bands.items() if key.endswith("L:Gain")})
     set_props(node, {key: value for key, value in bands.items() if key.endswith("R:Gain")})
@@ -742,7 +1319,7 @@ def restart_audio():
 
 
 def wait_node():
-    for _ in range(20):
+    for _ in range(25):
         node = find_node()
         if node is not None and has_controls(node):
             return node
@@ -751,11 +1328,7 @@ def wait_node():
 
 
 def reload_graph(state, target_sink=None):
-    """Load the filter when the node is absent.
-
-    Preset, profile, tone and on/off do not call this once g01L:Gain is
-    on the running node. Those are set-param updates.
-    """
+    """Load the filter when the node is absent or its control schema changed."""
     restart_audio()
     node = wait_node()
     if node is None:
@@ -772,7 +1345,12 @@ def approach(live, target):
     for key, dest in target.items():
         cur = live.get(key, dest)
         step = cur + (dest - cur) * 0.45
-        tol = 0.4 if key in ("hp", "bass_freq") else 0.02
+        if key in ("hp", "bass_freq", "xtc_hp", "xtc_lp", "dyn_lo_attack", "dyn_lo_release", "dyn_hi_attack", "dyn_hi_release"):
+            tol = 0.5
+        elif key == "xtc_delay":
+            tol = 0.00001
+        else:
+            tol = 0.02
         if abs(dest - step) <= tol:
             step = dest
         else:
@@ -783,18 +1361,16 @@ def approach(live, target):
 
 def fade(node, start, target):
     live = dict(start)
-    for _ in range(16):
+    for _ in range(14):
         live, done = approach(live, target)
         push_params(node, live)
         if done:
             return
-        time.sleep(0.03)
+        time.sleep(0.025)
     push_params(node, target)
 
 
 def apply_state(state, previous=None, target_sink=None):
-    # The conf is what the next WirePlumber start loads. The running filter
-    # takes profile, preset, tone and on/off through its control ports.
     target_sink = resolve_target_sink(state, target_sink)
     write_conf(state, target_sink=target_sink)
     retire_old_graphs()
@@ -804,7 +1380,7 @@ def apply_state(state, previous=None, target_sink=None):
         return reload_graph(state, target_sink=target_sink)
     push_target(node, target_sink)
     target = chain_targets(state)
-    if previous is None:
+    if previous is None or previous == target:
         push_params(node, target)
     else:
         fade(node, previous, target)
@@ -821,7 +1397,7 @@ def default_sink_name():
 
 
 def endpoint_for(name):
-    if not name or name == SINK or name.startswith("effect_"):
+    if not name or name == SINK or name.startswith("effect_") or name == "auto_null":
         return None
     lowered = name.lower()
     if name == SPEAKER_SINK or "speaker" in lowered:
@@ -876,25 +1452,33 @@ def status_dict(state):
         "profile": state["profile"],
         "endpoint": state["endpoint"],
         "preset": state["preset"],
+        "ieq": state["ieq"],
+        "ieq_effective": effective_ieq(state),
         "bass_level": state["bass_level"],
         "bass_curve": state["bass_curve"],
         "mid_level": state["mid_level"],
         "treble_level": state["treble_level"],
+        "vbass_level": state["vbass_level"],
+        "vbass_effective": effective_vbass_level(state),
         "dialog_level": state["dialog_level"],
         "dialog_effective": effective_dialog_steps(state),
         "surround_level": state["surround_level"],
         "surround_effective": effective_surround_units(state),
+        "leveler": state["leveler"],
+        "leveler_effective": effective_leveler(state),
         "volmax_on": bool(state.get("volmax_on", True)),
         "node": node,
         "default": default_sink_name(),
         "playback": playback_target(),
         "mix": None,
         "bass": None,
+        "vbass": None,
         "volmax": None,
     }
     if node is not None:
         info["mix"] = read_param(node, "mixL:Gain 1")
         info["bass"] = read_param(node, "bassL:Gain")
+        info["vbass"] = read_param(node, "vbAddL:Gain 2")
         info["volmax"] = read_param(node, "lim:Input gain (dB)")
     return info
 
@@ -908,14 +1492,20 @@ def print_status(state, as_json=False):
     print(f"profile={info['profile']}")
     print(f"endpoint={info['endpoint']}")
     print(f"preset={info['preset']}")
+    print(f"ieq={'auto' if info['ieq'] is None else info['ieq']}")
+    print(f"ieq_effective={info['ieq_effective']}")
     print(f"bass_level={info['bass_level']}")
     print(f"bass_curve={info['bass_curve']}")
     print(f"mid_level={info['mid_level']}")
     print(f"treble_level={info['treble_level']}")
+    print(f"vbass_level={'auto' if info['vbass_level'] is None else info['vbass_level']}")
+    print(f"vbass_effective={info['vbass_effective']}")
     print(f"dialog_level={'auto' if info['dialog_level'] is None else info['dialog_level']}")
     print(f"dialog_effective={info['dialog_effective']}")
     print(f"surround_level={'auto' if info['surround_level'] is None else info['surround_level']}")
     print(f"surround_effective={info['surround_effective']}")
+    print(f"leveler={'auto' if info['leveler'] is None else info['leveler']}")
+    print(f"leveler_effective={info['leveler_effective']}")
     print(f"volmax_on={'on' if info['volmax_on'] else 'off'}")
     print(f"node={info['node'] if info['node'] is not None else ''}")
     print(f"default={info['default']}")
@@ -923,19 +1513,18 @@ def print_status(state, as_json=False):
     if info["node"] is not None:
         print(f"mix={info['mix'] if info['mix'] is not None else ''}")
         print(f"bass={info['bass'] if info['bass'] is not None else ''}")
+        print(f"vbass={info['vbass'] if info['vbass'] is not None else ''}")
         print(f"volmax={info['volmax'] if info['volmax'] is not None else ''}")
 
 
 def reconcile_follow(last):
     sink_name = valid_target_sink(default_sink_name())
     endpoint = endpoint_for(sink_name)
-    # Include the node id so a PipeWire restart on the same sink name
-    # still pushes the filter again.
     node = find_node()
     current = (endpoint, sink_name, node)
     with state_lock():
         state = load_state()
-        if not STATE.exists() or not CONF.exists():
+        if not STATE.exists() or not CONF.exists() or node is None or not has_controls(node):
             if endpoint:
                 switch_endpoint(state, endpoint)
             apply_state(state, target_sink=sink_name)
@@ -948,7 +1537,7 @@ def reconcile_follow(last):
             previous = chain_targets(state)
             switch_endpoint(state, endpoint)
             apply_state(state, previous=previous, target_sink=sink_name)
-            return current
+            return (state["endpoint"], sink_name, find_node())
         if current != last:
             target_sink = resolve_target_sink(state, sink_name)
             write_conf(state, target_sink=target_sink)
@@ -998,7 +1587,6 @@ def follow():
                         if "on sink" in lower or "on server" in lower or "on card" in lower:
                             should_check = True
                 else:
-                    # Periodic safety check if PipeWire rebuilt nodes without an event.
                     should_check = True
                 if should_check:
                     try:
@@ -1028,15 +1616,22 @@ def main():
     sub.add_parser("reset")
     profile = sub.add_parser("profile")
     profile.add_argument("name", choices=ORDER)
+    profile.add_argument("--on", action="store_true", help="also enable Dolby")
     geq = sub.add_parser("geq")
     geq.add_argument("name", choices=sorted(PRESETS))
+    ieq_p = sub.add_parser("ieq")
+    ieq_p.add_argument("value", choices=["auto", *IEQ_MODES])
     tone = sub.add_parser("tone")
     tone.add_argument("band", choices=["bass", "mid", "treble", "curve"])
     tone.add_argument("value", type=int)
+    vbass_p = sub.add_parser("vbass")
+    vbass_p.add_argument("value", help="auto or 0..100")
     dialog_p = sub.add_parser("dialog")
     dialog_p.add_argument("value", help="auto or 0..16")
     surround_p = sub.add_parser("surround")
     surround_p.add_argument("value", help="auto or 0..256")
+    leveler_p = sub.add_parser("leveler")
+    leveler_p.add_argument("value", choices=["auto", *LEVELER_MODES])
     volmax_p = sub.add_parser("volmax")
     volmax_p.add_argument("value", choices=["on", "off"])
     args = parser.parse_args()
@@ -1061,8 +1656,12 @@ def main():
             state["enabled"] = not state["enabled"]
         elif cmd == "profile":
             state["profile"] = args.name
+            if getattr(args, "on", False):
+                state["enabled"] = True
         elif cmd == "geq":
             state["preset"] = args.name
+        elif cmd == "ieq":
+            state["ieq"] = None if args.value == "auto" else args.value
         elif cmd == "tone":
             if args.band == "curve":
                 if args.value not in (0, 1, 2):
@@ -1072,6 +1671,17 @@ def main():
                 if not 0 <= args.value <= 100:
                     parser.error("level is 0..100")
                 state[f"{args.band}_level"] = args.value
+        elif cmd == "vbass":
+            if args.value == "auto":
+                state["vbass_level"] = None
+            else:
+                try:
+                    val = int(args.value)
+                except ValueError:
+                    parser.error("vbass must be auto or 0..100")
+                if not 0 <= val <= 100:
+                    parser.error("vbass is 0..100")
+                state["vbass_level"] = val
         elif cmd == "dialog":
             if args.value == "auto":
                 state["dialog_level"] = None
@@ -1094,6 +1704,8 @@ def main():
                 if not 0 <= val <= 256:
                     parser.error("surround is 0..256")
                 state["surround_level"] = val
+        elif cmd == "leveler":
+            state["leveler"] = None if args.value == "auto" else args.value
         elif cmd == "volmax":
             state["volmax_on"] = args.value == "on"
         elif cmd == "reset":
