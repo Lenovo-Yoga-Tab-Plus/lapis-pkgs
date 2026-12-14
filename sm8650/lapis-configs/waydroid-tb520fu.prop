@@ -1,6 +1,6 @@
 # Lenovo Yoga Tab Plus (TB520FU / lapis) identity for Waydroid.
 # Taken from stock ZUI ROW vendor props and the matching build fingerprint.
-# Games such as PUBG Mobile gate high FPS on these strings.
+# Applications can still choose graphics quality based on the active GPU driver.
 #
 # Waydroid remaps ro.product.waydroid.* onto the Build fields apps read.
 # Do NOT set ro.board.platform / ro.hardware.* / ro.soc.* — those steer
@@ -27,6 +27,12 @@ ro.product.vendor.manufacturer=LENOVO
 ro.product.vendor.model=TB520FU
 ro.product.vendor.device=TB520FU
 ro.product.vendor.name=TB520FU
+
+ro.product.vendor_dlkm.brand=Lenovo
+ro.product.vendor_dlkm.device=TB520FU
+ro.product.vendor_dlkm.manufacturer=LENOVO
+ro.product.vendor_dlkm.model=TB520FU
+ro.product.vendor_dlkm.name=TB520FU
 
 ro.product.system.brand=Lenovo
 ro.product.system.manufacturer=LENOVO
@@ -59,8 +65,17 @@ ro.system_ext.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520F
 ro.vendor.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
 ro.product.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
 ro.odm.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.vendor_dlkm.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
 ro.bootimage.build.fingerprint=Lenovo/TB520FU/TB520FU:17/CQ2A.260712.001/TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929:user/release-keys
+ro.build.display.id=TB520FU_ROW_OPEN_USER_Q29300.0_A17_ZUI_18.5.10.037_ST_260929
 ro.build.description=TB520FU-user 17 CQ2A.260712.001 37 release-keys
+
+# Report the hardware's real Adreno 750 GLES identity through Mesa's built-in
+# driconf overrides instead of "freedreno" / "FD750". Games that gate graphics
+# presets on GL_RENDERER (Delta Force QCC, UE4 DeviceProfiles, etc.) otherwise
+# fall back to the lowest quality tier.
+mesa.force.gl.vendor=Qualcomm
+mesa.force.gl.renderer=Adreno (TM) 750
 
 ro.vendor.config.lgsi.market_name=Lenovo Yoga Tab Plus
 ro.vendor.config.lgsi.short_market_name=Lenovo Yoga Tab Plus

@@ -1,6 +1,5 @@
 #!/bin/bash
-# Apply the Lenovo Yoga Tab Plus (TB520FU) identity to Waydroid so games
-# that gate high FPS on the model string (PUBG Mobile, etc.) see this tablet.
+# Apply the Lenovo Yoga Tab Plus (TB520FU) identity to Waydroid.
 
 set -euo pipefail
 
@@ -57,8 +56,7 @@ for line in prop_path.read_text().splitlines():
     k, _, v = line.partition("=")
     props[k.strip()] = v.strip()
 
-# Drop the old single-key market-name override if present; the TB520FU
-# model string is what PUBG matches.
+# Keep the hardware model distinct from the user-visible market name.
 props.setdefault("ro.product.waydroid.model", "TB520FU")
 
 # These steer HAL discovery toward pineapple/qcom paths that Waydroid's
@@ -147,12 +145,14 @@ apply_identity() {
 	waydroid session stop >/dev/null 2>&1 || true
 	waydroid upgrade --offline
 	echo "Regenerated $BASE_PROP"
-	if grep -q 'ro.product.waydroid.model=TB520FU' "$BASE_PROP" \
-		&& grep -q 'ro.product.model=TB520FU' "$BASE_PROP"; then
-		echo "Identity is in place: model TB520FU, market Lenovo Yoga Tab Plus"
+	if grep -Fxq 'ro.product.waydroid.model=TB520FU' "$BASE_PROP" \
+		&& grep -Fxq 'ro.product.vendor_dlkm.model=TB520FU' "$BASE_PROP" \
+		&& grep -Fxq 'ro.product.model=TB520FU' "$BASE_PROP" \
+		&& grep -Fxq 'mesa.force.gl.renderer=Adreno (TM) 750' "$BASE_PROP"; then
+		echo "Identity is in place: model TB520FU, market Lenovo Yoga Tab Plus, GPU Adreno (TM) 750"
 	else
 		echo "Warning: expected props missing from $BASE_PROP" >&2
-		grep -E 'ro\.product\.(waydroid\.)?(model|brand|marketname)=' "$BASE_PROP" || true
+		grep -E 'ro\.product\.((waydroid|vendor_dlkm)\.)?(model|brand|marketname)=' "$BASE_PROP" || true
 	fi
 	echo "Start a session: waydroid session start"
 }
@@ -160,17 +160,20 @@ apply_identity() {
 show_status() {
 	need_waydroid
 	echo "Source: $PROP_SRC"
-	if [ -f "$CFG" ] && grep -q 'ro.product.waydroid.model *= *TB520FU' "$CFG"; then
-		echo "waydroid.cfg: TB520FU present"
+	if [ -f "$CFG" ] && grep -Eq '^ro[.]product[.]waydroid[.]model *= *TB520FU$' "$CFG" \
+		&& grep -Eq '^ro[.]product[.]model *= *TB520FU$' "$CFG" \
+		&& grep -Eq '^ro[.]product[.]vendor_dlkm[.]model *= *TB520FU$' "$CFG" \
+		&& grep -Eq '^mesa[.]force[.]gl[.]renderer *= *Adreno \(TM\) 750$' "$CFG"; then
+		echo "waydroid.cfg: TB520FU identity and Adreno 750 GPU override present"
 	else
-		echo "waydroid.cfg: TB520FU missing (run: sudo lapis-waydroid-identity apply)"
+		echo "waydroid.cfg: TB520FU identity incomplete (run: sudo lapis-waydroid-identity apply)"
 	fi
 	if [ -f "$CFG" ]; then
 		grep -E '^suspend_action *=' "$CFG" || echo "waydroid.cfg: suspend_action missing (run: sudo lapis-waydroid-identity apply)"
 	fi
 	if [ -f "$BASE_PROP" ]; then
 		echo "waydroid_base.prop:"
-		grep -E 'ro\.product\.(waydroid\.)?(brand|manufacturer|model|device|name|marketname)=|ro\.build\.fingerprint=|ro\.vendor\.config\.lgsi\.market_name=' "$BASE_PROP" || true
+		grep -E 'ro\.product\.((waydroid|vendor_dlkm)\.)?(brand|manufacturer|model|device|name|marketname)=|ro\.build\.fingerprint=|ro\.vendor\.config\.lgsi\.market_name=' "$BASE_PROP" || true
 	fi
 	if command -v waydroid >/dev/null && container_running; then
 		echo "Live props:"
@@ -181,7 +184,11 @@ show_status() {
 			ro.product.device \
 			ro.product.marketname \
 			ro.product.waydroid.model \
+			ro.product.vendor_dlkm.model \
+			ro.build.display.id \
 			ro.build.fingerprint \
+			mesa.force.gl.vendor \
+			mesa.force.gl.renderer \
 			ro.vendor.config.lgsi.market_name \
 			ro.board.platform \
 			ro.soc.model; do
