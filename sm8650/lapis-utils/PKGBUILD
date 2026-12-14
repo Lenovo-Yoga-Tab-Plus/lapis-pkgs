@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=64
+pkgrel=65
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -75,6 +75,8 @@ source=(
   'zz-lapis-extensions.gschema.override'
   'power-extension.js'
   'power-metadata.json'
+  'fps-extension.js'
+  'fps-metadata.json'
   'lapis-pen-sync-bt'
   'lapis-folio'
   'lapis-folio.service'
@@ -82,6 +84,8 @@ source=(
   'lapis-osk-sync.service'
   'lapis-waydroid-awake'
   'lapis-waydroid-awake.service'
+  'lapis-waydroid-fps'
+  'lapis-waydroid-fps.service'
   'lapis-charge-thermal'
   'lapis-charge-thermal.service'
   'lapis-extensions'
@@ -98,8 +102,8 @@ source=(
   'lapis-touch-wake'
   'lapis-touch-wake.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
-            '47e332b8a677cad01c228417fe7af1bc4e437963f56a19f124391c201d9ab49f'
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            '9a5122ea5bbbc7bf2f7269cdaf163b03a2ce008d0175cd3341f5c74495242ea4'
             '49b9babb0bf9a4b16f6338ce0b6097b2451b85cbbf84786aea62bfc1b555ebd6'
             '8e4429a7063ac38d30c86c5d27ebde13010bb319f8ddf21cd5e94d14b4484379'
             'df6547db1cf52a5b22625fd99be391b344d844c4e45bf1ac68a1e40be96face0'
@@ -264,6 +268,13 @@ package() {
     "$pkgdir/usr/lib/systemd/user/lapis-waydroid-awake.service"
   ln -s ../lapis-waydroid-awake.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service"
+  install -Dm755 lapis-waydroid-fps "$pkgdir/usr/bin/lapis-waydroid-fps"
+  install -Dm644 lapis-waydroid-fps.service \
+    "$pkgdir/usr/lib/systemd/system/lapis-waydroid-fps.service"
+  install -Dm644 fps-extension.js \
+    "$pkgdir/usr/share/gnome-shell/extensions/fps@lapis/extension.js"
+  install -Dm644 fps-metadata.json \
+    "$pkgdir/usr/share/gnome-shell/extensions/fps@lapis/metadata.json"
   install -Dm755 lapis-charge-thermal "$pkgdir/usr/bin/lapis-charge-thermal"
   install -Dm644 lapis-charge-thermal.service \
     "$pkgdir/usr/lib/systemd/system/lapis-charge-thermal.service"

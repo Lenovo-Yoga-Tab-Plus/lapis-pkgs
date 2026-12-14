@@ -17,6 +17,7 @@ WANTED = (
     "dolby@lapis",
     "osk@lapis",
     "power@lapis",
+    "fps@lapis",
 )
 
 

@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish live Waydroid SurfaceFlinger FPS for the Lapis overlay
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/lapis-waydroid-fps
+Restart=on-failure
+RestartSec=2
+Nice=5

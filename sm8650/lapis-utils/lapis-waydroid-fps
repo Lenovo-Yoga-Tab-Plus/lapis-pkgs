@@ -1,0 +1,162 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Publish real Waydroid SurfaceFlinger frame rate to /run/lapis-waydroid-fps.
+
+Started on demand via lapis-waydroid-fps.service while the FPS overlay is on.
+Uses a single persistent lxc-attach loop calling SurfaceFlinger's fast flip
+counter (transaction 1013) so both OpenGL ES and Vulkan apps report real FPS
+with minimal overhead.
+"""
+
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+
+OUT = Path("/run/lapis-waydroid-fps")
+LXC_PATH = "/var/lib/waydroid/lxc"
+INTERVAL = 0.5
+PARCEL_RE = re.compile(r"Parcel\(\s*([0-9a-fA-F]{8})")
+
+_STOP = False
+_CHILD = None
+
+
+def _on_signal(*_):
+    global _STOP
+    _STOP = True
+    proc = _CHILD
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+        except OSError:
+            pass
+
+
+def _write_state(text):
+    tmp = OUT.with_suffix(".tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "w") as stream:
+            stream.write(text + "\n")
+        os.replace(tmp, OUT)
+    except OSError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
+def _cleanup():
+    proc = _CHILD
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+    for path in (OUT, OUT.with_suffix(".tmp")):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def _waydroid_running():
+    try:
+        proc = subprocess.run(
+            ["lxc-info", "-P", LXC_PATH, "-n", "waydroid", "-sH"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        return proc.returncode == 0 and proc.stdout.strip() == "RUNNING"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _stream_fps():
+    global _CHILD
+    cmd = [
+        "lxc-attach", "-P", LXC_PATH, "-n", "waydroid", "--",
+        "/system/bin/sh", "-c",
+        f"while true; do service call SurfaceFlinger 1013; sleep {INTERVAL}; done",
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+    )
+    _CHILD = proc
+    prev_flips = None
+    prev_time = None
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            if _STOP:
+                break
+            match = PARCEL_RE.search(line)
+            if not match:
+                continue
+            now = time.monotonic()
+            flips = int(match.group(1), 16)
+            if prev_flips is not None and prev_time is not None:
+                dt = now - prev_time
+                if dt > 0.05:
+                    delta = (flips - prev_flips) & 0xFFFFFFFF
+                    # Guard against SurfaceFlinger restart jumping wildly.
+                    if delta < 2000:
+                        fps = int(round(delta / dt))
+                        _write_state(str(fps))
+            else:
+                _write_state("0")
+            prev_flips = flips
+            prev_time = now
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=2)
+            except Exception:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        _CHILD = None
+
+
+def main():
+    try:
+        os.sched_setaffinity(0, {0, 1})
+    except OSError:
+        pass
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+    _write_state("stopped")
+    try:
+        while not _STOP:
+            if not _waydroid_running():
+                _write_state("stopped")
+                for _ in range(10):
+                    if _STOP:
+                        break
+                    time.sleep(0.1)
+                continue
+            try:
+                _stream_fps()
+            except OSError:
+                _write_state("stopped")
+                time.sleep(1)
+    finally:
+        _cleanup()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
