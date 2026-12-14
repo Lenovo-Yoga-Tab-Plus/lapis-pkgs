@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        65%{?dist}
+Release:        66%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -143,10 +143,6 @@ install -Dm644 %{lapis_sourcedir}/power-extension.js \
     %{buildroot}/usr/share/gnome-shell/extensions/power@lapis/extension.js
 install -Dm644 %{lapis_sourcedir}/power-metadata.json \
     %{buildroot}/usr/share/gnome-shell/extensions/power@lapis/metadata.json
-install -Dm644 %{lapis_sourcedir}/fps-extension.js \
-    %{buildroot}/usr/share/gnome-shell/extensions/fps@lapis/extension.js
-install -Dm644 %{lapis_sourcedir}/fps-metadata.json \
-    %{buildroot}/usr/share/gnome-shell/extensions/fps@lapis/metadata.json
 install -Dm755 %{lapis_sourcedir}/lapis-pen-sync-bt \
     %{buildroot}/usr/bin/lapis-pen-sync-bt
 install -Dm755 %{lapis_sourcedir}/lapis-folio \
@@ -159,9 +155,6 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk-sync.service \
 install -Dm755 %{lapis_sourcedir}/lapis-waydroid-awake %{buildroot}/usr/bin/lapis-waydroid-awake
 install -Dm644 %{lapis_sourcedir}/lapis-waydroid-awake.service \
     %{buildroot}/usr/lib/systemd/user/lapis-waydroid-awake.service
-install -Dm755 %{lapis_sourcedir}/lapis-waydroid-fps %{buildroot}/usr/bin/lapis-waydroid-fps
-install -Dm644 %{lapis_sourcedir}/lapis-waydroid-fps.service \
-    %{buildroot}/usr/lib/systemd/system/lapis-waydroid-fps.service
 install -Dm755 %{lapis_sourcedir}/lapis-charge-thermal %{buildroot}/usr/bin/lapis-charge-thermal
 install -Dm644 %{lapis_sourcedir}/lapis-charge-thermal.service \
     %{buildroot}/usr/lib/systemd/system/lapis-charge-thermal.service
@@ -284,7 +277,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-folio
 /usr/bin/lapis-osk-sync
 /usr/bin/lapis-waydroid-awake
-/usr/bin/lapis-waydroid-fps
 /usr/bin/lapis-charge-thermal
 /usr/bin/lapis-extensions
 /usr/bin/lapis-pen-session
@@ -306,7 +298,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-folio.service
 /usr/lib/systemd/user/lapis-osk-sync.service
 /usr/lib/systemd/user/lapis-waydroid-awake.service
-/usr/lib/systemd/system/lapis-waydroid-fps.service
 /usr/lib/systemd/system/lapis-charge-thermal.service
 /usr/lib/systemd/user/lapis-extensions.service
 /usr/lib/systemd/user/lapis-pen-session.service
@@ -318,7 +309,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/share/gnome-shell/extensions/dolby@lapis
 /usr/share/gnome-shell/extensions/osk@lapis
 /usr/share/gnome-shell/extensions/power@lapis
-/usr/share/gnome-shell/extensions/fps@lapis
 /usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 /usr/share/applications/page.lapis.Pen.desktop
 /usr/share/applications/page.lapis.Dolby.desktop

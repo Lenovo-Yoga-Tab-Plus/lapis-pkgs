@@ -119,7 +119,6 @@ TOUCH = Path("/sys/bus/spi/devices/spi0.0")
 GPU = Path("/sys/class/devfreq/3d00000.gpu")
 BAT = Path("/sys/class/power_supply/qcom-battmgr-bat")
 USB = Path("/sys/class/power_supply/qcom-battmgr-usb")
-WAYDROID_FPS = Path("/run/lapis-waydroid-fps")
 
 
 def read(path):
@@ -265,14 +264,6 @@ def sample():
                        if cooling else "Unavailable")
     data["graphics"] = _avg_gpu_freq()
     data["floor"] = frequency(GPU / "min_freq", 1000000)
-    fps_raw = read(WAYDROID_FPS)
-    data["waydroid_fps_on"] = WAYDROID_FPS.exists()
-    if not data["waydroid_fps_on"]:
-        data["waydroid_fps"] = "Off"
-    elif fps_raw.isdigit():
-        data["waydroid_fps"] = f"{fps_raw} FPS"
-    else:
-        data["waydroid_fps"] = "Waydroid stopped"
     data["touch"] = {"0": "Normal", "1": "Pen", "2": "Gaming"}.get(
         read(TOUCH / "game_mode"), "Unavailable")
     wake_raw = read(TOUCH / "power/wakeup")
@@ -417,16 +408,6 @@ class Control(Adw.ApplicationWindow):
         self.row(session, "Keep screen awake", "awake")
         self.row(session, "Touch input", "touch")
         self.row(session, "GPU minimum", "floor")
-        self.wdfps = Adw.SwitchRow(
-            title="Waydroid FPS overlay",
-            subtitle="Off · Shows real SurfaceFlinger FPS over Waydroid",
-            sensitive=bool(shutil.which("waydroid")),
-        )
-        session.add(self.wdfps)
-        self._wdfps_current = None
-        self._wdfps_updating = False
-        self._wdfps_busy = False
-        self.wdfps.connect("notify::active", self.set_waydroid_fps)
         self.hide_game = self.button(self.metrics["awake"], "Minimize", lambda _: self.minimize())
         self.hide_game.set_visible(False)
         self.metrics["awake"].set_subtitle("Off")
@@ -552,31 +533,6 @@ class Control(Adw.ApplicationWindow):
             self.poll()
         run(["pkexec", "/usr/bin/lapis-charge", "dt2w", want, "--save"], done)
 
-    def set_waydroid_fps(self, switch, _):
-        if self._wdfps_updating or self._wdfps_busy:
-            return
-        want = switch.get_active()
-        if want == self._wdfps_current:
-            return
-        self._wdfps_busy = True
-        switch.set_sensitive(False)
-        def done(out, error):
-            self._wdfps_busy = False
-            if self.closed:
-                return
-            if error:
-                self._wdfps_updating = True
-                switch.set_active(bool(self._wdfps_current))
-                self._wdfps_updating = False
-                switch.set_sensitive(True)
-                self.notify_error(error)
-            else:
-                self._wdfps_current = want
-                switch.set_sensitive(True)
-                self.notify_error("Waydroid FPS overlay enabled" if want else "Waydroid FPS overlay disabled")
-            self.poll()
-        run(["pkexec", "/usr/bin/lapis-charge", "fps", "on" if want else "off"], done)
-
     def _sample_loop(self):
         # Keep polling on the efficiency cluster so sampling never wakes big/X4 cores.
         try:
@@ -636,17 +592,6 @@ class Control(Adw.ApplicationWindow):
             self.dt2w.set_subtitle(
                 "Wake display with a double tap on the touchscreen"
                 if supported else "Unavailable on this kernel"
-            )
-        if "waydroid_fps_on" in data and not self._wdfps_busy:
-            on = bool(data["waydroid_fps_on"])
-            if on != self._wdfps_current:
-                self._wdfps_current = on
-                self._wdfps_updating = True
-                self.wdfps.set_active(on)
-                self._wdfps_updating = False
-            fps_txt = data.get("waydroid_fps", "Off")
-            self.wdfps.set_subtitle(
-                f"Live · {fps_txt}" if on else "Off · Shows real SurfaceFlinger FPS over Waydroid"
             )
 
     def connected(self, source, result):

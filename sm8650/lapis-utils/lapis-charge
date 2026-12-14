@@ -19,7 +19,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import time
 
@@ -225,23 +224,6 @@ def set_dt2w(state, wait_timeout=0):
     return normalized
 
 
-def set_fps_overlay(state):
-    """Start or stop the on-demand lapis-waydroid-fps.service."""
-    if state in ("on", "enabled", "start"):
-        action = "start"
-    elif state in ("off", "disabled", "stop"):
-        action = "stop"
-    else:
-        raise ValueError("fps state must be on or off")
-    proc = subprocess.run(
-        ["systemctl", action, "lapis-waydroid-fps.service"],
-        capture_output=True, text=True, check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or f"systemctl {action} lapis-waydroid-fps.service failed")
-    return "on" if action == "start" else "off"
-
-
 def save(config):
     merged = load_saved()
     merged.update(config)
@@ -284,8 +266,6 @@ def main():
     dt2w = commands.add_parser("dt2w")
     dt2w.add_argument("state", choices=("enabled", "disabled", "on", "off"))
     add_save(dt2w)
-    fps = commands.add_parser("fps")
-    fps.add_argument("state", choices=("on", "off", "enabled", "disabled", "status"))
     arguments = parser.parse_args()
 
     if arguments.command in ("status", "health"):
@@ -293,10 +273,6 @@ def main():
         return
     if arguments.command == "summary":
         print_summary(status())
-        return
-    if arguments.command == "fps" and arguments.state == "status":
-        active = Path("/run/lapis-waydroid-fps").exists()
-        print("on" if active else "off")
         return
 
     if os.geteuid() != 0:
@@ -306,10 +282,6 @@ def main():
         set_cabc(arguments.mode)
         path = cabc_path()
         print(f"{path}: {path.read_text().strip() if path else 'missing'}")
-        return
-
-    if arguments.command == "fps":
-        print(set_fps_overlay(arguments.state))
         return
 
     if arguments.command == "dt2w":
