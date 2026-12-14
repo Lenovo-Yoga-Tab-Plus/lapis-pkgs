@@ -22,6 +22,7 @@ jobs:
       - name: Verify kernel inputs and boot upgrades
         run: |
           bash tests/kernel-inputs.sh
+          bash tests/release-inputs.sh
           bash tests/touch-wake.sh
           bash tests/boot-update.sh
 
@@ -220,7 +221,7 @@ jobs:
         run: |
           docker build -t lapis-signer - <<'EOF'
           FROM fedora:45
-          RUN dnf install -y rpm-sign gnupg2 createrepo_c && dnf clean all
+          RUN dnf install -y --allowerasing rpm-sign gnupg2 createrepo_c && dnf clean all
           EOF
 
       - name: Sign packages and both repository databases
