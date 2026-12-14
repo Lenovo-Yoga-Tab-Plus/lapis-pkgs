@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        67%{?dist}
+Release:        68%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -48,6 +48,8 @@ It does not change the active slot.
 %build
 gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
     %{lapis_sourcedir}/lapis-gsd-brightness.c -ldl
+gcc -shared -fPIC -O2 -Wall -Wextra -o lapis_swdap.so \
+    %{lapis_sourcedir}/lapis-swdap-ladspa.c -lm -lpthread
 
 %install
 install -Dm755 %{lapis_sourcedir}/lapis-touch-wake %{buildroot}/usr/bin/lapis-touch-wake
@@ -113,6 +115,10 @@ install -Dm644 %{lapis_sourcedir}/page.lapis.Pen.desktop \
     %{buildroot}/usr/share/applications/page.lapis.Pen.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-dolby \
     %{buildroot}/usr/bin/lapis-dolby
+install -Dm755 %{lapis_sourcedir}/lapis-dolby-extract \
+    %{buildroot}/usr/bin/lapis-dolby-extract
+install -Dm755 lapis_swdap.so \
+    %{buildroot}/usr/lib64/ladspa/lapis_swdap.so
 install -Dm644 %{lapis_sourcedir}/lapis-dolby.service \
     %{buildroot}/usr/lib/systemd/user/lapis-dolby.service
 install -Dm644 %{lapis_sourcedir}/dolby-extension.js \
@@ -271,7 +277,9 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-pen-button
 /usr/bin/lapis-pen-settings
 /usr/bin/lapis-dolby
+/usr/bin/lapis-dolby-extract
 /usr/bin/lapis-dolby-settings
+/usr/lib64/ladspa/lapis_swdap.so
 /usr/bin/lapis-qdcm
 /usr/bin/lapis-pen-sync-bt
 /usr/bin/lapis-folio

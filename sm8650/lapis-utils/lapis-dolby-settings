@@ -144,6 +144,7 @@ def parse_status(text):
     """Parse `lapis-dolby status`. Unknown lines are ignored."""
     state = {
         "enabled": False,
+        "engine": "",
         "profile": "dynamic",
         "endpoint": "speaker",
         "preset": "flat",
@@ -261,6 +262,11 @@ def _boost_text(value):
 def routing_text(state):
     """Current route, from the status fields lapis-dolby already prints."""
     where = ENDPOINTS.get(state.get("endpoint"), "Output")
+    engine = state.get("engine")
+    if engine == "stock":
+        where = f"{where} (Stock Dolby DAP)"
+    elif engine == "pipewire":
+        where = f"{where} (PipeWire DSP)"
     linked = bool(state.get("node")) and bool(state.get("playback"))
     mix = _float_or_none(state.get("mix"))
     enabled = bool(state.get("enabled"))
@@ -420,18 +426,24 @@ def main():
 
             tone = Adw.PreferencesGroup(
                 title="Tone",
-                description="Bass, mid, treble, and bass response curve. Updated live without restarting audio.",
+                description="Bass, mid, and treble boost sliders. Updated live without restarting audio.",
             )
+            self._scales = {}
+            self._tone_rows = {}
+            row, scale = self._tone_row("Bass", "bass")
+            self._tone_rows["bass"] = row
+            self._scales["bass"] = scale
+            tone.add(row)
+
             self.curve_row = Adw.ComboRow(
                 title="Bass curve",
-                subtitle="How the bass boost is shaped across low frequencies",
+                subtitle="Raise Bass above 0 to shape the boost",
             )
             self.curve_row.set_model(Gtk.StringList.new([label for _key, label in BASS_CURVES]))
             self.curve_row.connect("notify::selected", self.on_curve)
             tone.add(self.curve_row)
-            self._scales = {}
-            self._tone_rows = {}
-            for band, title in (("bass", "Bass"), ("mid", "Mid"), ("treble", "Treble")):
+
+            for band, title in (("mid", "Mid"), ("treble", "Treble")):
                 row, scale = self._tone_row(title, band)
                 self._tone_rows[band] = row
                 self._scales[band] = scale
@@ -622,10 +634,21 @@ def main():
             if not self._tone_want:
                 self._editing = False
 
+        def _update_curve_sensitivity(self, bass_val):
+            active = int(bass_val) > 0
+            self.curve_row.set_sensitive(active)
+            self.curve_row.set_subtitle(
+                "Shapes how the Bass slider distributes gain across low frequencies"
+                if active
+                else "Raise Bass above 0 to shape the boost"
+            )
+
         def on_tone(self, scale, band):
             self._tone_dragged = True
             value = int(round(scale.get_value()))
             self._tone_rows[band].set_subtitle(str(value))
+            if band == "bass":
+                self._update_curve_sensitivity(value)
             if self._suppress or not self._ready:
                 return
             self._editing = True
@@ -808,6 +831,7 @@ def main():
                         if int(round(scale.get_value())) != value:
                             scale.set_value(value)
                         self._tone_rows[band].set_subtitle(str(value))
+                    self._update_curve_sensitivity(state["bass_level"])
             finally:
                 self._suppress = False
             self.status_row.set_title(profile_label(state["profile"]))

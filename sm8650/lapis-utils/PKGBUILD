@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=67
+pkgrel=68
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -63,6 +63,8 @@ source=(
   'lapis-pen-settings'
   'page.lapis.Pen.desktop'
   'lapis-dolby'
+  'lapis-dolby-extract'
+  'lapis-swdap-ladspa.c'
   'lapis-dolby.service'
   'dolby-extension.js'
   'dolby-metadata.json'
@@ -98,7 +100,7 @@ source=(
   'lapis-touch-wake'
   'lapis-touch-wake.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '47e332b8a677cad01c228417fe7af1bc4e437963f56a19f124391c201d9ab49f'
             '49b9babb0bf9a4b16f6338ce0b6097b2451b85cbbf84786aea62bfc1b555ebd6'
             '8e4429a7063ac38d30c86c5d27ebde13010bb319f8ddf21cd5e94d14b4484379'
@@ -117,6 +119,8 @@ build() {
   esac
   "$cc" -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
     lapis-gsd-brightness.c -ldl
+  "$cc" -shared -fPIC -O2 -Wall -Wextra -o lapis_swdap.so \
+    lapis-swdap-ladspa.c -lm -lpthread
 }
 
 package() {
@@ -180,6 +184,8 @@ package() {
   install -Dm644 page.lapis.Pen.desktop \
     "$pkgdir/usr/share/applications/page.lapis.Pen.desktop"
   install -Dm755 lapis-dolby "$pkgdir/usr/bin/lapis-dolby"
+  install -Dm755 lapis-dolby-extract "$pkgdir/usr/bin/lapis-dolby-extract"
+  install -Dm755 lapis_swdap.so "$pkgdir/usr/lib/ladspa/lapis_swdap.so"
   install -Dm644 lapis-dolby.service \
     "$pkgdir/usr/lib/systemd/user/lapis-dolby.service"
   install -Dm644 dolby-extension.js \
