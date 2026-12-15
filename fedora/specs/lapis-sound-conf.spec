@@ -1,13 +1,13 @@
 Name:           lapis-sound-conf
 Version:        1.0
-Release:        10%{?dist}
+Release:        11%{?dist}
 Summary:        Microphone routing, WirePlumber profile, and audio topology for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
 BuildArch:      noarch
 
 Requires:       alsa-ucm-conf-sm8650 >= 1.0-6
-Requires:       kernel-lapis-modules >= 7.4.0-0.rc6.27
+Requires:       kernel-lapis-modules >= 7.4.0-0.rc6.28
 Requires:       alsa-utils
 Requires:       wireplumber
 

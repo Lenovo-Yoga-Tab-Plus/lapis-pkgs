@@ -6,19 +6,31 @@ emits q6apm loader records: apm_module_param_data {iid, pid, size, err}
 followed by the payload, 8-byte aligned -- the format consumed by
 q6apm_graph_load_caihong_aw_calibration() in the lapis kernel.
 
-Record selection mirrors what stock PAL/AGM sends at graph open:
+Record selection mirrors what stock PAL/AGM (`libar-pal.so`
+`PayloadBuilder::populateAwCalKeyVector` / `ResourceManager::setAwinicSpkMode`)
+sends at graph open for normal playback (`AUDIO_MODE_NORMAL`, with
+`speaker_protection_enabled=1`):
   SG 0xB0000002  DeviceRX_Speaker: default CKV records, excluding the
                  extra logger instances (0x4337/0x44D7/0x4617), with the
-                 AW_SKT/AW_AFE payloads taken from the CKV keyed by
-                 0xE8000000=0 (the entry stock selects for this graph).
-  SG 0xB00000D5  DeviceTX_VI_TX: default CKV records (AW_VI 0x4026,
-                 TDM TX 0x433A, splitter, logger).
+                 AW_SKT/AW_AFE payloads taken from CKV#1 LUT[1] keyed by
+                 0xE8000000=1 (AUDIO_MODE_NORMAL: AW_SKT enabled, 0 dB
+                 per-speaker pre-gain; key 0xE8000000=0 is the -12 dB
+                 unprotected/safe fallback).
+  SG 0xB00000D5  DeviceTX_VI_TX (optional, --include-tx): default CKV
+                 records (AW_VI 0x4026, TDM TX 0x433A, splitter, logger).
 
-Usage: extract-aw-cal.py QRD_acdb_cal.acdb tb520fu-aw88461-speaker-cal.bin
+Usage: extract-aw-cal.py [--include-tx] QRD_acdb_cal.acdb tb520fu-aw88461-speaker-cal.bin
 """
-import struct, sys
+import argparse, struct, sys
 
-data = open(sys.argv[1], 'rb').read()
+ap = argparse.ArgumentParser(description="Extract TB520FU AW88461 speaker calibration")
+ap.add_argument("--include-tx", action="store_true",
+                help="also append SG 0xB00000D5 TX VI-sense records")
+ap.add_argument("acdb", help="path to stock QRD_acdb_cal.acdb")
+ap.add_argument("out", help="output firmware path")
+args = ap.parse_args()
+
+data = open(args.acdb, 'rb').read()
 CH = {}
 off = 12
 while off + 8 <= len(data):
@@ -52,31 +64,39 @@ def payload(pooloff):
     sz = u32(base)
     return data[base+4:base+4+sz]
 
-def ckv_records(sgid, ckv_idx, lut_idx):
+def ckv_records(sgid, ckv_idx, lut_idx, expected_keys=None):
     ok, ol = sg_entries(sgid)[ckv_idx]
     o2 = CH[b'CDLU'][0] + ol
     h_nk, h_ne = struct.unpack_from('<II', data, o2); o2 += 8
     esz = h_nk*4 + 12
     eo = o2 + lut_idx*esz
+    kvals = [u32(eo+4*j) for j in range(h_nk)]
+    if expected_keys is not None and kvals != expected_keys:
+        raise ValueError(f'SG 0x{sgid:08X} CKV#{ckv_idx} LUT[{lut_idx}] keys={kvals}, expected {expected_keys}')
     od, odot, _ = struct.unpack_from('<III', data, eo+h_nk*4)
     pairs = dump_def(od)
     offs = dump_dot(odot)
     return [(iid, pid, payload(poff)) for (iid, pid), poff in zip(pairs, offs)]
 
-# RX: default CKV records with AW payloads from CKV#1 (key 0xE8000000=0).
+# RX: default CKV records with AW payloads from CKV#1 LUT[1] (key 0xE8000000=1,
+# stock AUDIO_MODE_NORMAL: AW_SKT enabled, 0 dB per-speaker pre-gain).
 rx = ckv_records(0xB0000002, 0, 0)
-aw_variant = {(iid, pid): pl for iid, pid, pl in ckv_records(0xB0000002, 1, 0)}
+aw_variant = {(iid, pid): pl for iid, pid, pl in ckv_records(0xB0000002, 1, 1, expected_keys=[1])}
 rx = [(iid, pid, aw_variant.get((iid, pid), pl)) for iid, pid, pl in rx
       if iid not in (0x4337, 0x44D7, 0x4617)]
 
-# TX: default CKV records of the VI feedback subgraph.
-tx = ckv_records(0xB00000D5, 0, 0)
+sections = [('RX', rx)]
+if args.include_tx:
+    # TX: default CKV records of the VI feedback subgraph.
+    sections.append(('TX', ckv_records(0xB00000D5, 0, 0)))
 
 out = bytearray()
-for label, recs in [('RX', rx), ('TX', tx)]:
+total_recs = 0
+for label, recs in sections:
     for iid, pid, pl in recs:
         out += struct.pack('<IIII', iid, pid, len(pl), 0) + pl
         out += b'\x00' * ((-len(out)) % 8)
+    total_recs += len(recs)
     print(f'{label}: {len(recs)} records')
-open(sys.argv[2], 'wb').write(bytes(out))
-print(f'wrote {sys.argv[2]}: {len(out)} bytes, {len(rx)+len(tx)} records')
+open(args.out, 'wb').write(bytes(out))
+print(f'wrote {args.out}: {len(out)} bytes, {total_recs} records')
