@@ -814,11 +814,11 @@ def stock_control_params(state):
     dlg_ov = state.get("dialog_level")
     sur_ov = state.get("surround_level")
     is_spk = ep == "speaker"
-    hp_freq = 85.0 if is_spk else 20.0
-    # Apply fixed makeup before the peak limiter only on the calibrated
-    # speaker path. Explicit leveling already adds gain inside DAP.
-    boost = (is_spk and state.get("enabled", True) and state.get("volmax_on", True)
-             and lvl_ov in (None, "off"))
+    # Stock has no extra high-pass here: the AW_AFE crossover in the ADSP
+    # routes sub-bass to the woofers. Keep only a 20 Hz rumble guard, same
+    # as the other endpoints. (The former 85 Hz speaker HPF dated from
+    # before the Awinic graph was in the chain.)
+    hp_freq = 20.0
     params = {
         "dap:Enabled": 1.0 if state.get("enabled", True) else 0.0,
         "dap:Endpoint": float(STOCK_ENDPOINT_ID.get(ep, 0)),
@@ -830,13 +830,15 @@ def stock_control_params(state):
         "dap:Volume Leveler": -1.0 if lvl_ov is None else float(STOCK_LEVELER_AMOUNT.get(lvl_ov, 0)),
         "dap:Volume Max": 1.0 if state.get("volmax_on", True) else 0.0,
         # The speaker UCM uses unity gain. Keep the high-pass and peak
-        # limiter in circuit even when the user bypasses Dolby.
+        # limiter in circuit even when the user bypasses Dolby. Limiter
+        # input gain stays at 0 dB (stock has no extra drive here; the
+        # +2 dB from the LUT[0] era compensated for the missing AFE gain).
         "dap:Output Gain (dB)": 0.0,
         "hp1L:Freq": hp_freq,
         "hp1R:Freq": hp_freq,
         "hp2L:Freq": hp_freq,
         "hp2R:Freq": hp_freq,
-        "lim:Input gain (dB)": 2.0 if boost else 0.0,
+        "lim:Input gain (dB)": 0.0,
         "lim:Limit (dB)": -1.0 if is_spk else -0.5,
         "lim:Release time (s)": 0.10 if is_spk else 0.05,
     }
