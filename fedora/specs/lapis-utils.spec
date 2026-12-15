@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        69%{?dist}
+Release:        70%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -164,9 +164,6 @@ install -Dm644 %{lapis_sourcedir}/lapis-folio.service \
 install -Dm755 %{lapis_sourcedir}/lapis-osk-sync %{buildroot}/usr/bin/lapis-osk-sync
 install -Dm644 %{lapis_sourcedir}/lapis-osk-sync.service \
     %{buildroot}/usr/lib/systemd/user/lapis-osk-sync.service
-install -Dm755 %{lapis_sourcedir}/lapis-waydroid-awake %{buildroot}/usr/bin/lapis-waydroid-awake
-install -Dm644 %{lapis_sourcedir}/lapis-waydroid-awake.service \
-    %{buildroot}/usr/lib/systemd/user/lapis-waydroid-awake.service
 install -Dm755 %{lapis_sourcedir}/lapis-charge-thermal %{buildroot}/usr/bin/lapis-charge-thermal
 install -Dm644 %{lapis_sourcedir}/lapis-charge-thermal.service \
     %{buildroot}/usr/lib/systemd/system/lapis-charge-thermal.service
@@ -217,8 +214,6 @@ ln -s ../lapis-folio.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
 ln -s ../lapis-osk-sync.service \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
-ln -s ../lapis-waydroid-awake.service \
-    %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service
 ln -s ../lapis-charge-thermal.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-charge-thermal.service
 ln -s ../lapis-extensions.service \
@@ -291,7 +286,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-pen-sync-bt
 /usr/bin/lapis-folio
 /usr/bin/lapis-osk-sync
-/usr/bin/lapis-waydroid-awake
 /usr/bin/lapis-charge-thermal
 /usr/bin/lapis-extensions
 /usr/bin/lapis-pen-session
@@ -312,7 +306,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-qdcm.service
 /usr/lib/systemd/user/lapis-folio.service
 /usr/lib/systemd/user/lapis-osk-sync.service
-/usr/lib/systemd/user/lapis-waydroid-awake.service
 /usr/lib/systemd/system/lapis-charge-thermal.service
 /usr/lib/systemd/user/lapis-extensions.service
 /usr/lib/systemd/user/lapis-pen-session.service
@@ -341,7 +334,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service
-/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service
 /usr/lib/systemd/system/multi-user.target.wants/lapis-charge-thermal.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-extensions.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-pen-session.service

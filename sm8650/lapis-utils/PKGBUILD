@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=69
+pkgrel=70
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -84,8 +84,6 @@ source=(
   'lapis-folio.service'
   'lapis-osk-sync'
   'lapis-osk-sync.service'
-  'lapis-waydroid-awake'
-  'lapis-waydroid-awake.service'
   'lapis-charge-thermal'
   'lapis-charge-thermal.service'
   'lapis-extensions'
@@ -105,7 +103,7 @@ source=(
 sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '9d3e2cbbd84c21dbf858df986243907ef26fe4dfc7ef3c78a39cd0702b1381b3'
             '27b2a53d12bc385f8f1999dcdffbd25c16b6fee9136fed06683b7f7c79c1d1cb'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '47e332b8a677cad01c228417fe7af1bc4e437963f56a19f124391c201d9ab49f'
             '49b9babb0bf9a4b16f6338ce0b6097b2451b85cbbf84786aea62bfc1b555ebd6'
             '8e4429a7063ac38d30c86c5d27ebde13010bb319f8ddf21cd5e94d14b4484379'
@@ -271,11 +269,6 @@ package() {
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-folio.service"
   ln -s ../lapis-osk-sync.service \
     "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-osk-sync.service"
-  install -Dm755 lapis-waydroid-awake "$pkgdir/usr/bin/lapis-waydroid-awake"
-  install -Dm644 lapis-waydroid-awake.service \
-    "$pkgdir/usr/lib/systemd/user/lapis-waydroid-awake.service"
-  ln -s ../lapis-waydroid-awake.service \
-    "$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/lapis-waydroid-awake.service"
   install -Dm755 lapis-charge-thermal "$pkgdir/usr/bin/lapis-charge-thermal"
   install -Dm644 lapis-charge-thermal.service \
     "$pkgdir/usr/lib/systemd/system/lapis-charge-thermal.service"

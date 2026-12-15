@@ -79,11 +79,8 @@ seen_waydroid = False
 while i < len(lines):
     line = lines[i]
     if line.strip() == "[waydroid]":
-        # Freeze (do not stop) the container across a host suspend, so a
-        # game keeps its session and network state on resume. The
-        # lapis-waydroid-awake inhibitor covers the common case by
-        # blocking suspend while the container runs; freeze is the
-        # fallback for a forced suspend.
+        # Let the host suspend normally. Game Mode can separately request
+        # that the desktop stay awake while the user is playing.
         seen_waydroid = True
         out.append(line)
         i += 1
