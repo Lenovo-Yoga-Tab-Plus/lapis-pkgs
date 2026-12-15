@@ -61755,16 +61755,18 @@ diff -ruN a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
  #include <linux/jiffies.h>
  #include <linux/kernel.h>
  #include <linux/module.h>
-@@ -29,31 +31,254 @@
+@@ -29,31 +31,260 @@
  
  static struct q6apm *g_apm;
  
 -int q6apm_send_cmd_sync(struct q6apm *apm, struct gpr_pkt *pkt,
 -			uint32_t rsp_opcode)
++#define TB520FU_AW_CALIBRATION_FIRMWARE \
++		"awinic/tb520fu-aw88461-speaker-cal.bin"
 +#define CAIHONG_AW_CALIBRATION_FIRMWARE \
 +		"awinic/caihong-aw88261-speaker-cal.bin"
 +#define CAIHONG_AW_INBAND_SIZE_THRESHOLD	256
-+#define CAIHONG_AW_OOB_BUFFER_SIZE		SZ_8K
++#define CAIHONG_AW_OOB_BUFFER_SIZE		SZ_64K
 +
 +static int q6apm_map_caihong_aw_calibration(struct q6apm_graph *graph)
 +{
@@ -61901,10 +61903,14 @@ diff -ruN a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
 +	bool locked = false;
 +	int ret;
 +
-+	ret = request_firmware(&fw, CAIHONG_AW_CALIBRATION_FIRMWARE,
-+			       graph->dev);
++	ret = firmware_request_nowarn(&fw, TB520FU_AW_CALIBRATION_FIRMWARE,
++				      graph->dev);
++	if (ret)
++		ret = request_firmware(&fw, CAIHONG_AW_CALIBRATION_FIRMWARE,
++				       graph->dev);
 +	if (ret) {
-+		dev_err(graph->dev, "failed to load %s: %d\n",
++		dev_err(graph->dev, "failed to load %s or %s: %d\n",
++			TB520FU_AW_CALIBRATION_FIRMWARE,
 +			CAIHONG_AW_CALIBRATION_FIRMWARE, ret);
 +		return ret;
 +	}
@@ -61953,8 +61959,8 @@ diff -ruN a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
 +		offset += record_size;
 +	}
 +
-+	dev_dbg(graph->dev,
-+		 "Caihong Awinic speaker calibration: %u accepted, %u rejected, %zu bytes\n",
++	dev_info(graph->dev,
++		 "Awinic speaker calibration: %u accepted, %u rejected, %zu bytes\n",
 +		 accepted, failed, fw->size);
 +	ret = 0;
 +
