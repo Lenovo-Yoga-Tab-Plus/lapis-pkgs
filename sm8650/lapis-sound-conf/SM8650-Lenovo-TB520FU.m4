@@ -88,7 +88,7 @@ DEVICE_AUDIO_IF_SG_ADD(`audioreach/subgraph-device-tdm-playback-tb520fu-awinic.m
 dnl TB520FU Awinic IV-sense capture on Secondary TDM TX with stock AW_VI
 dnl (SG 0xB00000D5). Feeds SmartPA protection in the ADSP.
 DEVICE_AUDIO_IF_SG_ADD(`audioreach/subgraph-device-tdm-capture-tb520fu-awinic.m4',
-	`Secondary TDM0 TX', SECONDARY_TDM_TX_0,
+	`Secondary TDM0', SECONDARY_TDM_TX_0,
 	`S32_LE', 48000, 48000, 8, 8,
 	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_SECONDARY, 0, DATA_FORMAT_FIXED_POINT,
 	0xB00000D5, 0xE00000D5, 0x000060D0, `SECONDARY_TDM_TX_0',
