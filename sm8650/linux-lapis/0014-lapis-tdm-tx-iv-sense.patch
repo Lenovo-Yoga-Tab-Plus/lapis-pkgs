@@ -24,10 +24,10 @@
  
  		dp-dai-link {
  			link-name = "DisplayPort Playback";
-@@ -3069,6 +3086,12 @@
+@@ -3069,5 +3086,12 @@
  		clock-names = "bclk";
  	};
- 
++
 +	dai@29 {
 +		reg = <SECONDARY_TDM_TX_0>;
 +		clocks = <&q6prmcc LPASS_CLK_ID_SEC_TDM_IBIT
