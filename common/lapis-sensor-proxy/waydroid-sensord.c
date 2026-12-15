@@ -358,6 +358,9 @@ typedef struct {
     uint32_t              ssc_port;
     uint16_t              qmi_txn;
     guint                 qrtr_watch_id;
+    guint                 freezer_watch;
+    int                   freezer_fd;
+    bool                  frozen;
 
     SscStream             streams[SSC_STREAM_COUNT];
     AndroidSensor         sensors[MAX_HANDLES]; /* indexed by handle 1..7 */
@@ -484,7 +487,7 @@ static void ssc_sync_stream(SensorDaemon *d, SscStreamId sid) {
     float max_hz = 26.0f;
     for (int h = 1; h < MAX_HANDLES; h++) {
         AndroidSensor *s = &d->sensors[h];
-        if (s->available && s->stream == sid && s->enabled) {
+        if (!d->frozen && s->available && s->stream == sid && s->enabled) {
             want_open = true;
             if (s->req_hz > max_hz) max_hz = s->req_hz;
         }
@@ -511,6 +514,55 @@ static void ssc_sync_stream(SensorDaemon *d, SscStreamId sid) {
         st->open = false;
         st->active_hz = 0.0f;
     }
+}
+
+/* The HAL runs outside the Android cgroup. Keep Android's requests intact
+ * while releasing the hardware streams until the container thaws. */
+static void set_frozen(SensorDaemon *d, bool frozen) {
+    if (d->frozen == frozen) return;
+    d->frozen = frozen;
+    for (int sid = 0; sid < SSC_STREAM_COUNT; sid++)
+        ssc_sync_stream(d, (SscStreamId)sid);
+}
+
+static gboolean freezer_changed(gint fd, GIOCondition cond, gpointer data) {
+    SensorDaemon *d = data;
+    char buf[512];
+    ssize_t n;
+
+    /* kernfs signals normal changes with POLLPRI | POLLERR. */
+    if (!(cond & (G_IO_HUP | G_IO_NVAL))) {
+        do {
+            n = pread(fd, buf, sizeof(buf) - 1, 0);
+        } while (n < 0 && errno == EINTR);
+        if (n > 0) {
+            buf[n] = '\0';
+            char *rest = buf, *line;
+            while ((line = strsep(&rest, "\n"))) {
+                if (!strcmp(line, "frozen 0") || !strcmp(line, "frozen 1")) {
+                    set_frozen(d, line[7] == '1');
+                    return G_SOURCE_CONTINUE;
+                }
+            }
+        }
+    }
+
+    /* Lost the cgroup or no freezer support. Preserve normal HAL operation. */
+    close(fd);
+    d->freezer_watch = 0;
+    set_frozen(d, false);
+    return G_SOURCE_REMOVE;
+}
+
+static void watch_freezer(SensorDaemon *d) {
+    /* Waydroid launches us before creating its cgroup. Attach on activation. */
+    if (d->freezer_watch) return;
+    int fd = open("/sys/fs/cgroup/lxc.payload.waydroid/cgroup.events",
+                  O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || !freezer_changed(fd, 0, d)) return;
+    d->freezer_fd = fd;
+    d->freezer_watch = g_unix_fd_add(fd, G_IO_PRI | G_IO_ERR | G_IO_HUP,
+                                     freezer_changed, d);
 }
 
 /* ---------- Event Queue + Async HIDL poll() Completion ---------- */
@@ -572,6 +624,7 @@ static void enqueue_event(SensorDaemon *d, const HidlSensorEvent *ev) {
 
 static void handle_ssc_event(SensorDaemon *d, uint64_t ulo, uint64_t uhi,
                              uint32_t msg_id, const uint8_t *mp, size_t ml) {
+    if (d->frozen) return;
     int64_t ts = now_boottime_ns();
 
     for (int sid = 0; sid < SSC_STREAM_COUNT; sid++) {
@@ -1005,6 +1058,7 @@ static GBinderLocalReply *isensors_tx(GBinderLocalObject *obj,
         if (gbinder_reader_read_int32(&reader, &handle) &&
             gbinder_reader_read_bool(&reader, &enabled) &&
             handle > 0 && handle < MAX_HANDLES && d->sensors[handle].available) {
+            if (enabled) watch_freezer(d);
             d->sensors[handle].enabled = enabled ? true : false;
             ssc_sync_stream(d, d->sensors[handle].stream);
             res = RESULT_OK;
@@ -1196,6 +1250,10 @@ int main(int argc, char **argv) {
     }
 
     g_main_loop_run(d.loop);
+    if (d.freezer_watch) {
+        g_source_remove(d.freezer_watch);
+        close(d.freezer_fd);
+    }
 
     /* Clean shutdown: disable all open SSC sensors */
     for (int h = 1; h < MAX_HANDLES; h++) d.sensors[h].enabled = false;
