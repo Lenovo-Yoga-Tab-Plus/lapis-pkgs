@@ -1,0 +1,106 @@
+--- a/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts
++++ b/arch/arm64/boot/dts/qcom/sm8650-lenovo-tb520fu.dts
+@@ -1282,6 +1282,23 @@
+ 			};
+ 		};
+ 
++		tdm-iv-dai-link {
++			link-name = "Secondary TDM IV Sense";
++
++			cpu {
++				sound-dai = <&q6apmbedai SECONDARY_TDM_TX_0>;
++			};
++
++			codec {
++				sound-dai = <&lapis_amp0>, <&lapis_amp1>,
++					    <&lapis_amp2>, <&lapis_amp3>,
++					    <&lapis_amp4>, <&lapis_amp5>;
++			};
++
++			platform {
++				sound-dai = <&q6apm>;
++			};
++		};
+ 
+ 		dp-dai-link {
+ 			link-name = "DisplayPort Playback";
+@@ -3069,6 +3086,12 @@
+ 		clock-names = "bclk";
+ 	};
+ 
++	dai@29 {
++		reg = <SECONDARY_TDM_TX_0>;
++		clocks = <&q6prmcc LPASS_CLK_ID_SEC_TDM_IBIT
++				   LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
++		clock-names = "bclk";
++	};
+ };
+ 
+ &swr1 {
+--- a/sound/soc/qcom/sc8280xp.c
++++ b/sound/soc/qcom/sc8280xp.c
+@@ -366,6 +366,7 @@
+ 	channels->max = 2;
+ 	switch (cpu_dai->id) {
+ 	case SECONDARY_TDM_RX_0:
++	case SECONDARY_TDM_TX_0:
+ 		if (data->priv->tdm_hw_params == sc8280xp_caihong_tdm_hw_params) {
+ 			snd_mask_reset(fmt, SNDRV_PCM_FORMAT_S16_LE);
+ 			snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S32_LE);
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -164,11 +164,30 @@
+ 	return ret;
+ }
+ 
++static bool q6apm_graph_has_module_iid(struct q6apm_graph *graph, u32 iid)
++{
++	struct audioreach_sub_graph *sgs;
++	struct audioreach_container *container;
++	struct audioreach_module *module;
++
++	list_for_each_entry(sgs, &graph->info->sg_list, node) {
++		list_for_each_entry(container, &sgs->container_list, node) {
++			list_for_each_entry(module, &container->modules_list, node) {
++				if (module->instance_id == iid)
++					return true;
++			}
++		}
++	}
++
++	return false;
++}
++
+ static int q6apm_graph_load_caihong_aw_calibration(struct q6apm_graph *graph)
+ {
+ 	const struct firmware *fw;
+ 	size_t offset = 0;
+ 	unsigned int accepted = 0;
++	unsigned int skipped = 0;
+ 	unsigned int failed = 0;
+ 	bool locked = false;
+ 	int ret;
+@@ -214,6 +233,12 @@
+ 			goto out_invalid;
+ 		}
+ 
++		if (!q6apm_graph_has_module_iid(graph, param->module_instance_id)) {
++			skipped++;
++			offset += record_size;
++			continue;
++		}
++
+ 		ret = q6apm_send_caihong_aw_calibration_record(
+ 			graph, fw->data + offset, record_size);
+ 		if (ret) {
+@@ -230,8 +255,8 @@
+ 	}
+ 
+ 	dev_info(graph->dev,
+-		 "Awinic speaker calibration: %u accepted, %u rejected, %zu bytes\n",
+-		 accepted, failed, fw->size);
++		 "Awinic speaker calibration: %u accepted, %u skipped, %u rejected, %zu bytes\n",
++		 accepted, skipped, failed, fw->size);
+ 	ret = 0;
+ 
+ 	goto out_release;

@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=26
+pkgrel=27
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -34,6 +34,7 @@ source=(
   '0011-lapis-security-and-driver-fixes.patch'
   '0012-lapis-stock-battery-pm.patch'
   '0013-lapis-single-video-ctl-flush.patch'
+  '0014-lapis-tdm-tx-iv-sense.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -50,6 +51,7 @@ sha256sums=(
   'fa61ade1e8415c312840819c97826fcce62faaa99fe2cfe3fc97fc8fa6d85aba'
   '62131643a109aed062fc15c200bf2a5ec44ce709b3d133b4296f3846e383b0e6'
   'f6351acc5435480fe8b2b0c430059a829234df12b08fa83eb8897e23a7cebcf5'
+  '1c221c2f23dc13d718686b7ec51eecf9e643f2842469e5a42977b7c280b1bf16'
 )
 
 prepare() {
@@ -67,6 +69,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0011-lapis-security-and-driver-fixes.patch"
   patch -Np1 -i "$srcdir/0012-lapis-stock-battery-pm.patch"
   patch -Np1 -i "$srcdir/0013-lapis-single-video-ctl-flush.patch"
+  patch -Np1 -i "$srcdir/0014-lapis-tdm-tx-iv-sense.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
