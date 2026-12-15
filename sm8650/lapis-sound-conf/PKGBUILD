@@ -4,7 +4,8 @@ pkgrel=10
 pkgdesc='Microphone routing, WirePlumber profile, and audio topology for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT')
-depends=('alsa-ucm-conf-sm8650>=1.0-6' 'linux-lapis>=7.4rc6-26' 'alsa-utils' 'wireplumber')
+depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber')
+conflicts=('linux-lapis<7.4rc6-26' 'alsa-ucm-conf-sm8650<1.0-6')
 source=('lapis-audio.conf' 'lapis-hifi.lua' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin')
 sha256sums=('b06ce60a6a6271a8b9f09c28dda70230268329f272bde5e5b864110b20f0f1c9' 'b96f84c7276f46080058272d4cbe1b1ac3a61b022eafe088af08c633bba4d7de' '279f80402d0aaac51c56da7ba37a3ff4a9cc282c4d7c1fb41a499fc4f0ac9d83' 'c2a6f7b94c4469f4c1b5724d2f0815d99e859f9ec5a125148bb909428e43d682')
 
