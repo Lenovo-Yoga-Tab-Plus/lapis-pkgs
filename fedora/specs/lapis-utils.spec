@@ -28,6 +28,7 @@ Requires:       gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-bad-free
 Requires:       gstreamer1-plugin-gtk4
 Requires:       wireplumber
+Requires:       alsa-ucm-conf-sm8650 >= 1.0-6
 Requires:       ladspa-swh-plugins
 Requires:       pipewire
 Requires:       pipewire-utils

@@ -327,8 +327,7 @@ PROFILES = {
 ORDER = ["dynamic", "movie", "music", "game", "voice", "spatial"]
 
 # DAX stores volmax-boost in 1/16 dB units. The loudest profile uses 128
-# units (8 dB). The -9 dBFS clip guard retains 3 dB for the +6 dB speaker
-# stream gain, so the corrected DAX scale does not raise the hardware ceiling.
+# units (8 dB). The fallback graph keeps its conservative -9 dBFS ceiling.
 SPEAKER_VOLMAX_UNITS = 128.0
 SPEAKER_VOLMAX_MAX_DB = 8.0
 SPEAKER_LIMIT_RELEASE = 0.15
@@ -668,8 +667,7 @@ def chain_targets(state):
     lvl_mode = effective_leveler(state) if enabled else "off"
     lvl = LEVELER_TUNING[lvl_mode]
     makeup_scale = 1.0 if ep == "speaker" else 0.7
-    # Speakers clip above -9 dB even with the effect mixed out: the +6 dB
-    # ADSP stream gain and woofer protection high-pass stay on the dry path.
+    # Keep speaker protection active on the dry path.
     guard = ep == "speaker"
     return {
         "hp": tune["highpass"] if enabled or guard else 20.0,
@@ -817,6 +815,10 @@ def stock_control_params(state):
     sur_ov = state.get("surround_level")
     is_spk = ep == "speaker"
     hp_freq = 85.0 if is_spk else 20.0
+    # Apply fixed makeup before the peak limiter only on the calibrated
+    # speaker path. Explicit leveling already adds gain inside DAP.
+    boost = (is_spk and state.get("enabled", True) and state.get("volmax_on", True)
+             and lvl_ov in (None, "off"))
     params = {
         "dap:Enabled": 1.0 if state.get("enabled", True) else 0.0,
         "dap:Endpoint": float(STOCK_ENDPOINT_ID.get(ep, 0)),
@@ -834,7 +836,7 @@ def stock_control_params(state):
         "hp1R:Freq": hp_freq,
         "hp2L:Freq": hp_freq,
         "hp2R:Freq": hp_freq,
-        "lim:Input gain (dB)": 0.0,
+        "lim:Input gain (dB)": 2.0 if boost else 0.0,
         "lim:Limit (dB)": -1.0 if is_spk else -0.5,
         "lim:Release time (s)": 0.10 if is_spk else 0.05,
     }
@@ -1691,7 +1693,15 @@ def status_dict(state):
             spec = PROFILES[state["profile"]][state["endpoint"]]
             info["bass"] = ENDPOINTS[state["endpoint"]]["bass_db"] if (state["enabled"] and spec["bass"]) else 0.0
             info["vbass"] = read_param(node, "dap:Virtual Bass")
-            info["volmax"] = (spec["volmax"] / 16.0) if (state["enabled"] and state.get("volmax_on", True)) else 0.0
+            # The plugin maps XML boosts to fixed makeup at zero leveling.
+            info["volmax"] = 0.0
+            if state["enabled"] and state.get("volmax_on", True):
+                if info["leveler_effective"] != "off":
+                    info["volmax"] = min(4.0, spec["volmax"] / 16.0)
+                elif state["endpoint"] == "speaker":
+                    units = 32 if state["profile"] == "spatial" else spec["volmax"]
+                    makeup = min(3.5, 1.5 + units / 64.0)
+                    info["volmax"] = makeup + (read_param(node, "lim:Input gain (dB)") or 0.0)
         else:
             info["mix"] = read_param(node, "mixL:Gain 1")
             info["bass"] = read_param(node, "bassL:Gain")

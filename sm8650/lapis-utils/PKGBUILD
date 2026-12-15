@@ -29,7 +29,7 @@ depends=(
 # qbootctl -s moves the active flag without the partition type GUIDs and leaves
 # this tablet stuck in fastboot. lapis-slot marks the slot itself, so an
 # upgrade takes qbootctl off the system.
-conflicts=('qbootctl')
+conflicts=('qbootctl' 'alsa-ucm-conf-sm8650<1.0-6')
 replaces=('qbootctl')
 options=('!strip')
 install=lapis-utils.install
