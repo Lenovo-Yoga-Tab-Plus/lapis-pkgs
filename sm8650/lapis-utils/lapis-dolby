@@ -11,9 +11,8 @@ volume leveling as a live-controllable PipeWire filter-chain.
 Units. bass-enhancer-boost, volmax-boost, audio-optimizer gains, IEQ targets
 and the graphic EQ are 1/16 dB (GEQ_UNITS_PER_DB = 16, clamp +/-160).
 
-The speaker 4th-order high-pass (85 Hz) and -9 dB lookahead limiter ceiling
-protect the six Awinic amplifiers from the +6 dB ADSP stream gain even while
-the effect is bypassed, so both remain active on the speaker dry path.
+The speaker high-pass and lookahead limiter stay active during bypass.
+The stock filter uses a -1 dBFS ceiling with the unity-gain speaker UCM.
 
 One smart filter follows the default sink (speakers, headphones, Bluetooth
 or HDMI). Every toggle, profile, preset, tone, IEQ, Virtual Bass, Dialogue,
@@ -49,13 +48,15 @@ STOCK_LADSPA_PATHS = (
 )
 
 STOCK_ENDPOINT_ID = {"speaker": 0, "headphone": 1, "other": 2}
+# Matches lapis-swdap-ladspa.c profile slots: 0=Dynamic(0), 1=Movie(1), 2=Music(2),
+# 3=Game(8), 4=Voice(3), 5=SpatialAudio(4).
 STOCK_PROFILE_ID = {
     "dynamic": 0,
     "movie": 1,
     "music": 2,
-    "game": 8,
-    "voice": 3,
-    "spatial": 4,
+    "game": 3,
+    "voice": 4,
+    "spatial": 5,
 }
 STOCK_IEQ_ID = {"off": 0, "detailed": 1, "balanced": 2, "warm": 3}
 STOCK_LEVELER_AMOUNT = {"off": 0, "low": 3, "medium": 6, "high": 9}
@@ -815,6 +816,7 @@ def stock_control_params(state):
     dlg_ov = state.get("dialog_level")
     sur_ov = state.get("surround_level")
     is_spk = ep == "speaker"
+    hp_freq = 85.0 if is_spk else 20.0
     params = {
         "dap:Enabled": 1.0 if state.get("enabled", True) else 0.0,
         "dap:Endpoint": float(STOCK_ENDPOINT_ID.get(ep, 0)),
@@ -825,14 +827,15 @@ def stock_control_params(state):
         "dap:Surround Boost": -1.0 if sur_ov is None else float(sur_ov),
         "dap:Volume Leveler": -1.0 if lvl_ov is None else float(STOCK_LEVELER_AMOUNT.get(lvl_ov, 0)),
         "dap:Volume Max": 1.0 if state.get("volmax_on", True) else 0.0,
-        # Match the +6 dB ADSP stream gain while DAP is active. On bypass,
-        # restore that 6 dB before the -9 dBFS limiter to recover clean-path
-        # loudness while retaining 3 dB of headroom after the stream gain.
-        "dap:Output Gain (dB)": -6.0 if is_spk and state.get("enabled", True) else 0.0,
+        # The speaker UCM uses unity gain. Keep the high-pass and peak
+        # limiter in circuit even when the user bypasses Dolby.
+        "dap:Output Gain (dB)": 0.0,
+        "hp1L:Freq": hp_freq,
+        "hp1R:Freq": hp_freq,
+        "hp2L:Freq": hp_freq,
+        "hp2R:Freq": hp_freq,
         "lim:Input gain (dB)": 0.0,
-        # The +6 dB speaker stream gain follows this filter. A -9 dBFS
-        # ceiling leaves 3 dB of true-peak headroom after that gain.
-        "lim:Limit (dB)": -9.0 if is_spk else -0.5,
+        "lim:Limit (dB)": -1.0 if is_spk else -0.5,
         "lim:Release time (s)": 0.10 if is_spk else 0.05,
     }
     return params
@@ -893,6 +896,22 @@ wireplumber.components = [
             }}
           }}
           {{
+            type = builtin name = hp1L label = bq_highpass
+            control = {{ "Freq" = {ctrl["hp1L:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp1R label = bq_highpass
+            control = {{ "Freq" = {ctrl["hp1R:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp2L label = bq_highpass
+            control = {{ "Freq" = {ctrl["hp2L:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
+            type = builtin name = hp2R label = bq_highpass
+            control = {{ "Freq" = {ctrl["hp2R:Freq"]:.2f} "Q" = 0.7071 "Gain" = 0.0 }}
+          }}
+          {{
             type = ladspa
             name = lim
             plugin = fast_lookahead_limiter_1913
@@ -905,8 +924,12 @@ wireplumber.components = [
           }}
         ]
         links = [
-          {{ output = "dap:Output L" input = "lim:Input 1" }}
-          {{ output = "dap:Output R" input = "lim:Input 2" }}
+          {{ output = "dap:Output L" input = "hp1L:In" }}
+          {{ output = "dap:Output R" input = "hp1R:In" }}
+          {{ output = "hp1L:Out" input = "hp2L:In" }}
+          {{ output = "hp1R:Out" input = "hp2R:In" }}
+          {{ output = "hp2L:Out" input = "lim:Input 1" }}
+          {{ output = "hp2R:Out" input = "lim:Input 2" }}
         ]
         inputs = [ "dap:Input L" "dap:Input R" ]
         outputs = [ "lim:Output 1" "lim:Output 2" ]
@@ -1449,6 +1472,8 @@ def has_controls(node):
             "dap:Virtual Bass",
             "dap:GEQ 01",
             "dap:GEQ 20",
+            "hp1L:Freq",
+            "hp2R:Freq",
             "lim:Limit (dB)",
         )
         return all(port in out for port in required)
@@ -1650,7 +1675,7 @@ def status_dict(state):
         "surround_level": state["surround_level"],
         "surround_effective": effective_surround_units(state),
         "leveler": state["leveler"],
-        "leveler_effective": effective_leveler(state),
+        "leveler_effective": (state.get("leveler") or "off") if stock else effective_leveler(state),
         "volmax_on": bool(state.get("volmax_on", True)),
         "node": node,
         "default": default_sink_name(),

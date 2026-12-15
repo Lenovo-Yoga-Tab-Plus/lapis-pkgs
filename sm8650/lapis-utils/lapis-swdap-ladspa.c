@@ -1166,6 +1166,7 @@ typedef struct {
     /* Smooth click-free bypass crossfade & output gain */
     float mix;
     float gain_lin;
+    float wet_makeup_lin;
 
     /* Cached integer control state to avoid redundant dap_cpdp_*_set() calls */
     int last_endpoint;
@@ -1205,8 +1206,12 @@ static void apply_endpoint_tuning(SwdapInst *inst, int ep_idx) {
     if (a->regulator_enable_set) a->regulator_enable_set(st, t->reg_enable);
     if (a->regulator_tuning_set)
         a->regulator_tuning_set(st, DAP_NBANDS, DAP_BAND_FREQS, t->reg_low, t->reg_high, t->reg_iso);
+    /* Stock speaker-distortion mode in regulator crushes 500-1688 Hz to -24..-35 dBFS
+     * when pregain isn't tied to Android's PregainSynchronizer and excites strong
+     * 64-band QMF aliasing (+/-750 Hz, -45 dB at 1 kHz). Keep regulator & sibilance
+     * suppression active, but disable speaker-distortion overdrive modulation. */
     if (a->regulator_speaker_distortion_enable_set)
-        a->regulator_speaker_distortion_enable_set(st, t->reg_spk_dist_enable);
+        a->regulator_speaker_distortion_enable_set(st, 0);
     if (a->regulator_sibilance_suppress_enable_set)
         a->regulator_sibilance_suppress_enable_set(st, t->reg_sib_enable);
     if (a->regulator_sibilance_suppress_amounts_set) {
@@ -1339,20 +1344,39 @@ static void apply_profile_and_overrides(
     if (a->ieq_amount_set) a->ieq_amount_set(st, pep->ieq_amount ? pep->ieq_amount : 6);
     if (a->ieq_bands_set) a->ieq_bands_set(st, DAP_NBANDS, DAP_BAND_FREQS, g_xml.ieq[ieq_id]);
 
-    /* Volume leveler & Volmax */
+    /* Volume leveler & Volmax:
+     * In stock dax-default.xml all 6 speaker profiles set volume-leveler-amount=0
+     * with volume-leveler-enable=true purely to drive volmax-boost under Android's
+     * volume-linked PregainSynchronizer. Without PregainSynchronizer, enabling
+     * volume_leveler at amount=0 injects +6 dB upward AGC noise-floor boost PLUS
+     * +2..+8 dB volmax (+14 dB hiss amplification in Movie/Game!).
+     * Only enable DAP's volume_leveler when the user explicitly requests leveling
+     * (leveler_ov > 0); otherwise disable it and apply clean, bounded wet makeup
+     * (+2.0..+3.5 dB on speaker when Volume Max is ON) that keeps noise floor <= 0 dB. */
+    int lvl_amt = 0;
     if (leveler_ov < 0) {
-        if (a->volume_leveler_enable_set) a->volume_leveler_enable_set(st, pep->volume_leveler_enable);
-        if (a->volume_leveler_amount_set) a->volume_leveler_amount_set(st, pep->volume_leveler_amount);
-    } else if (leveler_ov == 0) {
-        if (a->volume_leveler_enable_set) a->volume_leveler_enable_set(st, 0);
-        if (a->volume_leveler_amount_set) a->volume_leveler_amount_set(st, 0);
+        lvl_amt = pep->volume_leveler_amount;
     } else {
-        if (a->volume_leveler_enable_set) a->volume_leveler_enable_set(st, 1);
-        if (a->volume_leveler_amount_set) a->volume_leveler_amount_set(st, clamp_int(leveler_ov, 0, 10));
+        lvl_amt = clamp_int(leveler_ov, 0, 10);
     }
+    int lvl_en = (lvl_amt > 0) ? 1 : 0;
+    if (a->volume_leveler_enable_set) a->volume_leveler_enable_set(st, lvl_en);
+    if (a->volume_leveler_amount_set) a->volume_leveler_amount_set(st, lvl_amt);
     if (a->volume_leveler_in_target_set) a->volume_leveler_in_target_set(st, pep->volume_leveler_in_target);
     if (a->volume_leveler_out_target_set) a->volume_leveler_out_target_set(st, pep->volume_leveler_out_target);
-    if (a->volmax_boost_set) a->volmax_boost_set(st, volmax_on ? pep->volmax_boost : 0);
+    if (a->volmax_boost_set) {
+        /* When leveler is explicitly ON, cap volmax at +4 dB (64) to avoid noise blast */
+        int32_t vmx = (volmax_on && lvl_en) ? clamp_int(pep->volmax_boost, 0, 64) : 0;
+        a->volmax_boost_set(st, vmx);
+    }
+    if (!lvl_en && volmax_on && ep_idx == 0) {
+        float vmx_db = (float)pep->volmax_boost / 16.0f; /* 2..8 dB */
+        float makeup_db = 1.5f + vmx_db * 0.25f;         /* +2.0 dB (Voice/Spatial) .. +3.5 dB (Movie/Game) */
+        if (makeup_db > 3.5f) makeup_db = 3.5f;
+        inst->wet_makeup_lin = powf(10.0f, makeup_db / 20.0f);
+    } else {
+        inst->wet_makeup_lin = 1.0f;
+    }
     if (a->peak_limiter_peak_set) a->peak_limiter_peak_set(st, pep->peak_value);
     if (a->calibration_boost_set) a->calibration_boost_set(st, pep->calibration_boost);
     if (a->graphic_equalizer_enable_set) a->graphic_equalizer_enable_set(st, 1);
@@ -1411,7 +1435,8 @@ static LADSPA_Handle swdap_instantiate(const LADSPA_Descriptor *desc, unsigned l
     inst->last_leveler = -1;
     inst->last_volmax = 1;
     inst->mix = 1.0f;
-    inst->gain_lin = 0.5f; /* -6 dB default until port read */
+    inst->gain_lin = 1.0f; /* 0 dB default until port read */
+    inst->wet_makeup_lin = 1.0f;
     /* Pre-warm default speaker Dynamic tuning off the RT audio thread so the
      * first audio quantum starts with zero xruns. */
     apply_endpoint_tuning(inst, 0);
@@ -1515,7 +1540,7 @@ static void swdap_run(LADSPA_Handle h, unsigned long nframes) {
     sync_controls(inst);
 
     float target_mix = (inst->ports[PORT_ENABLED] && *inst->ports[PORT_ENABLED] < 0.5f) ? 0.0f : 1.0f;
-    float out_db = inst->ports[PORT_OUT_GAIN_DB] ? *inst->ports[PORT_OUT_GAIN_DB] : -6.0f;
+    float out_db = inst->ports[PORT_OUT_GAIN_DB] ? *inst->ports[PORT_OUT_GAIN_DB] : 0.0f;
     if (out_db < -24.0f) out_db = -24.0f;
     if (out_db > 6.0f) out_db = 6.0f;
     float target_gain = powf(10.0f, out_db / 20.0f);
@@ -1527,8 +1552,8 @@ static void swdap_run(LADSPA_Handle h, unsigned long nframes) {
 
     for (unsigned long i = 0; i < nframes; i++) {
         unsigned pos = inst->fill;
-        float wl = inst->out_l[pos];
-        float wr = inst->out_r[pos];
+        float wl = inst->out_l[pos] * inst->wet_makeup_lin;
+        float wr = inst->out_r[pos] * inst->wet_makeup_lin;
         float dl = inst->dry_l[pos];
         float dr = inst->dry_r[pos];
 
