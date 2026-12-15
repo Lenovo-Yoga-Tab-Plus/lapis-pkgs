@@ -1677,7 +1677,7 @@ def status_dict(state):
         "surround_level": state["surround_level"],
         "surround_effective": effective_surround_units(state),
         "leveler": state["leveler"],
-        "leveler_effective": (state.get("leveler") or "off") if stock else effective_leveler(state),
+        "leveler_effective": (state.get("leveler") or "auto") if stock else effective_leveler(state),
         "volmax_on": bool(state.get("volmax_on", True)),
         "node": node,
         "default": default_sink_name(),
@@ -1693,15 +1693,11 @@ def status_dict(state):
             spec = PROFILES[state["profile"]][state["endpoint"]]
             info["bass"] = ENDPOINTS[state["endpoint"]]["bass_db"] if (state["enabled"] and spec["bass"]) else 0.0
             info["vbass"] = read_param(node, "dap:Virtual Bass")
-            # The plugin maps XML boosts to fixed makeup at zero leveling.
+            # Stock plugin behavior: full XML volmax-boost inside DAP whenever
+            # the leveler is not explicitly off (auto = stock amount 0).
             info["volmax"] = 0.0
-            if state["enabled"] and state.get("volmax_on", True):
-                if info["leveler_effective"] != "off":
-                    info["volmax"] = min(4.0, spec["volmax"] / 16.0)
-                elif state["endpoint"] == "speaker":
-                    units = 32 if state["profile"] == "spatial" else spec["volmax"]
-                    makeup = min(3.5, 1.5 + units / 64.0)
-                    info["volmax"] = makeup + (read_param(node, "lim:Input gain (dB)") or 0.0)
+            if state["enabled"] and state.get("volmax_on", True) and state.get("leveler") != "off":
+                info["volmax"] = spec["volmax"] / 16.0
         else:
             info["mix"] = read_param(node, "mixL:Gain 1")
             info["bass"] = read_param(node, "bassL:Gain")

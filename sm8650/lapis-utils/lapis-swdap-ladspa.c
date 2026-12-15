@@ -1344,39 +1344,35 @@ static void apply_profile_and_overrides(
     if (a->ieq_amount_set) a->ieq_amount_set(st, pep->ieq_amount ? pep->ieq_amount : 6);
     if (a->ieq_bands_set) a->ieq_bands_set(st, DAP_NBANDS, DAP_BAND_FREQS, g_xml.ieq[ieq_id]);
 
-    /* Volume leveler & Volmax:
-     * In stock dax-default.xml all 6 speaker profiles set volume-leveler-amount=0
-     * with volume-leveler-enable=true purely to drive volmax-boost under Android's
-     * volume-linked PregainSynchronizer. Without PregainSynchronizer, enabling
-     * volume_leveler at amount=0 injects +6 dB upward AGC noise-floor boost PLUS
-     * +2..+8 dB volmax (+14 dB hiss amplification in Movie/Game!).
-     * Only enable DAP's volume_leveler when the user explicitly requests leveling
-     * (leveler_ov > 0); otherwise disable it and apply clean, bounded wet makeup
-     * (+2.0..+3.5 dB on speaker when Volume Max is ON) that keeps noise floor <= 0 dB. */
+    /* Volume leveler & Volmax: replicate stock dax-default.xml behavior.
+     * Every stock speaker profile enables the volume leveler (amount 0)
+     * and applies its full volmax-boost (+2..+8 dB by profile). At max
+     * system volume Android's PregainSynchronizer yields pregain=postgain=0
+     * (pregain_dB = 20*log10(volume_ratio), clamped to <= 0), which is also
+     * our operating point: PipeWire feeds this filter at full level and the
+     * user volume is applied downstream at the ALSA sink. The previous
+     * bounded wet-makeup substitute (+2.0..+3.5 dB, leveler disabled) erased
+     * most of the per-profile volmax differences (+8 dB Movie/Game vs
+     * +2 dB Voice/Spatial), making profile switching nearly inaudible.
+     * Only an explicit leveler=off override disables leveler+volmax. */
     int lvl_amt = 0;
-    if (leveler_ov < 0) {
-        lvl_amt = pep->volume_leveler_amount;
-    } else {
+    int lvl_en = 1;
+    if (leveler_ov == 0) {
+        lvl_en = 0;
+    } else if (leveler_ov > 0) {
         lvl_amt = clamp_int(leveler_ov, 0, 10);
+    } else {
+        lvl_amt = pep->volume_leveler_amount;
     }
-    int lvl_en = (lvl_amt > 0) ? 1 : 0;
     if (a->volume_leveler_enable_set) a->volume_leveler_enable_set(st, lvl_en);
     if (a->volume_leveler_amount_set) a->volume_leveler_amount_set(st, lvl_amt);
     if (a->volume_leveler_in_target_set) a->volume_leveler_in_target_set(st, pep->volume_leveler_in_target);
     if (a->volume_leveler_out_target_set) a->volume_leveler_out_target_set(st, pep->volume_leveler_out_target);
     if (a->volmax_boost_set) {
-        /* When leveler is explicitly ON, cap volmax at +4 dB (64) to avoid noise blast */
-        int32_t vmx = (volmax_on && lvl_en) ? clamp_int(pep->volmax_boost, 0, 64) : 0;
+        int32_t vmx = (volmax_on && lvl_en) ? pep->volmax_boost : 0;
         a->volmax_boost_set(st, vmx);
     }
-    if (!lvl_en && volmax_on && ep_idx == 0) {
-        float vmx_db = (float)pep->volmax_boost / 16.0f; /* 2..8 dB */
-        float makeup_db = 1.5f + vmx_db * 0.25f;         /* +2.0 dB (Voice/Spatial) .. +3.5 dB (Movie/Game) */
-        if (makeup_db > 3.5f) makeup_db = 3.5f;
-        inst->wet_makeup_lin = powf(10.0f, makeup_db / 20.0f);
-    } else {
-        inst->wet_makeup_lin = 1.0f;
-    }
+    inst->wet_makeup_lin = 1.0f;
     if (a->peak_limiter_peak_set) a->peak_limiter_peak_set(st, pep->peak_value);
     if (a->calibration_boost_set) a->calibration_boost_set(st, pep->calibration_boost);
     if (a->graphic_equalizer_enable_set) a->graphic_equalizer_enable_set(st, 1);
