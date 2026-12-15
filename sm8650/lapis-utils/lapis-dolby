@@ -325,11 +325,11 @@ PROFILES = {
 }
 ORDER = ["dynamic", "movie", "music", "game", "voice", "spatial"]
 
-# Device tuning from dax-default.xml plus local speaker clip guard.
-# With 2-band RMS dynamics ahead of the lookahead limiter, Movie and Game can
-# safely carry up to +4.0 dB of volmax headroom without crackling.
+# DAX stores volmax-boost in 1/16 dB units. The loudest profile uses 128
+# units (8 dB). The -9 dBFS clip guard retains 3 dB for the +6 dB speaker
+# stream gain, so the corrected DAX scale does not raise the hardware ceiling.
 SPEAKER_VOLMAX_UNITS = 128.0
-SPEAKER_VOLMAX_MAX_DB = 4.0
+SPEAKER_VOLMAX_MAX_DB = 8.0
 SPEAKER_LIMIT_RELEASE = 0.15
 ENDPOINTS = {
     "speaker": {
