@@ -53,9 +53,9 @@ STOCK_PROFILE_ID = {
     "dynamic": 0,
     "movie": 1,
     "music": 2,
-    "game": 3,
-    "voice": 4,
-    "spatial": 5,
+    "game": 8,
+    "voice": 3,
+    "spatial": 4,
 }
 STOCK_IEQ_ID = {"off": 0, "detailed": 1, "balanced": 2, "warm": 3}
 STOCK_LEVELER_AMOUNT = {"off": 0, "low": 3, "medium": 6, "high": 9}
