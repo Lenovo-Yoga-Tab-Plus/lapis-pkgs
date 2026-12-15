@@ -825,8 +825,10 @@ def stock_control_params(state):
         "dap:Surround Boost": -1.0 if sur_ov is None else float(sur_ov),
         "dap:Volume Leveler": -1.0 if lvl_ov is None else float(STOCK_LEVELER_AMOUNT.get(lvl_ov, 0)),
         "dap:Volume Max": 1.0 if state.get("volmax_on", True) else 0.0,
-        # Match the +6 dB speaker ADSP stream gain so stock 0 dBFS output never clips.
-        "dap:Output Gain (dB)": -6.0 if is_spk else 0.0,
+        # Match the +6 dB ADSP stream gain while DAP is active. On bypass,
+        # restore that 6 dB before the -9 dBFS limiter to recover clean-path
+        # loudness while retaining 3 dB of headroom after the stream gain.
+        "dap:Output Gain (dB)": -6.0 if is_spk and state.get("enabled", True) else 0.0,
         "lim:Input gain (dB)": 0.0,
         # The +6 dB speaker stream gain follows this filter. A -9 dBFS
         # ceiling leaves 3 dB of true-peak headroom after that gain.
