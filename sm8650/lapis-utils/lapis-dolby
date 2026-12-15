@@ -828,7 +828,9 @@ def stock_control_params(state):
         # Match the +6 dB speaker ADSP stream gain so stock 0 dBFS output never clips.
         "dap:Output Gain (dB)": -6.0 if is_spk else 0.0,
         "lim:Input gain (dB)": 0.0,
-        "lim:Limit (dB)": -6.0 if is_spk else -0.5,
+        # The +6 dB speaker stream gain follows this filter. A -9 dBFS
+        # ceiling leaves 3 dB of true-peak headroom after that gain.
+        "lim:Limit (dB)": -9.0 if is_spk else -0.5,
         "lim:Release time (s)": 0.10 if is_spk else 0.05,
     }
     return params
