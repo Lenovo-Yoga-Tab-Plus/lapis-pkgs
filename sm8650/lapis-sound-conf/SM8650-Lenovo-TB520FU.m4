@@ -69,9 +69,9 @@ DEVICE_SG_ADD(audioreach/subgraph-device-display-port-playback.m4, `DISPLAY_PORT
 	0, 0, 0, DATA_FORMAT_FIXED_POINT,
 	0x00004010, 0x00004010, 0x000060B0, `DISPLAY_PORT_RX_0')
 
-dnl TB520FU six-amplifier playback on legacy Secondary TDM. The endpoint exposes
-dnl all eight slots on data lane 1; the amplifiers consume their six wired slots.
-DEVICE_AUDIO_IF_SG_ADD(`audioreach/subgraph-device-tdm-playback-tb520fu.m4',
+dnl TB520FU six-amplifier playback on legacy Secondary TDM with stock Awinic
+dnl ADSP SKT/AFE (SG 0xB0000002) crossover and SmartPA protection.
+DEVICE_AUDIO_IF_SG_ADD(`audioreach/subgraph-device-tdm-playback-tb520fu-awinic.m4',
 	`Secondary TDM0', SECONDARY_TDM_RX_0,
 	`S32_LE', 48000, 48000, 8, 8,
 	LPAIF_INTF_TYPE_LPAIF, I2S_INTF_TYPE_SECONDARY, 0, DATA_FORMAT_FIXED_POINT,
