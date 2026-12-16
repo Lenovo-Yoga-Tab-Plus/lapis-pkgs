@@ -24,7 +24,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
@@ -1202,20 +1201,8 @@ static gboolean on_signal(gpointer user_data) {
     return G_SOURCE_REMOVE;
 }
 
-/* Binder copies the caller's nice value onto the handler thread.
- * RLIMIT_NICE of 0 cannot name any legal nice, so the kernel logs
- * "RLIMIT_NICE not set" on every transaction. 40 is Android's value
- * and allows the full -20..19 range. */
-static void allow_binder_nice(void) {
-    struct rlimit lim = { .rlim_cur = 40, .rlim_max = 40 };
-    if (setrlimit(RLIMIT_NICE, &lim) != 0 && errno != EPERM)
-        fprintf(stderr, "waydroid-sensord: RLIMIT_NICE: %s\n", strerror(errno));
-}
-
 int main(int argc, char **argv) {
     const char *binder_dev = (argc >= 2 && argv[1][0]) ? argv[1] : "/dev/anbox-hwbinder";
-
-    allow_binder_nice();
 
     SensorDaemon d;
     memset(&d, 0, sizeof(d));

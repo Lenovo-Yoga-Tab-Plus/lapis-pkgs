@@ -1,6 +1,6 @@
 pkgname=lapis-sensor-proxy
 pkgver=3.9
-pkgrel=7
+pkgrel=6
 pkgdesc='iio-sensor-proxy daemon for the TB520FU sensor core, starting sensors claimed during startup'
 arch=('aarch64')
 url='https://gitlab.freedesktop.org/hadess/iio-sensor-proxy'
@@ -19,7 +19,7 @@ sha256sums=('af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4'
             'SKIP'
             'SKIP'
             '4f177c0c1c9520e7f4e814537181d8ee27460e1bad757cb843269a8401ecafc3'
-            '96a04363148a0f6922f55f46754cd751609fa11499102c52dacd7ee25f30b474')
+            '105b734bba384c53411378666d65a18fc9d01578ba3c9a218aecc133a603b0d2')
 
 prepare() {
   cd "iio-sensor-proxy-${pkgver}"
