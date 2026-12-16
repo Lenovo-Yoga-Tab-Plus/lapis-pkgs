@@ -1,0 +1,139 @@
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -89,6 +89,8 @@
+ 	struct icc_path		*icc_path_apps;
+ 
+ 	enum usb_role		current_role;
++	enum usb_role		requested_role;
++	struct work_struct	role_work;
+ 	bool			ignore_pipe_clk;
+ 	bool			dp_active;
+ 	bool			dp_only;
+@@ -648,51 +650,51 @@
+ 	return 0;
+ }
+ 
++/* Caller holds a runtime PM reference. Read the latest request under the
++ * same lock used for the mux so a delayed switch cannot undo a newer one.
++ */
++static void dwc3_qcom_apply_role(struct dwc3_qcom *qcom)
++{
++	enum usb_role role;
++
++	guard(mutex)(&qcom->pipe_clk_lock);
++	role = READ_ONCE(qcom->requested_role);
++	if (role == qcom->current_role)
++		return;
++
++	dwc3_qcom_update_pipe_clk(qcom);
++	dwc3_qcom_vbus_override_enable(qcom, role == USB_ROLE_DEVICE);
++	qcom->current_role = role;
++}
++
++static void dwc3_qcom_role_work(struct work_struct *work)
++{
++	struct dwc3_qcom *qcom = container_of(work, struct dwc3_qcom, role_work);
++	int ret;
++
++	ret = pm_runtime_resume_and_get(qcom->dev);
++	if (ret < 0) {
++		dev_err_ratelimited(qcom->dev, "USB role resume failed: %d\n", ret);
++		return;
++	}
++
++	dwc3_qcom_apply_role(qcom);
++	pm_runtime_put_autosuspend(qcom->dev);
++}
++
+ static void dwc3_qcom_set_role_notifier(struct dwc3 *dwc, enum usb_role next_role)
+ {
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+-	int ret;
+-
+-	if (qcom->current_role == next_role)
++
++	/* A Type-C notification can itself be blocking runtime resume. */
++	WRITE_ONCE(qcom->requested_role, next_role);
++	if (pm_runtime_get_if_active(qcom->dev) <= 0) {
++		queue_work(system_freezable_wq, &qcom->role_work);
+ 		return;
+-
+-	/*
+-	 * A laptop sets the data role from the same connect that woke the
+-	 * controller. resume_and_get() while this device is RPM_RESUMING
+-	 * waits for the resume callback, and that callback waits for this
+-	 * role switch. put_sync() then waits for a suspend that cannot
+-	 * start. A charger has no data role, so it never enters here.
+-	 */
+-	if (!pm_runtime_active(qcom->dev) && !pm_runtime_suspended(qcom->dev)) {
+-		qcom->current_role = next_role;
+-		return;
+-	}
+-
+-	if (pm_runtime_suspended(qcom->dev)) {
+-		ret = pm_runtime_resume_and_get(qcom->dev);
+-		if (ret) {
+-			dev_dbg(qcom->dev, "Failed to resume device\n");
+-			return;
+-		}
+-	} else {
+-		ret = pm_runtime_get_if_active(qcom->dev);
+-		if (ret <= 0)
+-			return;
+-	}
+-
+-	mutex_lock(&qcom->pipe_clk_lock);
+-	dwc3_qcom_update_pipe_clk(qcom);
+-	mutex_unlock(&qcom->pipe_clk_lock);
+-
+-	if (qcom->current_role == USB_ROLE_DEVICE)
+-		dwc3_qcom_vbus_override_enable(qcom, false);
+-	else if (qcom->current_role != USB_ROLE_DEVICE)
+-		dwc3_qcom_vbus_override_enable(qcom, true);
+-
+-	qcom->current_role = next_role;
+-
+-	pm_runtime_mark_last_busy(qcom->dev);
+-	pm_runtime_put(qcom->dev);
++	}
++
++	dwc3_qcom_apply_role(qcom);
++	pm_runtime_put_autosuspend(qcom->dev);
+ }
+ 
+ static void dwc3_qcom_run_stop_notifier(struct dwc3 *dwc, bool is_on)
+@@ -732,6 +734,7 @@
+ 		return -ENOMEM;
+ 
+ 	qcom->dev = &pdev->dev;
++	INIT_WORK(&qcom->role_work, dwc3_qcom_role_work);
+ 
+ 	qcom->resets = devm_reset_control_array_get_optional_exclusive(dev);
+ 	if (IS_ERR(qcom->resets)) {
+@@ -807,6 +810,7 @@
+ 			qcom->current_role = USB_ROLE_DEVICE;
+ 	}
+ 
++	qcom->requested_role = qcom->current_role;
+ 	mutex_init(&qcom->pipe_clk_lock);
+ 	qcom->dwc.glue_ops = &dwc3_qcom_glue_ops;
+ 
+@@ -839,8 +843,10 @@
+ interconnect_exit:
+ 	dwc3_qcom_interconnect_exit(qcom);
+ remove_core:
++	disable_work_sync(&qcom->role_work);
+ 	dwc3_core_remove(&qcom->dwc);
+ clk_disable:
++	cancel_work_sync(&qcom->role_work);
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 
+ 	return ret;
+@@ -851,6 +857,7 @@
+ 	struct dwc3 *dwc = platform_get_drvdata(pdev);
+ 	struct dwc3_qcom *qcom = to_dwc3_qcom(dwc);
+ 
++	disable_work_sync(&qcom->role_work);
+ 	if (qcom->mux)
+ 		typec_mux_unregister(qcom->mux);
+ 

@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=29
+pkgrel=30
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -37,6 +37,7 @@ source=(
   '0014-lapis-tdm-tx-iv-sense.patch'
   '0015-dwc3-qcom-host-connect-resume.patch'
   '0016-quiet-expected-device-conditions.patch'
+  '0017-dwc3-replay-role.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -56,6 +57,7 @@ sha256sums=(
   'adbfa530e32f639e6948c0028f236f97204f95cd3ee66b090d661e0fc078705e'
   '2aa17e90d699361559ec4fb9b8b0fdd8c73fa9f4286ee0b63920b45db579b18e'
   'f4e8393637ca4f69209077a870d6196bb2f2d875d5561f3bf98fcfcecf18b726'
+  '02f705373cb2b97ebf17dade3731965b700b978541969e8cd678957be91adad8'
 )
 
 prepare() {
@@ -76,6 +78,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0014-lapis-tdm-tx-iv-sense.patch"
   patch -Np1 -i "$srcdir/0015-dwc3-qcom-host-connect-resume.patch"
   patch -Np1 -i "$srcdir/0016-quiet-expected-device-conditions.patch"
+  patch -Np1 -i "$srcdir/0017-dwc3-replay-role.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
