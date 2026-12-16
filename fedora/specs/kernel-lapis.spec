@@ -1,4 +1,4 @@
-%global lapis_rel 34
+%global lapis_rel 35
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -97,6 +97,7 @@ patch -Np1 -i %{lapis_sourcedir}/0017-dwc3-replay-role.patch
 patch -Np1 -i %{lapis_sourcedir}/0018-dwc3-lapis-runtime-pm.patch
 patch -Np1 -i %{lapis_sourcedir}/0019-q6apm-calibration-errors.patch
 patch -Np1 -i %{lapis_sourcedir}/0020-nt36532e-finger-axes.patch
+patch -Np1 -i %{lapis_sourcedir}/0021-nt36532e-restore-edge-settings.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
