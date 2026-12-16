@@ -34,7 +34,7 @@ done
 rpm --dbpath "$GNUPGHOME/rpmdb" --import config/lapis.asc
 for file in "${rpms[@]}"; do
     rpmsign --define "_openpgp_sign_id $key" --define "_gpg_name $key" --addsign "$file"
-    rpmkeys --dbpath "$GNUPGHOME/rpmdb" --checksig "$file"
+    rpmkeys --dbpath "$GNUPGHOME/rpmdb" --define "_pkgverify_level signature" --checksig "$file"
 done
 # Signing changes the RPM hashes, so metadata must be regenerated afterwards.
 bash scripts/compose-fedora-repo.sh
