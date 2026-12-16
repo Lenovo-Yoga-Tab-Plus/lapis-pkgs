@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=32
+pkgrel=33
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -40,6 +40,7 @@ source=(
   '0017-dwc3-replay-role.patch'
   '0018-dwc3-lapis-runtime-pm.patch'
   '0019-q6apm-calibration-errors.patch'
+  '0020-nt36532e-finger-axes.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -62,6 +63,7 @@ sha256sums=(
   '02f705373cb2b97ebf17dade3731965b700b978541969e8cd678957be91adad8'
   '0b2af9c0e43288aa32be417f7b0833bf53b2b4df516c43573d55893ea263ed10'
   'bcd7f22c8851eeb093e8e7d0292689a563e2acbc5230c697214e2c2e707611ed'
+  '508f87e91eee024979b1f7884ee03bc62ef2f4f885b4e97503652fd862d91242'
 )
 
 prepare() {
@@ -85,6 +87,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0017-dwc3-replay-role.patch"
   patch -Np1 -i "$srcdir/0018-dwc3-lapis-runtime-pm.patch"
   patch -Np1 -i "$srcdir/0019-q6apm-calibration-errors.patch"
+  patch -Np1 -i "$srcdir/0020-nt36532e-finger-axes.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
