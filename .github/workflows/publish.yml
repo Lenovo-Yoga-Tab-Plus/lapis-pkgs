@@ -72,6 +72,8 @@ jobs:
         run: docker build -t lapis-pkgs-builder .
 
       - name: Build local packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p repo/repo/.build-cache
           firmware_args=()
@@ -80,6 +82,7 @@ jobs:
           fi
           docker run --rm \
             -e LOCAL_BUILDER_ROOT=/work \
+            -e GITHUB_TOKEN \
             -v "$PWD/repo:/repo" \
             -v "$PWD/config:/config" \
             -v "$PWD/common:/work/common" \
@@ -159,6 +162,8 @@ jobs:
         run: docker build -f fedora/Dockerfile -t lapis-pkgs-fedora .
 
       - name: Build Fedora packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p repo/ultramarine repo/.fedora-cache
           firmware_args=()
@@ -166,6 +171,7 @@ jobs:
             firmware_args=(-e LAPIS_FIRMWARE_ROOT=/firmware -v "$PWD/firmware:/firmware:ro")
           fi
           docker run --rm \
+            -e GITHUB_TOKEN \
             -v "$PWD:/work" \
             "${firmware_args[@]}" \
             lapis-pkgs-fedora /usr/local/bin/build-fedora-packages.sh

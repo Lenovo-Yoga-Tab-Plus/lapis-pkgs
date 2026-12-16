@@ -16,6 +16,61 @@ REPO_DIR="$OUTPUT_ROOT/$REPO_SUBDIR"
 CACHE_DIR="$REPO_DIR/.build-cache"
 MAKEPKG_USER="${MAKEPKG_USER:-builder}"
 
+fetch_url() {
+    local url=$1 dest=$2
+    local attempt=1 max=6 delay=5
+    local -a auth=()
+    if [[ $url == https://github.com/* || $url == https://codeload.github.com/* ]] && [[ -n ${GITHUB_TOKEN:-} ]]; then
+        auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    while (( attempt <= max )); do
+        rm -f "$dest.partial"
+        if curl -fL --retry 0 "${auth[@]}" -o "$dest.partial" "$url" && [[ -s $dest.partial ]]; then
+            mv "$dest.partial" "$dest"
+            return 0
+        fi
+        echo "Download failed ($attempt/$max): $url" >&2
+        rm -f "$dest.partial"
+        if (( attempt == max )); then
+            return 1
+        fi
+        sleep "$delay"
+        delay=$((delay * 2))
+        attempt=$((attempt + 1))
+    done
+}
+
+prefetch_pkg_sources() {
+    local pkg_dir=$1
+    (
+        cd "$pkg_dir"
+        # shellcheck disable=SC1091
+        source ./PKGBUILD
+        local i url name
+        for i in "${!source[@]}"; do
+            url=${source[$i]}
+            name=
+            if [[ $url == *::* ]]; then
+                name=${url%%::*}
+                url=${url#*::}
+            fi
+            case $url in
+                http://*|https://*) ;;
+                *) continue ;;
+            esac
+            if [[ -z $name ]]; then
+                name=${url%%\?*}
+                name=${name##*/}
+            fi
+            if [[ -s $name ]]; then
+                continue
+            fi
+            echo "Fetching $url"
+            fetch_url "$url" "$pkg_dir/$name"
+        done
+    )
+}
+
 if [ -d "$LOCAL_BUILDER_ROOT/common" ] || [ -d "$LOCAL_BUILDER_ROOT/sm8650" ]; then
     BUILDER_ROOT="$LOCAL_BUILDER_ROOT"
 elif [ -d "$FALLBACK_BUILDER_ROOT/common" ] || [ -d "$FALLBACK_BUILDER_ROOT/sm8650" ]; then
@@ -211,6 +266,8 @@ for pkg in "${PKGS[@]}"; do
                 pacman -U --noconfirm --ask=4 "${local_dependency_archives[@]}"
             fi
         fi
+        prefetch_pkg_sources "$pkg_dir"
+        chown -R "$MAKEPKG_USER:$MAKEPKG_USER" "$pkg_dir"
         su "$MAKEPKG_USER" -c "cd '$pkg_dir' && rm -f ./*.pkg.tar.* ./*.src.tar.* && makepkg --nodeps --noconfirm --nocheck"
 
         shopt -s nullglob

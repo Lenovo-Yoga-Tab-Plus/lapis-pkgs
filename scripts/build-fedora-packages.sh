@@ -3,6 +3,30 @@
 # qbootctl is not built. Slot changes stay on fastboot set_active.
 set -euo pipefail
 
+fetch_url() {
+    local url=$1 dest=$2
+    local attempt=1 max=6 delay=5
+    local -a auth=()
+    if [[ $url == https://github.com/* || $url == https://codeload.github.com/* ]] && [[ -n ${GITHUB_TOKEN:-} ]]; then
+        auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    while (( attempt <= max )); do
+        rm -f "$dest.partial"
+        if curl -fL --retry 0 "${auth[@]}" -o "$dest.partial" "$url" && [[ -s $dest.partial ]]; then
+            mv "$dest.partial" "$dest"
+            return 0
+        fi
+        echo "Download failed ($attempt/$max): $url" >&2
+        rm -f "$dest.partial"
+        if (( attempt == max )); then
+            return 1
+        fi
+        sleep "$delay"
+        delay=$((delay * 2))
+        attempt=$((attempt + 1))
+    done
+}
+
 if [ -f /work/config/packages.fedora.txt ] && [ ! -d "$(dirname "${BASH_SOURCE[0]}")/../fedora/specs" ]; then
     ROOT_DIR=/work
 else
@@ -238,7 +262,7 @@ for pkg in "${PKGS[@]}"; do
         source_name="${source_url%%\?*}"
         source_name="${source_name##*/}"
         echo "Fetching $source_url"
-        curl -fsSL --retry 3 -o "$topdir/SOURCES/$source_name" "$source_url"
+        fetch_url "$source_url" "$topdir/SOURCES/$source_name"
         verify_source_sha256 "$src_dir" "$source_url" "$topdir/SOURCES/$source_name"
     done < <(rpmspec -P "${rpm_defines[@]}" "$spec" | awk '/^Source[0-9]*:/ { print $2 }')
 
