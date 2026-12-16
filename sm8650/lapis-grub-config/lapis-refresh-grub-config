@@ -164,6 +164,8 @@ done
 cmdline=$(awk '{for(i=1;i<=NF;i++) if ($i !~ /^(boot|lapis_set)=/) printf "%s ",$i}' <<< "$cmdline")
 cmdline+="boot=LABEL=$label"
 [[ " $cmdline " == *" qcom_scm.drop_uefi_rpmb_listener="* ]] || cmdline+=" qcom_scm.drop_uefi_rpmb_listener=1"
+# efi_pstore claims the backend first and ramoops then fails with EBUSY.
+[[ " $cmdline " == *" pstore.backend="* ]] || cmdline+=" pstore.backend=ramoops"
 cmdline=${cmdline//plymouth.force-scale=1/plymouth.force-scale=2}
 
 entry() {
