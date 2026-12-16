@@ -233,7 +233,7 @@ jobs:
       - name: Prepare isolated signing tools
         run: |
           docker build -t lapis-signer - <<'EOF'
-          FROM fedora:45
+          FROM registry.fedoraproject.org/fedora:45
           RUN dnf install -y --allowerasing rpm-sign gnupg2 python3 createrepo_c && dnf clean all
           EOF
 
