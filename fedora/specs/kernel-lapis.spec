@@ -1,4 +1,4 @@
-%global lapis_rel 29
+%global lapis_rel 30
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -92,6 +92,7 @@ patch -Np1 -i %{lapis_sourcedir}/0012-lapis-stock-battery-pm.patch
 patch -Np1 -i %{lapis_sourcedir}/0013-lapis-single-video-ctl-flush.patch
 patch -Np1 -i %{lapis_sourcedir}/0014-lapis-tdm-tx-iv-sense.patch
 patch -Np1 -i %{lapis_sourcedir}/0015-dwc3-qcom-host-connect-resume.patch
+patch -Np1 -i %{lapis_sourcedir}/0016-quiet-expected-device-conditions.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO

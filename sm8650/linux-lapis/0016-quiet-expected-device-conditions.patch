@@ -1,0 +1,61 @@
+--- a/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
++++ b/drivers/gpu/drm/msm/adreno/a6xx_gpu.c
+@@ -88,7 +88,7 @@
+ 		 * warning will allow gpu to move to power collapse which
+ 		 * defeats the purpose of continuous polling for 2 ms
+ 		 */
+-		dev_err_ratelimited(gmu->dev, "delay in fenced register write (0x%x)\n",
++		dev_dbg_ratelimited(gmu->dev, "delay in fenced register write (0x%x)\n",
+ 				offset);
+ 		return 0;
+ 	}
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36532.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+@@ -451,7 +451,7 @@
+ 	if (ret && !lapis)
+ 		goto error;
+ 	if (ret)
+-		dev_warn_ratelimited(dev, "Vblank wait failed (%d), using settled panel\n", ret);
++		dev_dbg_ratelimited(dev, "Vblank wait failed (%d), using settled panel\n", ret);
+ 
+ 	ret = backlight_enable(ctx->backlight);
+ 	if (lapis && ret == -ETIMEDOUT) {
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -11175,8 +11175,12 @@
+ 			/* Continue with SDB mode */
+ 			ufshcd_mcq_disable(hba);
+ 			use_mcq_mode = false;
+-			dev_err(hba->dev, "MCQ mode is disabled, err=%d\n",
+-				err);
++			if (err == -ENODEV)
++				dev_info(hba->dev, "MCQ mode is disabled, err=%d\n",
++					 err);
++			else
++				dev_err(hba->dev, "MCQ mode is disabled, err=%d\n",
++					err);
+ 		}
+ 	}
+ 	if (!is_mcq_supported(hba) && !hba->lsdb_sup) {
+--- a/drivers/ufs/host/ufs-qcom.c
++++ b/drivers/ufs/host/ufs-qcom.c
+@@ -2349,7 +2349,7 @@
+ 	/* Map the MCQ configuration region */
+ 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "mcq");
+ 	if (!res) {
+-		dev_err(hba->dev, "MCQ resource not found in device tree\n");
++		dev_info(hba->dev, "MCQ resource not found in device tree\n");
+ 		return -ENODEV;
+ 	}
+ 
+--- a/drivers/usb/dwc3/dwc3-qcom.c
++++ b/drivers/usb/dwc3/dwc3-qcom.c
+@@ -376,7 +376,7 @@
+ 		return -EBUSY;
+ 
+ 	if (!dwc3_qcom_hsphy_in_l2(qcom))
+-		dev_err(qcom->dev, "HS-PHY not in L2\n");
++		dev_dbg(qcom->dev, "HS-PHY not in L2\n");
+ 
+ 	clk_bulk_disable_unprepare(qcom->num_clocks, qcom->clks);
+ 
