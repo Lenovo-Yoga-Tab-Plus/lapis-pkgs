@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source config/repo.env
+python3 scripts/release-files.py verify local
+python3 scripts/release-files.py verify fedora
+rm repo/{repo,ultramarine}/release-packages.json
 key=E8C73999696CF46270F0D0FFCB5F57315C476DE6
 export GNUPGHOME
 GNUPGHOME=$(mktemp -d)

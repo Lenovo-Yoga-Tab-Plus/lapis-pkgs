@@ -23,6 +23,7 @@ jobs:
         run: |
           bash tests/kernel-inputs.sh
           bash tests/release-inputs.sh
+          bash tests/release-files.sh
           bash tests/touch-wake.sh
           bash tests/boot-update.sh
 
@@ -62,9 +63,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            repo/repo/.build-cache
-            repo/repo/*.pkg.tar.zst
-            repo/repo/*.pkg.tar.xz
+            build-output/repo/.build-cache
+            build-output/repo/*.pkg.tar.zst
+            build-output/repo/*.pkg.tar.xz
           key: pacman-${{ runner.arch }}-${{ github.ref_name }}-${{ steps.cache-key.outputs.hash }}
           restore-keys: pacman-${{ runner.arch }}-${{ github.ref_name }}-
 
@@ -75,7 +76,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p repo/repo/.build-cache
+          mkdir -p build-output/repo/.build-cache
           firmware_args=()
           if [ -d firmware/usr/lib/firmware ] || [ -d firmware/qcom ]; then
             firmware_args=(-e LAPIS_FIRMWARE_ROOT=/firmware -v "$PWD/firmware:/firmware:ro")
@@ -83,7 +84,7 @@ jobs:
           docker run --rm \
             -e LOCAL_BUILDER_ROOT=/work \
             -e GITHUB_TOKEN \
-            -v "$PWD/repo:/repo" \
+            -v "$PWD/build-output:/repo" \
             -v "$PWD/config:/config" \
             -v "$PWD/common:/work/common" \
             -v "$PWD/sm8650:/work/sm8650" \
@@ -98,13 +99,15 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            repo/repo/.build-cache
-            repo/repo/*.pkg.tar.zst
-            repo/repo/*.pkg.tar.xz
+            build-output/repo/.build-cache
+            build-output/repo/*.pkg.tar.zst
+            build-output/repo/*.pkg.tar.xz
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
 
       - name: Mirror upstream packages
-        run: python scripts/fetch-upstream.py
+        run: |
+          python3 scripts/fetch-upstream.py
+          python3 scripts/release-files.py stage local
 
       - name: Compose repo database
         run: |
@@ -153,8 +156,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            repo/.fedora-cache
-            repo/ultramarine/*.rpm
+            build-output/.fedora-cache
+            build-output/ultramarine/*.rpm
           key: fedora-${{ runner.arch }}-${{ github.ref_name }}-${{ steps.cache-key.outputs.hash }}
           restore-keys: fedora-${{ runner.arch }}-${{ github.ref_name }}-
 
@@ -165,16 +168,20 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p repo/ultramarine repo/.fedora-cache
+          mkdir -p build-output/ultramarine build-output/.fedora-cache
           firmware_args=()
           if [ -d firmware/usr/lib/firmware ] || [ -d firmware/qcom ]; then
             firmware_args=(-e LAPIS_FIRMWARE_ROOT=/firmware -v "$PWD/firmware:/firmware:ro")
           fi
           docker run --rm \
             -e GITHUB_TOKEN \
+            -e OUTPUT_ROOT=/work/build-output \
             -v "$PWD:/work" \
             "${firmware_args[@]}" \
             lapis-pkgs-fedora /usr/local/bin/build-fedora-packages.sh
+
+      - name: Select current Fedora packages
+        run: python3 scripts/release-files.py stage fedora
 
       - name: Compose dnf repository
         run: |
@@ -189,8 +196,8 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            repo/.fedora-cache
-            repo/ultramarine/*.rpm
+            build-output/.fedora-cache
+            build-output/ultramarine/*.rpm
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
 
       - name: Upload Fedora repo
@@ -227,7 +234,7 @@ jobs:
         run: |
           docker build -t lapis-signer - <<'EOF'
           FROM fedora:45
-          RUN dnf install -y --allowerasing rpm-sign gnupg2 createrepo_c && dnf clean all
+          RUN dnf install -y --allowerasing rpm-sign gnupg2 python3 createrepo_c && dnf clean all
           EOF
 
       - name: Sign packages and both repository databases

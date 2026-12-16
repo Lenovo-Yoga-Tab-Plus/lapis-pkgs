@@ -44,7 +44,7 @@ if [ -d /work/sm8650 ] && [ -d /work/fedora/specs ]; then
 fi
 
 REPO_DIR="${OUTPUT_ROOT:-$ROOT_DIR/repo}/ultramarine"
-CACHE_DIR="$ROOT_DIR/repo/.fedora-cache"
+CACHE_DIR="${OUTPUT_ROOT:-$ROOT_DIR/repo}/.fedora-cache"
 SPECS_DIR="$BUILDER_ROOT/fedora/specs"
 PACKAGES_FILE="${PACKAGES_FILE:-$CONFIG_DIR/packages.fedora.txt}"
 

@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import io
+import json
 import tarfile
-import urllib.error
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / 'config'
-OUTPUT_DIR = ROOT / 'repo' / 'repo'
+OUTPUT_DIR = ROOT / 'build-output' / 'repo'
 ENV_PATH = CONFIG / 'repo.env'
 PACKAGES_PATH = CONFIG / 'packages.upstream.txt'
 
@@ -47,29 +47,15 @@ def main() -> int:
         if line.strip() and not line.strip().startswith('#')
     }
 
-    if not wanted:
-        print('No upstream packages requested; skipping mirror step.')
-        return 0
-
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    manifest = OUTPUT_DIR.parent / "mirrors.json"
+    if not wanted:
+        manifest.write_text("{}")
+        return 0
 
     db_url = f"{upstream_url}{db_name}.db.tar.gz"
-    print(f"Fetching upstream database: {db_url}")
-    try:
-        with urllib.request.urlopen(db_url) as response:
-            data = response.read()
-    except urllib.error.HTTPError as exc:
-        print(
-            f"WARNING: upstream database unavailable ({exc.code} {exc.reason}); "
-            f"skipping mirror of: {', '.join(sorted(wanted))}"
-        )
-        return 0
-    except urllib.error.URLError as exc:
-        print(
-            f"WARNING: upstream database unreachable ({exc.reason}); "
-            f"skipping mirror of: {', '.join(sorted(wanted))}"
-        )
-        return 0
+    with urllib.request.urlopen(db_url) as response:
+        data = response.read()
 
     tf = tarfile.open(fileobj=io.BytesIO(data), mode='r:gz')
     found: dict[str, str] = {}
@@ -87,17 +73,19 @@ def main() -> int:
 
     missing = sorted(wanted - set(found))
     if missing:
-        print(
-            f"WARNING: missing packages in upstream database "
-            f"(continuing without them): {', '.join(missing)}"
-        )
+        raise ValueError(f"Missing upstream packages: {missing}")
 
     for name in sorted(found):
         filename = found[name]
+        if Path(filename).name != filename or not filename.endswith((".pkg.tar.zst", ".pkg.tar.xz")):
+            raise ValueError(f"Invalid upstream filename {filename}")
         url = upstream_url + filename
         target = OUTPUT_DIR / filename
         print(f"Downloading {name}: {url}")
+        if target.exists() or target.is_symlink():
+            raise ValueError(f"Mirror overlaps local archive {filename}")
         urllib.request.urlretrieve(url, target)
+    manifest.write_text(json.dumps({pkg: [name] for pkg, name in found.items()}))
 
     return 0
 
