@@ -14,7 +14,7 @@ Pacman repository for the Lenovo Yoga Tab Plus (TB520FU, codename lapis, SM8650P
 
 `scripts/` builds the pacman repo and the Fedora RPM repo, writes both databases, and stages a Pages site. `.github/workflows/publish.yml` runs both builds on an ARM runner. The site goes out when both succeed.
 
-The kernel package builds Linux 7.4-rc6 from the v7.4-rc6 tag archive and `sm8650/linux-lapis/0001-lenovo-tb520fu-lapis.patch`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
+The kernel package builds Linux 7.4-rc6 from the v7.4-rc6 tag archive and the ordered patch series in `sm8650/linux-lapis/PKGBUILD`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
 
 ## Lapis Control Center
 
@@ -31,20 +31,28 @@ Run `python3 tests/game-tablet.py` in an active tablet desktop to test activatio
 
 ## Local build
 
+Keep reusable archives under `build-output/`. Start with a clean publication
+directory for each full build. Move any existing `repo/repo` or
+`repo/ultramarine` directory aside first. The release selector checks the
+current package lists and records each archive digest. It needs Python 3.11
+or newer. The signing job verifies those digests again before using its key.
+
 On an aarch64 host, from this directory:
 
 ```bash
 docker build -t lapis-pkgs-builder .
-mkdir -p repo
+mkdir -p build-output/repo
 
 docker run --rm \
   -e LOCAL_BUILDER_ROOT=/work \
-  -v "$PWD/repo:/repo" \
+  -v "$PWD/build-output:/repo" \
   -v "$PWD/config:/config" \
   -v "$PWD/common:/work/common" \
   -v "$PWD/sm8650:/work/sm8650" \
   lapis-pkgs-builder /usr/local/bin/build-local-packages.sh
 
+python3 scripts/fetch-upstream.py
+python3 scripts/release-files.py stage local
 docker run --rm -v "$PWD:/work" -w /work lapis-pkgs-builder scripts/compose-repo.sh
 scripts/stage-pages.sh
 ```
@@ -70,11 +78,14 @@ On an aarch64 host, from this directory:
 
 ```bash
 docker build -f fedora/Dockerfile -t lapis-pkgs-fedora .
-mkdir -p repo/ultramarine
+mkdir -p build-output/ultramarine
 
 docker run --rm \
   -v "$PWD:/work" \
+  -e OUTPUT_ROOT=/work/build-output \
   lapis-pkgs-fedora /usr/local/bin/build-fedora-packages.sh
+
+python3 scripts/release-files.py stage fedora
 
 docker run --rm -v "$PWD:/work" -w /work \
   lapis-pkgs-fedora /usr/local/bin/compose-fedora-repo.sh
@@ -100,6 +111,8 @@ from the root filesystem, so it does not restore the entire operating system.
 If publication fails, correct the reported error and run
 `lapis-refresh-initramfs` again before rebooting.
 
+Run `bash tests/kernel-behavior.sh /path/to/patched/linux` to check USB
+role replay, runtime suspend and audio calibration with simulated hardware.
 Run `bash tests/kernel-inputs.sh` and `bash tests/boot-update.sh` from the
 repository root. The upgrade tests use temporary directories and simulated
 mounts and dracut output.
