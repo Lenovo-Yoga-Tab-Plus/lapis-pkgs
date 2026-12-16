@@ -14,7 +14,55 @@ const FILL_RATIO = 48;
 /**
  * Compact sizing, one-handed docking, auto light/dark theming, full-width keys,
  * and safe level reveal.
+ *
+ * GNOME 51's keyboardBox is a horizontal St.BoxLayout. A keyboard that fails
+ * to leave that box on suspend (destroy throws before remove_child, touch
+ * mode drops out) keeps its width. The live keyboard is then placed after
+ * it, so the OSK starts part-way across the panel and runs off the right edge.
  */
+let settlingKeyboardBox = false;
+
+function settleKeyboardBox(keyboard) {
+    const box = Main.layoutManager.keyboardBox;
+    if (!box || settlingKeyboardBox)
+        return;
+
+    settlingKeyboardBox = true;
+    try {
+        for (const child of [...box.get_children()]) {
+            if (child === keyboard)
+                continue;
+            // Only an unpainted sibling. A painted one is a real second
+            // keyboard and removing it would take the keys the user sees.
+            const painted = child.visible && child.mapped && child.opacity > 0;
+            if (painted || child.name !== 'keyboard') {
+                console.debug(`lapis-osk: keyboardBox kept ${child.name || 'unnamed'} w=${child.width}`);
+                continue;
+            }
+            console.debug(`lapis-osk: dropping leftover keyboard w=${child.width}`);
+            try {
+                child.hide();
+                if (child.get_parent() === box)
+                    box.remove_child(child);
+                child.destroy();
+            } catch (e) {
+                console.debug(`lapis-osk: drop leftover: ${e}`);
+            }
+        }
+    } finally {
+        settlingKeyboardBox = false;
+    }
+
+    if (!keyboard)
+        return;
+    if (keyboard.translation_x)
+        keyboard.translation_x = 0;
+    if (keyboard.x)
+        keyboard.x = 0;
+    if (box.translation_x)
+        box.translation_x = 0;
+}
+
 export function installSizingPatches(injectionManager, settings) {
     const ifaceSettings = new Gio.Settings({schema_id: INTERFACE_SCHEMA});
     const patchedContainers = new Set();
@@ -180,9 +228,31 @@ export function installSizingPatches(injectionManager, settings) {
 
     injectionManager.overrideMethod(
         Keyboard.Keyboard.prototype,
+        '_onDestroy',
+        original => {
+            return function (...args) {
+                const box = Main.layoutManager.keyboardBox;
+                try {
+                    return original.apply(this, args);
+                } finally {
+                    // Stock returns before remove_child if the controller
+                    // teardown throws, which is what leaves the stale sibling.
+                    try {
+                        if (box?.contains(this))
+                            box.remove_child(this);
+                    } catch (e) {
+                        console.debug(`lapis-osk: detach keyboard: ${e}`);
+                    }
+                }
+            };
+        });
+
+    injectionManager.overrideMethod(
+        Keyboard.Keyboard.prototype,
         '_relayout',
         original => {
             return function () {
+                settleKeyboardBox(this);
                 if (Main.sessionMode?.currentMode === 'unlock-dialog')
                     return original.call(this);
 
@@ -408,14 +478,44 @@ export function installSizingPatches(injectionManager, settings) {
             } catch (e) {
                 console.debug(`lapis-osk: touch-mode sync: ${e}`);
             }
+            settleKeyboardBox(Main.keyboard?._keyboard);
         });
     } catch (e) {
         console.debug(`lapis-osk: touch-mode watch: ${e}`);
     }
 
+    // Wake does not always emit monitors-changed, and the lock screen
+    // disables this extension, so the sibling is still there on unlock.
+    let resumeId = 0;
+    try {
+        resumeId = Gio.DBus.system.signal_subscribe(
+            'org.freedesktop.login1',
+            'org.freedesktop.login1.Manager',
+            'PrepareForSleep',
+            '/org/freedesktop/login1',
+            null,
+            Gio.DBusSignalFlags.NONE,
+            (_conn, _sender, _path, _iface, _signal, params) => {
+                if (params.get_child_value(0).unpack())
+                    return;
+                GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    try {
+                        settleKeyboardBox(Main.keyboard?._keyboard);
+                        Main.keyboard?._keyboard?._relayout?.();
+                    } catch (e) {
+                        console.debug(`lapis-osk: resume relayout: ${e}`);
+                    }
+                    return GLib.SOURCE_REMOVE;
+                });
+            });
+    } catch (e) {
+        console.debug(`lapis-osk: resume watch: ${e}`);
+    }
+
     try {
         const km = Main.keyboard;
         km?._syncEnabled?.();
+        settleKeyboardBox(km?._keyboard);
         const kb = km?._keyboard;
         if (kb && !kb._currentPage)
             kb._updateKeys?.();
@@ -430,6 +530,10 @@ export function installSizingPatches(injectionManager, settings) {
     return {
         destroy() {
             clearPinTimer();
+            if (resumeId) {
+                Gio.DBus.system.signal_unsubscribe(resumeId);
+                resumeId = 0;
+            }
             for (const id of settingIds)
                 settings.disconnect(id);
             ifaceSettings.disconnect(colorSchemeId);
