@@ -1,4 +1,4 @@
-%global lapis_rel 32
+%global lapis_rel 33
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -95,6 +95,7 @@ patch -Np1 -i %{lapis_sourcedir}/0015-dwc3-qcom-host-connect-resume.patch
 patch -Np1 -i %{lapis_sourcedir}/0016-quiet-expected-device-conditions.patch
 patch -Np1 -i %{lapis_sourcedir}/0017-dwc3-replay-role.patch
 patch -Np1 -i %{lapis_sourcedir}/0018-dwc3-lapis-runtime-pm.patch
+patch -Np1 -i %{lapis_sourcedir}/0019-q6apm-calibration-errors.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
