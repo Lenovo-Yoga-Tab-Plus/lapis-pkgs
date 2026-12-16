@@ -287,7 +287,13 @@ def main():
         duration = 0.0
 
     red, green, blue = build_ramps(mode)
-    wrote = apply(red, green, blue, duration=duration)
+    try:
+        wrote = apply(red, green, blue, duration=duration)
+    except SystemExit as stop:
+        # The greeter starts this unit before Mutter exports a CRTC.
+        # The logged-in session applies the ramp; do not fail the unit.
+        print(stop, flush=True)
+        return 0
     print(f"{mode} gamma, 1024 entries, writes {wrote}")
     return 0
 
