@@ -1,6 +1,6 @@
 Name:           lapis-sensor-proxy
 Version:        3.9
-Release:        7%{?dist}
+Release:        8%{?dist}
 Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
 License:        GPL-3.0-or-later
 URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
@@ -17,6 +17,9 @@ BuildRequires:  pkgconfig(qmi-glib)
 BuildRequires:  pkgconfig(libgbinder)
 BuildRequires:  protobuf-c
 BuildRequires:  patchelf
+BuildRequires:  checkpolicy
+BuildRequires:  policycoreutils-devel
+Requires:       (%{name}-selinux = %{version}-%{release} if selinux-policy-targeted)
 Requires:       iio-sensor-proxy
 Requires:       glib2
 Requires:       libgbinder
@@ -32,6 +35,16 @@ so the tablet reports no accelerometer and automatic rotation stays
 off. This package installs libssc and a proxy that opens the sensor
 core, including a sensor claimed while the proxy is still starting.
 
+%package selinux
+Summary:        SELinux rules for the Lapis Waydroid sensor bridge
+Requires:       selinux-policy-targeted
+Requires(post): policycoreutils
+Requires(postun): policycoreutils
+
+%description selinux
+Permit the Waydroid sensor bridge to communicate with the Qualcomm sensor core.
+The rule becomes active when the Waydroid policy defines waydroid_t.
+
 %prep
 %autosetup -n iio-sensor-proxy-%{version} -p1
 patch -p1 < %{lapis_sourcedir}/claim-before-open.patch
@@ -40,6 +53,8 @@ patch -p1 < %{lapis_sourcedir}/claim-before-open.patch
 sed -i 's/meson\.source_root()/meson.project_source_root()/' data/meson.build
 
 %build
+checkmodule -M -m -o lapis_waydroid_sensors.mod %{lapis_sourcedir}/lapis_waydroid_sensors.te
+semodule_package -o lapis_waydroid_sensors.pp -m lapis_waydroid_sensors.mod
 cat > libssc.pc <<EOF
 prefix=/usr
 libdir=%{lapis_sourcedir}/libssc
@@ -64,8 +79,8 @@ gcc %{build_cflags} %{build_ldflags} -Wall -Wextra -o build/waydroid-sensord %{l
 %install
 install -Dm755 build/lapis-gyro %{buildroot}/usr/bin/lapis-gyro
 install -Dm755 build/waydroid-sensord %{buildroot}/usr/bin/waydroid-sensord
-install -Dm644 %{lapis_sourcedir}/lapis_waydroid_sensors.te \
-    %{buildroot}/usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.te
+install -Dm644 lapis_waydroid_sensors.pp \
+    %{buildroot}/usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.pp
 install -Dm755 build/src/iio-sensor-proxy \
     %{buildroot}/usr/lib/lapis/iio-sensor-proxy
 # Meson records the build-tree -L as RUNPATH. libssc.so.2 is in /usr/lib64.
@@ -84,19 +99,22 @@ fi
 if command -v restorecon >/dev/null 2>&1; then
     restorecon -F /usr/lib/lapis/iio-sensor-proxy /usr/bin/waydroid-sensord >/dev/null 2>&1 || :
 fi
-if command -v checkmodule >/dev/null 2>&1 && command -v semodule_package >/dev/null 2>&1 && command -v semodule >/dev/null 2>&1; then
-    _sel_tmp=$(mktemp -d)
-    if checkmodule -M -m -o "$_sel_tmp/lapis_waydroid_sensors.mod" /usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.te >/dev/null 2>&1 && \
-       semodule_package -o "$_sel_tmp/lapis_waydroid_sensors.pp" -m "$_sel_tmp/lapis_waydroid_sensors.mod" >/dev/null 2>&1; then
-        semodule -i "$_sel_tmp/lapis_waydroid_sensors.pp" >/dev/null 2>&1 || :
-    fi
-    rm -rf "$_sel_tmp"
+
+%post selinux
+# Replace the module installed at the default priority by older proxy builds.
+semodule -i /usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.pp
+
+%postun selinux
+if [ "$1" -eq 0 ]; then
+    semodule -r lapis_waydroid_sensors
 fi
+
+%files selinux
+/usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.pp
 
 %files
 /usr/bin/lapis-gyro
 /usr/bin/waydroid-sensord
-/usr/share/selinux/packages/%{name}/lapis_waydroid_sensors.te
 /usr/lib/lapis/iio-sensor-proxy
 /usr/lib64/libssc.so.2
 /usr/lib64/libssc.so

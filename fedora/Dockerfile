@@ -3,7 +3,7 @@ FROM fedora:45
 # Native aarch64 image. The kernel, qrtr, hexagonrpc, fingerprint, and
 # lapis-utils packages are built for the tablet, not cross-compiled.
 RUN dnf -y install \
-      rpm-build redhat-rpm-config createrepo_c \
+      rpm-build checkpolicy policycoreutils-devel redhat-rpm-config createrepo_c \
       curl ca-certificates tar xz gzip rsync git \
       gcc gcc-c++ make bc bison flex cpio kmod dwarves perl \
       python3 python3-jinja2 python3-ply python3-pyyaml \
