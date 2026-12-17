@@ -824,6 +824,10 @@ export default class LapisTouch extends Extension {
     }
 
     _closePanel() {
+        if (this._panelLater) {
+            global.compositor.get_laters().remove(this._panelLater);
+            this._panelLater = 0;
+        }
         if (this._dragLock)
             this._pointer.notify_button(GLib.get_monotonic_time(), 1, Clutter.ButtonState.RELEASED);
         this._dragLock = false;
@@ -926,11 +930,17 @@ export default class LapisTouch extends Extension {
             this._surface(panel, row, add);
         }
         add(header, 'Close', () => this._closePanel());
-        Main.layoutManager.addTopChrome(panel);
-        const [, , w, h] = panel.get_preferred_size();
-        const factor = Math.min(1, rect.width/w, rect.height/h);
-        panel.set_scale(factor, factor);
-        panel.set_position(...placement(rect, w*factor, h*factor, this._settings.get_int('placement'), 12*scale));
+        // A tool can be dismissed in the same event that opened it.
+        // Only put it on stage if it survives until the next frame.
+        this._panelLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._panelLater = 0;
+            Main.layoutManager.addTopChrome(panel);
+            const [, , w, h] = panel.get_preferred_size();
+            const factor = Math.min(1, rect.width/w, rect.height/h);
+            panel.set_scale(factor, factor);
+            panel.set_position(...placement(rect, w*factor, h*factor, this._settings.get_int('placement'), 12*scale));
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _surface(panel, row, add) {
