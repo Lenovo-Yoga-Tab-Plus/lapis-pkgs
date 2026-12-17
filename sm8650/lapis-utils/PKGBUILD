@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=77
+pkgrel=78
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -214,6 +214,20 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml"
   glib-compile-schemas \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas"
+  install -Dm644 "$startdir/lapis-touch/metadata.json" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/metadata.json"
+  install -Dm644 "$startdir/lapis-touch/extension.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/extension.js"
+  install -Dm644 "$startdir/lapis-touch/gestures.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/gestures.js"
+  install -Dm644 "$startdir/lapis-touch/prefs.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/prefs.js"
+  install -Dm644 "$startdir/lapis-touch/stylesheet.css" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/stylesheet.css"
+  install -Dm644 "$startdir/lapis-touch/schemas/org.gnome.shell.extensions.lapis-touch.gschema.xml" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/schemas/org.gnome.shell.extensions.lapis-touch.gschema.xml"
+  glib-compile-schemas \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/schemas"
   install -Dm644 zz-lapis-extensions.gschema.override \
     "$pkgdir/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override"
   install -Dm644 power-extension.js \

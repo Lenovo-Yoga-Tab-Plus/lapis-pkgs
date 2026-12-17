@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import Meta from 'gi://Meta';
+import Shell from 'gi://Shell';
+import St from 'gi://St';
+import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {actions, gesture, placement} from './gestures.js';
+
+const center = Clutter.ActorAlign.CENTER;
+const column = Clutter.Orientation.VERTICAL;
+
+function icon(name, size = 22) {
+    return new St.Icon({icon_name: name + '-symbolic', icon_size: size});
+}
+
+function button(label, child, callback, style = 'lt-key') {
+    const actor = new St.Button({accessible_name: label, child, style_class: style,
+        can_focus: true, x_align: center, y_align: center});
+    actor.connect('clicked', callback);
+    return actor;
+}
+
+function maximized(win) {
+    return win?.is_maximized?.() ?? (win?.get_maximized?.() === Meta.MaximizeFlags?.BOTH);
+}
+
+export default class LapisTouch extends Extension {
+    enable() {
+        this._settings = this.getSettings();
+        this._signals = [];
+        this._motion = St.Settings.get();
+        this._scale = St.ThemeContext.get_for_stage(global.stage);
+        this._watch(this._settings, 'changed', (_s, key) => {
+            if (key === 'speed')
+                this._speed();
+            else
+                this._build();
+        });
+        for (const [source, signal] of [
+            [Main.layoutManager, 'monitors-changed'], [global.display, 'workareas-changed'],
+            [global.display, 'in-fullscreen-changed'], [Main.keyboard, 'visibility-changed'],
+            [Main.overview, 'showing'], [Main.overview, 'hidden'],
+            [Main.sessionMode, 'updated'], [this._scale, 'notify::scale-factor'],
+        ])
+            this._watch(source, signal, () => this._position());
+        this._speed();
+        this._build();
+    }
+
+    _watch(source, signal, fn) {
+        this._signals.push([source, source.connect(signal, fn)]);
+    }
+
+    _speed() {
+        this._restoreSpeed();
+        const ratio = [1, 0.8, 0.6][this._settings.get_int('speed')];
+        if (ratio === 1)
+            return;
+        this._original = this._motion.slow_down_factor;
+        this._motion.slow_down_factor = this._original * ratio;
+        this._applied = this._motion.slow_down_factor;
+    }
+
+    _restoreSpeed() {
+        if (this._applied !== undefined && this._motion.slow_down_factor === this._applied)
+            this._motion.slow_down_factor = this._original;
+        this._applied = undefined;
+    }
+
+    _build() {
+        this._close();
+        this._bar?.destroy();
+        const bar = new St.BoxLayout({style_class: 'lt-bar'});
+        this._bar = bar;
+        const size = [48, 56, 64][this._settings.get_int('size')] * this._scale.scale_factor;
+        const side = key => {
+            const id = this._settings.get_string(key);
+            if (this._settings.get_boolean('compact') || id === 'none' || !Object.hasOwn(actions, id))
+                return;
+            const [title, symbol] = actions[id];
+            const keycap = button(title, icon(symbol), () => this._run(id));
+            keycap.set_size(size, size);
+            bar.add_child(keycap);
+        };
+        side('leading');
+        const handle = new St.Button({style_class: 'lt-handle', can_focus: true,
+            accessible_name: 'Tablet tools', child: new St.Widget({style_class: 'lt-line'})});
+        handle.set_size(2 * size, size);
+        handle.connect('touch-event', (_actor, event) => this._touch(event));
+        handle.connect('clicked', () => this._open());
+        bar.add_child(handle);
+        this._handle = handle;
+        side('trailing');
+        Main.layoutManager.addChrome(bar);
+        this._position();
+    }
+
+    _position() {
+        if (!this._bar)
+            return;
+        this._close();
+        this._cancel();
+        const monitor = Main.layoutManager.primaryMonitor;
+        this._bar.visible = !!monitor && !Main.sessionMode.isLocked && !Main.overview.visible &&
+            !Main.keyboard.visible && !(monitor.inFullscreen && this._settings.get_boolean('hide-fullscreen'));
+        if (!this._bar.visible)
+            return;
+        const rect = Main.layoutManager.getWorkAreaForMonitor(monitor.index);
+        const [, , width, height] = this._bar.get_preferred_size();
+        this._bar.set_position(...placement(rect, width, height,
+            this._settings.get_int('placement'), 16 * this._scale.scale_factor));
+    }
+
+    _cancel() {
+        this._stroke = null;
+        this._handle?.remove_style_pseudo_class('tracking');
+    }
+
+    _touch(event) {
+        const type = event.type();
+        if (type === Clutter.EventType.TOUCH_CANCEL) {
+            this._cancel();
+            return Clutter.EVENT_STOP;
+        }
+        const sequence = event.get_event_sequence();
+        if (!sequence)
+            return Clutter.EVENT_PROPAGATE;
+        const slot = sequence.get_slot();
+        const [x, y] = event.get_coords();
+        if (type === Clutter.EventType.TOUCH_BEGIN) {
+            if (this._stroke) {
+                this._cancel();
+                return Clutter.EVENT_STOP;
+            }
+            this._stroke = {x, y, slot, start: event.get_time(), excursion: 0};
+            this._handle.add_style_pseudo_class('tracking');
+            return Clutter.EVENT_STOP;
+        }
+        const s = this._stroke;
+        if (!s || s.slot !== slot)
+            return Clutter.EVENT_STOP;
+        const dx = (x - s.x) / this._scale.scale_factor;
+        const dy = (y - s.y) / this._scale.scale_factor;
+        s.excursion = Math.max(s.excursion, Math.abs(dx), Math.abs(dy));
+        if (type === Clutter.EventType.TOUCH_END) {
+            this._cancel();
+            const key = gesture(dx, dy, (event.get_time() - s.start) >>> 0,
+                this._settings.get_int('threshold'), s.excursion);
+            if (key === 'tap')
+                this._open();
+            else if (key)
+                this._run(this._settings.get_string(key));
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    _windows() {
+        return global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+            .filter(w => !w.skip_taskbar && !w.is_override_redirect());
+    }
+
+    _run(id, win = global.display.focus_window) {
+        this._close();
+        if (Main.sessionMode.isLocked)
+            return;
+        const workspace = global.workspace_manager.get_active_workspace();
+        switch (id) {
+        case 'overview': Main.overview.toggle(); break;
+        case 'apps': Main.overview.showApps(); break;
+        case 'switch': {
+            const other = this._windows().find(w => w !== win);
+            if (other)
+                Main.activateWindow(other);
+            else
+                Main.overview.show();
+            break;
+        }
+        case 'next':
+        case 'previous': {
+            const delta = id === 'next' ? 1 : -1;
+            const index = workspace.index() + delta;
+            if (index >= 0 && index < global.workspace_manager.n_workspaces)
+                global.workspace_manager.get_workspace_by_index(index).activate(global.get_current_time());
+            break;
+        }
+        case 'minimize':
+            if (win?.can_minimize?.())
+                win.minimize();
+            break;
+        case 'maximize':
+            if (win?.can_maximize?.()) {
+                if (maximized(win))
+                    win.unmaximize(Meta.MaximizeFlags.BOTH);
+                else
+                    win.maximize(Meta.MaximizeFlags.BOTH);
+            }
+            break;
+        case 'calendar': Main.panel.toggleCalendar(); break;
+        case 'quick': Main.panel.toggleQuickSettings(); break;
+        case 'capture': {
+            const shot = Main.screenshotUI?.open?.();
+            if (shot?.catch)
+                shot.catch(logError);
+            break;
+        }
+        case 'prefs': this.openPreferences(); break;
+        case 'keyboard':
+            if (Main.keyboard.keyboardActor)
+                Main.keyboard.open(Main.layoutManager.primaryIndex);
+            else
+                Main.notify('Lapis Touch', 'Enable Screen Keyboard in Accessibility → Typing.');
+            break;
+        case 'control': {
+            const app = Shell.AppSystem.get_default().lookup_app('page.lapis.Control.desktop');
+            if (app)
+                app.activate();
+            else
+                Main.notify('Lapis Touch', 'Install lapis-utils for Control Center.');
+            break;
+        }
+        case 'rotation':
+        case 'quiet': {
+            const [settings, key] = this._toggleTarget(id);
+            if (settings?.is_writable(key))
+                settings.set_boolean(key, !settings.get_boolean(key));
+            break;
+        }
+        }
+    }
+
+    _toggleTarget(id) {
+        const [schema, key] = id === 'rotation'
+            ? ['org.gnome.settings-daemon.peripherals.touchscreen', 'orientation-lock']
+            : ['org.gnome.desktop.notifications', 'show-banners'];
+        const found = Gio.SettingsSchemaSource.get_default().lookup(schema, true);
+        return [found?.has_key(key) ? new Gio.Settings({settings_schema: found}) : null, key];
+    }
+
+    _open() {
+        if (this._overlay || !this._bar.visible || Main.sessionMode.isLocked)
+            return;
+        const win = global.display.focus_window;
+        const overlay = new St.Widget({reactive: true, can_focus: true});
+        overlay.set_size(global.stage.width, global.stage.height);
+        this._overlay = overlay;
+        Main.layoutManager.addTopChrome(overlay);
+        const outside = new St.Button({style_class: 'lt-shade', accessible_name: 'Dismiss'});
+        outside.set_size(global.stage.width, global.stage.height);
+        outside.connect('clicked', () => this._close());
+        overlay.add_child(outside);
+        const sheet = new St.BoxLayout({orientation: column, style_class: 'lt-sheet', reactive: true});
+        overlay.add_child(sheet);
+        const header = new St.BoxLayout({style_class: 'lt-header'});
+        header.add_child(new St.Label({text: 'Tablet tools', x_expand: true, y_align: center}));
+        header.add_child(button('Customize', icon('emblem-system'), () => this._run('prefs')));
+        const dismiss = button('Dismiss', icon('window-close'), () => this._close());
+        header.add_child(dismiss);
+        sheet.add_child(header);
+        if (this._settings.get_boolean('recent')) {
+            const recent = new St.BoxLayout({style_class: 'lt-row'});
+            const tracker = Shell.WindowTracker.get_default();
+            for (const w of this._windows().slice(0, 5)) {
+                const app = tracker.get_window_app(w);
+                if (!app)
+                    continue;
+                const face = app.create_icon_texture?.(32) ??
+                    new St.Icon({gicon: app.get_icon(), icon_size: 32});
+                const b = button(app.get_name(), face, () => {
+                    this._close();
+                    if (w.get_workspace())
+                        Main.activateWindow(w);
+                });
+                b.x_expand = true;
+                if (w === win)
+                    b.add_style_pseudo_class('checked');
+                recent.add_child(b);
+            }
+            if (recent.get_n_children())
+                sheet.add_child(recent);
+            else
+                recent.destroy();
+        }
+
+        const rows = [
+            ['overview', 'apps', 'keyboard'],
+            ['minimize', 'maximize', 'capture'],
+            ['rotation', 'quiet', 'calendar'],
+            ['previous', 'quick', 'next'],
+        ];
+        if (Shell.AppSystem.get_default().lookup_app('page.lapis.Control.desktop'))
+            header.insert_child_at_index(button('Lapis Control Center', icon('preferences-desktop-display'),
+                () => this._run('control')), 1);
+        for (const ids of rows) {
+            const row = new St.BoxLayout({style_class: 'lt-row'});
+            sheet.add_child(row);
+            for (const id of ids) {
+                let [label, symbol] = actions[id];
+                let checked = false;
+                let enabled = true;
+                if (id === 'maximize' && maximized(win))
+                    [label, symbol] = ['Restore', 'window-restore'];
+                if (id === 'rotation' || id === 'quiet') {
+                    const [settings, key] = this._toggleTarget(id);
+                    enabled = settings?.is_writable(key) ?? false;
+                    checked = enabled && settings.get_boolean(key) === (id === 'rotation');
+                }
+                if (id === 'minimize')
+                    enabled = !!win?.can_minimize?.();
+                if (id === 'maximize')
+                    enabled = !!win?.can_maximize?.();
+                const stack = new St.BoxLayout({orientation: column, style_class: 'lt-stack'});
+                stack.add_child(icon(symbol));
+                stack.add_child(new St.Label({text: label, x_align: center}));
+                const b = button(label, stack, () => this._run(id, win), 'lt-tile');
+                b.reactive = b.can_focus = enabled;
+                if (!enabled)
+                    b.opacity = 95;
+                if (checked)
+                    b.add_style_pseudo_class('checked');
+                row.add_child(b);
+            }
+        }
+        overlay.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() !== Clutter.KEY_Escape)
+                return Clutter.EVENT_PROPAGATE;
+            this._close();
+            return Clutter.EVENT_STOP;
+        });
+        const rect = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
+        const [, , width, height] = sheet.get_preferred_size();
+        const factor = Math.min(1, (rect.width - 16) / Math.max(width, 1),
+            (rect.height - 16) / Math.max(height, 1));
+        sheet.set_scale(factor, factor);
+        sheet.set_position(...placement(rect, width * factor, height * factor,
+            this._settings.get_int('placement'), 16 * this._scale.scale_factor));
+        // Clutter.Grab on Shell 51 has dismiss/is_revoked, not get_seat_state.
+        let grab = null;
+        try {
+            grab = Main.pushModal(overlay);
+        } catch (error) {
+            logError(error);
+        }
+        if (!grab || grab.is_revoked?.()) {
+            overlay.destroy();
+            this._overlay = null;
+            return;
+        }
+        this._grab = grab;
+        dismiss.grab_key_focus();
+    }
+
+    _close() {
+        const grab = this._grab;
+        this._grab = null;
+        if (grab) {
+            try {
+                Main.popModal(grab);
+            } catch (error) {
+                if (typeof grab.dismiss === 'function')
+                    grab.dismiss();
+                else
+                    logError(error);
+            }
+        }
+        this._overlay?.destroy();
+        this._overlay = null;
+    }
+
+    disable() {
+        for (const [source, id] of this._signals)
+            source.disconnect(id);
+        this._signals = [];
+        this._close();
+        this._cancel();
+        this._bar?.destroy();
+        this._bar = this._handle = null;
+        this._restoreSpeed();
+        this._settings = this._scale = this._motion = null;
+    }
+}

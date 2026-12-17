@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        77%{?dist}
+Release:        78%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -150,6 +150,20 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.l
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
 glib-compile-schemas \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas
+install -Dm644 %{lapis_sourcedir}/lapis-touch/metadata.json \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/metadata.json
+install -Dm644 %{lapis_sourcedir}/lapis-touch/extension.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/extension.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/gestures.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/gestures.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/prefs.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/prefs.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/stylesheet.css \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/stylesheet.css
+install -Dm644 %{lapis_sourcedir}/lapis-touch/schemas/org.gnome.shell.extensions.lapis-touch.gschema.xml \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/schemas/org.gnome.shell.extensions.lapis-touch.gschema.xml
+glib-compile-schemas \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/schemas
 install -Dm644 %{lapis_sourcedir}/zz-lapis-extensions.gschema.override \
     %{buildroot}/usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 install -Dm644 %{lapis_sourcedir}/power-extension.js \
@@ -317,6 +331,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/share/gnome-shell/extensions/pen@lapis
 /usr/share/gnome-shell/extensions/dolby@lapis
 /usr/share/gnome-shell/extensions/osk@lapis
+/usr/share/gnome-shell/extensions/touch@lapis
 /usr/share/gnome-shell/extensions/power@lapis
 /usr/share/glib-2.0/schemas/zz-lapis-extensions.gschema.override
 /usr/share/applications/page.lapis.Pen.desktop
