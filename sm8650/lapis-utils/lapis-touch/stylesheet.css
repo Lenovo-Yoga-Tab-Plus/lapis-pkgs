@@ -1,4 +1,5 @@
-.lt-frame, .lt-tint {
+/* Override popup borders even when a theme is loaded after the dock. */
+.popup-menu-content.lt-frame, .popup-menu-content.lt-tint {
     padding: 0;
     border: 0;
     border-radius: 0;
