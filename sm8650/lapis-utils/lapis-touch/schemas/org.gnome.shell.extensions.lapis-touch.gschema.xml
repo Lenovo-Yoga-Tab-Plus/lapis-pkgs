@@ -3,6 +3,8 @@
     <key name="placement" type="i"><range min="0" max="2"/><default>1</default></key>
     <key name="size" type="i"><range min="0" max="2"/><default>1</default></key>
     <key name="compact" type="b"><default>false</default></key>
+    <!-- Older Shell sessions still read this when switching to fixed mode. -->
+    <key name="reserve" type="b"><default>true</default></key>
     <key name="recent" type="b"><default>true</default></key>
     <key name="hide-fullscreen" type="b"><default>true</default></key>
     <key name="speed" type="i"><range min="0" max="2"/><default>1</default></key>
