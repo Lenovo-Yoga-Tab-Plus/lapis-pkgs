@@ -43,7 +43,7 @@ export default class Test extends LapisTouch {
             await wait(100);
             const effect = this._backdrop.get_effect('lt-blur');
             if (frame !== this._frame || this._backdrop.visible !== !!radius ||
-                !!effect !== !!radius || (!radius && this._tint.opacity !== 255))
+                !!effect !== !!radius || (!radius && (this._tint.opacity !== 0 || frame.style.includes('transparent'))))
                 throw new Error('Incorrect backdrop state at radius ' + radius);
         }
         const access = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'});

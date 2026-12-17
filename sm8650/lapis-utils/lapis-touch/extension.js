@@ -79,7 +79,10 @@ export default class LapisTouch extends Extension {
         this._trackedWindows = new Map();
         this._clips = new Map();
         this._watch(global.display, 'workareas-changed', () => this._queueWindows());
-        this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => this._onKeyboard());
+        this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => {
+            if (this._strut && !this._placingKeyboard)
+                this._positionKeyboard();
+        });
         this._watch(global.display, 'window-created', (_display, win) => this._trackWindow(win));
         this._watch(global.workspace_manager, 'active-workspace-changed', () => {
             this._queueWindows();
@@ -258,7 +261,6 @@ export default class LapisTouch extends Extension {
         this._tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
             x_expand: true, y_expand: true});
         frame.add_child(this._tint);
-        this._updateBlur();
         const bar = new St.BoxLayout({style_class: 'lt-bar', reactive: true,
             x_expand: true, y_expand: true});
         frame.add_child(bar);
@@ -335,6 +337,7 @@ export default class LapisTouch extends Extension {
         // Hidden chrome can still reserve its last allocation. Use one
         // non-interactive spacer that follows the visible dock or reveal tab.
         this._strut = new St.Widget({reactive: false});
+        this._strut.connect('destroy', () => { this._strut = null; });
         Main.layoutManager.addChrome(this._strut, {affectsStruts: true});
         Main.layoutManager.addChrome(frame);
         this._position();
@@ -467,18 +470,18 @@ export default class LapisTouch extends Extension {
     }
 
     _onKeyboard() {
-        if (!this._frame || this._placingKeyboard)
+        if (!this._frame || !this._strut || !this._available || !this._reserved || this._placingKeyboard)
             return;
-        // Visibility already changed. Only move the keyboard and the strut.
-        // Rebuilding the bar here flashes its icons and blur.
-        this._applyChrome();
+        this._scheduleHide();
+        this._positionKeyboard();
+        this._queueWindows();
     }
 
     _positionKeyboard() {
         const layout = Main.layoutManager;
         const monitor = layout.primaryMonitor;
         const box = layout.keyboardBox;
-        if (!this._available || !this._reserved || !monitor || !this._keyboardOpen() ||
+        if (!this._available || !this._reserved || !monitor ||
             layout.keyboardIndex !== monitor.index) {
             this._restoreKeyboard();
             return;
