@@ -146,6 +146,25 @@ export default class Test extends LapisTouch {
             await wait(180);
         };
         await wait(250);
+        const b = tool.bounds;
+        for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) {
+            tool.move(b.x + b.width * dx, b.y + b.height * dy);
+            await wait(80);
+            await tap(tool.button);
+            const {x, y, width, height} = tool.button;
+            const [left, top] = tool.bar.get_transformed_position();
+            const [w, h] = tool.bar.get_transformed_size();
+            if (!tool.bar.mapped || !tool.button.mapped ||
+                left < b.x - 1 || top < b.y - 1 ||
+                left + w > b.x + b.width + width + 1 || top + h > b.y + b.height + height + 1 ||
+                (left + w > x && left < x + width && top + h > y && top < y + height))
+                throw new Error('Text menu overlaps its button or leaves the work area');
+            await tap(tool.button);
+            if (tool.bar.visible)
+                throw new Error('Tapping the open text button failed to dismiss the menu');
+        }
+        tool.move(b.x + b.width, b.y + b.height);
+        await wait(100);
         const oldX = tool.button.x;
         await tap(tool.button, -150);
         if (tool.bar.visible || tool.button.x > oldX - 100)
@@ -155,7 +174,7 @@ export default class Test extends LapisTouch {
         tool.sendKeys = (...keys) => received.push(keys);
         for (const item of tool.bar.get_children()) {
             await tap(tool.button);
-            if (!tool.bar.mapped || tool.button.visible)
+            if (!tool.bar.mapped || !tool.button.visible)
                 throw new Error('Text actions did not open');
             await tap(item);
             if (tool.bar.visible)

@@ -68,5 +68,5 @@
     border-radius: 99px;
     box-shadow: 0 2px 6px rgba(0,0,0,0.28);
 }
-.popup-menu-content.lt-text-actions { padding: 5px; spacing: 4px; border-radius: 18px; }
-.button.lt-text-action { min-width: 54px; padding: 7px 8px; border-radius: 13px; font-size: 10pt; }
+.popup-menu-content.lt-text-actions { padding: 3px; spacing: 3px; border-radius: 14px; }
+.button.lt-text-action { min-width: 40px; padding: 4px 6px; border-radius: 11px; font-size: 9pt; }

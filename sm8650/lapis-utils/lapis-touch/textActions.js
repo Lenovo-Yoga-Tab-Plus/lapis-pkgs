@@ -21,14 +21,14 @@ export class TextActions {
         this.access = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'});
         this.button = new St.Button({
             accessible_name: 'Text actions', style_class: 'popup-menu-content lt-text-button',
-            child: new St.Icon({icon_name: 'input-keyboard-symbolic', icon_size: 24}),
+            child: new St.Icon({icon_name: 'input-keyboard-symbolic', icon_size: 19}),
             can_focus: false, visible: false,
         });
         this.bar = new St.BoxLayout({style_class: 'popup-menu-content lt-text-actions',
             reactive: true, visible: false});
         for (const [label, icon, key] of actions) {
             const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
-            box.add_child(new St.Icon({icon_name: icon + '-symbolic', icon_size: 21}));
+            box.add_child(new St.Icon({icon_name: icon + '-symbolic', icon_size: 17}));
             box.add_child(new St.Label({text: label, x_align: Clutter.ActorAlign.CENTER}));
             const item = new St.Button({accessible_name: label, child: box,
                 style_class: 'button lt-text-action', can_focus: false});
@@ -44,7 +44,7 @@ export class TextActions {
             });
             this.bar.add_child(item);
         }
-        this.button.connect('clicked', () => this.open());
+        this.button.connect('clicked', () => this.toggle());
         this.button.connect('touch-event', (_, event) => this.touch(event));
         Main.layoutManager.addTopChrome(this.button);
         Main.layoutManager.addTopChrome(this.bar);
@@ -58,7 +58,8 @@ export class TextActions {
         this.dismiss();
         if (!this.allowed)
             return;
-        const size = 50 * scale;
+        const size = 40 * scale;
+        this.gap = 8 * scale;
         const margin = 10 * scale;
         const keyboard = Main.keyboard.visible && Main.layoutManager.keyboardIndex === monitor.index
             ? Main.layoutManager.keyboardBox.height : 0;
@@ -95,33 +96,57 @@ export class TextActions {
         } else if (event.type() === Clutter.EventType.TOUCH_END) {
             this.drag = null;
             if (drag.moved) {
+                this.dismiss();
                 this.move(drag.left + dx, drag.top + dy);
                 const b = this.bounds;
                 this.settings.set_value('text-actions-position', new GLib.Variant('(dd)', [
                     (this.button.x - b.x) / b.width, (this.button.y - b.y) / b.height,
                 ]));
             } else {
-                this.open();
+                this.toggle();
             }
         } else if (drag.moved) {
+            if (this.bar.visible)
+                this.dismiss();
             this.move(drag.left + dx, drag.top + dy);
         }
         return Clutter.EVENT_STOP;
+    }
+
+    toggle() {
+        if (this.bar.visible)
+            this.dismiss();
+        else
+            this.open();
     }
 
     open() {
         if (!this.allowed || this.bar.visible)
             return;
         this.target = global.display.focus_window;
-        this.button.hide();
         this.bar.show();
         const b = this.bounds;
+        const {x, y, width, height} = this.button;
         const [, , w, h] = this.bar.get_preferred_size();
-        const scale = Math.min(1, (b.width + this.button.width) / w);
+        const left = x - b.x;
+        const right = b.width - left;
+        const above = y - b.y;
+        const below = b.height - above;
+        const side = Math.max(left, right) >= w + this.gap;
+        // On narrow displays use the space above or below the button.
+        const scale = Math.min(1, (b.width + width) / w, (b.height + height) / h,
+            side ? 1 : Math.max(1, Math.max(above, below) - this.gap) / h);
         this.bar.set_scale(scale, scale);
-        this.bar.set_position(Math.round(Math.clamp(this.button.x + (this.button.width - w * scale) / 2,
-            b.x, Math.max(b.x, b.x + b.width + this.button.width - w * scale))),
-        Math.round(Math.clamp(this.button.y, b.y, Math.max(b.y, b.y + b.height + this.button.height - h * scale))));
+        const bw = Math.ceil(w * scale);
+        const bh = Math.ceil(h * scale);
+        const px = side
+            ? (left > right ? x - this.gap - bw : x + width + this.gap)
+            : x + (width - bw) / 2;
+        const py = side
+            ? y + (height - bh) / 2
+            : (above > below ? y - this.gap - bh : y + height + this.gap);
+        this.bar.set_position(Math.round(Math.clamp(px, b.x, b.x + b.width + width - bw)),
+            Math.round(Math.clamp(py, b.y, b.y + b.height + height - bh)));
     }
 
     outside(event) {
@@ -129,7 +154,7 @@ export class TextActions {
             return;
         if (event.type() === Clutter.EventType.TOUCH_BEGIN || event.type() === Clutter.EventType.BUTTON_PRESS) {
             const actor = global.stage.get_event_actor(event);
-            if (!actor || !this.bar.contains(actor))
+            if (!actor || (!this.bar.contains(actor) && !this.button.contains(actor)))
                 this.dismiss();
         }
     }
