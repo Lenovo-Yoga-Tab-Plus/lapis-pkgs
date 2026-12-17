@@ -26,7 +26,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             rows[key] = row;
         };
         const bar = group('Tablet dock', 'Tap an app to launch or switch windows. Hold for window selection, pinning and reordering. Swipe the handle or tap it for tools.');
-        choices(bar, 'placement', 'Tools and compact handle position', ['Left hand', 'Center', 'Right hand']);
+        choices(bar, 'placement', 'Floating dock and tools position', ['Left hand', 'Center', 'Right hand']);
         choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px']);
         for (const [key, title] of [
             ['pinned', 'Show GNOME favorites'],
@@ -96,7 +96,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         const gestures = group('Shortcuts', 'Hold for 450 ms and release. A long upward swipe travels at least 2½ times the swipe distance.');
         for (const [key, title] of [
             ['leading', 'Left button'], ['trailing', 'Right button'],
-            ['hold', 'Hold and release'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
+            ['double-tap', 'Double tap handle'], ['hold', 'Hold and release'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
             ['left', 'Swipe left'], ['right', 'Swipe right'],
         ]) {
             const ids = Object.keys(actions).filter(id => id !== 'overview' ||
@@ -146,6 +146,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         });
         const footer = new Adw.PreferencesGroup();
         footer.add(reset);
+        addOptions(window, settings);
         addCompanions(window);
         page.add(footer);
     }
@@ -199,6 +200,27 @@ function addCompanions(window) {
         if (!settings)
             continue;
         const group = new Adw.PreferencesGroup({title: name});
+        const overlap = suffix === 'touchup' ? 'navigation-bar-enabled' : 'bottom-edge-swipe-activation';
+        const shell = new Gio.Settings({schema_id: 'org.gnome.shell'});
+        if (settings.settings_schema.has_key(overlap) && shell.get_strv('enabled-extensions').includes(uuid)) {
+            const row = new Adw.ActionRow({title: 'Bottom edge conflict',
+                subtitle: 'Another control uses the same area as the dock.'});
+            const fix = new Gtk.Button({label: 'Keep dock only', valign: Gtk.Align.CENTER});
+            const sync = () => {
+                row.visible = suffix === 'touchup' ? settings.get_boolean(overlap) : settings.get_string(overlap) !== 'off';
+            };
+            fix.connect('clicked', () => {
+                if (suffix === 'touchup')
+                    settings.set_boolean(overlap, false);
+                else
+                    settings.set_string(overlap, 'off');
+            });
+            const id = settings.connect('changed::' + overlap, sync);
+            window.connect('close-request', () => { settings.disconnect(id); return false; });
+            sync();
+            row.add_suffix(fix);
+            group.add(row);
+        }
         if (!page.get_parent())
             window.add(page);
         page.add(group);
@@ -228,4 +250,102 @@ function addCompanions(window) {
             }
         }
     }
+}
+
+function addOptions(window, settings) {
+    const page = new Adw.PreferencesPage({title: 'Customize', icon_name: 'preferences-desktop-appearance-symbolic'});
+    window.add(page);
+    const group = title => {
+        const g = new Adw.PreferencesGroup({title});
+        page.add(g);
+        return g;
+    };
+    const bind = (g, row, key, prop) => {
+        g.add(row);
+        settings.bind(key, row, prop, Gio.SettingsBindFlags.DEFAULT);
+    };
+    const toggle = (g, key, title, subtitle = '') =>
+        bind(g, new Adw.SwitchRow({title, subtitle}), key, 'active');
+    const number = (g, key, title, step = 1) => {
+        const [, range] = settings.settings_schema.get_key(key).get_range().recursiveUnpack();
+        const row = Adw.SpinRow.new_with_range(range[0], range[1], step);
+        row.title = title;
+        bind(g, row, key, 'value');
+    };
+    const combo = (g, key, title, labels) =>
+        bind(g, new Adw.ComboRow({title, model: Gtk.StringList.new(labels)}), key, 'selected');
+
+    const design = group('Dock preview');
+    const preview = new Gtk.DrawingArea({content_height: 106});
+    design.add(preview);
+    preview.set_draw_func((_widget, cr, width, height) => {
+        const val = key => settings.get_int(key);
+        const compact = settings.get_boolean('compact');
+        const w = compact ? 100 : width * [1, 0.85, 0.66][val('layout')];
+        const h = ([48, 56, 64][val('size')] + 2 * val('padding')) * 0.8;
+        const x = (width - w) / 2;
+        const y = (height - h) / 2;
+        const rounded = (a, b, c, d, r) => {
+            r = Math.min(c / 2, d / 2, r);
+            for (const [i, [cx, cy]] of [[c-r, r], [c-r, d-r], [r, d-r], [r,r]].entries())
+                cr.arc(a+cx, b+cy, r, (i-1)*Math.PI/2, i*Math.PI/2);
+            cr.closePath();
+            cr.fill();
+        };
+        cr.setSourceRGBA(0.35,0.38,0.42,val('blur-radius') ? 0.22+val('tint-opacity')/140 : 1);
+        rounded(x,y,w,h,val('corners'));
+        const size = Math.min(h-10, val('icon-size') * 0.8);
+        if (!compact) {
+            for (let i=0, a=x+12; a+size<x+w-84; a+=size+val('gap')+6, i++) {
+                cr.setSourceRGBA(0.25 + (i%3)*0.25,0.5,0.92-(i%3)*0.24,0.95);
+                rounded(a,(height-size)/2,size,size,size/4);
+            }
+        }
+        const accent = Adw.StyleManager.get_default().accent_color_rgba;
+        const color = [[accent.red,accent.green,accent.blue],[1,1,1],[0.05,0.05,0.05],[0.2,0.5,1],[1,0.4,0.45]][val('handle-color')];
+        cr.setSourceRGB(...color);
+        const line = val('handle-width')*0.8;
+        rounded(x+w-45-line/2,(height-val('handle-height'))/2,line,val('handle-height'),6);
+    });
+    const changed = settings.connect('changed', () => preview.queue_draw());
+    window.connect('close-request', () => { settings.disconnect(changed); return false; });
+    const layouts = ['Full width', 'Floating', 'Compact dock'];
+    combo(design, 'layout', 'Layout', layouts);
+    combo(design, 'portrait-layout', 'Portrait layout', ['Same as landscape', ...layouts]);
+    combo(design, 'portrait-size', 'Portrait touch targets', ['Same as landscape', '48 px', '56 px', '64 px']);
+    for (const [key, title] of [['icon-size','Icon size'],['gap','Icon spacing'],['padding','Vertical padding'],
+        ['corners','Corner radius'],['handle-width','Handle width'],['handle-height','Handle thickness']])
+        number(design, key, title + ' (px)');
+    combo(design, 'handle-color', 'Handle color', ['System accent','White','Black','Blue','Coral']);
+    number(design,'saturation','Tint saturation (%)',5);
+    const apps = group('Apps and gestures');
+    for (const [key,title] of [
+        ['labels','App labels'],['badges','Unread notification counts'],['workspace-dots','Workspace buttons'],
+        ['separator','Separate pinned and running apps'],['magnify','Enlarge icons as you slide'],
+        ['previews','Window previews on hold'],['drag-icons','Drag pins to reorder or drag a window to a screen edge to tile'],
+        ['interactive','Follow upward swipes into Overview'],['hints','Preview handle actions'],
+        ['quick-levels','Swipe vertically on the left button for brightness or right for volume'],
+        ['auto-animate','Animate app launches and dock transitions'],['battery-indicator','Battery and charging status'],
+        ['wallpaper-color','Tint from wallpaper'],['adaptive-blur','Reduce blur on low battery or high GPU frequency'],
+        ['stylus-guard','Ignore dock touches while the pen is in use']])
+        toggle(apps,key,title);
+    const modes = group('Profiles');
+    toggle(modes,'game-mode','Game mode','Protect against accidental touches. Use Overview to reach the dock.');
+    toggle(modes,'reading-mode','Reading mode','Hide the dock after inactivity and temporarily adjust brightness.');
+    number(modes,'reading-brightness','Reading brightness (%)');
+    for (const [key,title] of [['hidden-apps','Hide dock'],['protected-apps','Disable gestures'],['reading-apps','Use reading mode']]) {
+        const row = new Adw.EntryRow({title: title + ' · desktop IDs, comma separated', show_apply_button: true});
+        const sync = () => { row.text = settings.get_strv(key).join(', '); };
+        sync();
+        row.connect('apply', () => settings.set_strv(key, row.text.split(',').map(s => s.trim()).filter(Boolean)));
+        const id = settings.connect('changed::' + key, sync);
+        window.connect('close-request', () => {settings.disconnect(id); return false;});
+        modes.add(row);
+    }
+    const tools = group('Tablet tools');
+    toggle(tools,'split-keyboard','Split floating keyboard');
+    number(tools,'keyboard-width','Floating keyboard width (%)');
+    number(tools,'keyboard-size','Key height (px)');
+    toggle(tools,'clipboard-history','Remember copied text','Opt in to store up to 10 text entries in memory. Copies may include passwords. Locking clears the list.');
+    number(tools,'clip-time','Clear history after inactivity (minutes)');
 }
