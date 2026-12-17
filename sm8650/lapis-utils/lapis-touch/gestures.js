@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Coordinates are logical pixels. Decide only on release, never on each motion.
+export const HOLD_MS = 450;
+
+// Preview and release use the same thresholds, in logical pixels.
 export function gesture(dx, dy, duration, threshold, excursion) {
     const x = Math.abs(dx);
     const y = Math.abs(dy);
     if (excursion <= 12 && Math.max(x, y) <= 12)
-        return duration >= 450 ? 'hold' : 'tap';
+        return duration >= HOLD_MS ? 'hold' : 'tap';
     if (x >= threshold && x > y * 1.25)
         return dx < 0 ? 'left' : 'right';
     if (-dy >= threshold && y > x * 1.25)

@@ -85,6 +85,10 @@ export default class TouchPreferences extends ExtensionPreferences {
         choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
+        const animate = new Adw.SwitchRow({title: 'Animate gesture handle',
+            subtitle: 'Follow swipes and signal when a gesture is ready.'});
+        motion.add(animate);
+        bind(animate, 'animate-handle', 'active');
         choices(motion, 'speed', 'Animation duration', ['System default', 'Quick · 80%', 'Fast · 60%']);
         const distance = Adw.SpinRow.new_with_range(20, 100, 2);
         distance.title = 'Swipe distance in logical pixels';

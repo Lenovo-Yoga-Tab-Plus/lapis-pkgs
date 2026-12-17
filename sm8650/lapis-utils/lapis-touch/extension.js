@@ -8,7 +8,7 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Dock} from './dock.js';
-import {actions, gesture, placement} from './gestures.js';
+import {actions, gesture, HOLD_MS, placement} from './gestures.js';
 
 const center = Clutter.ActorAlign.CENTER;
 const column = Clutter.Orientation.VERTICAL;
@@ -63,6 +63,13 @@ export default class LapisTouch extends Extension {
                     this._position();
             });
         }
+        this._watch(this._motion, 'notify::enable-animations', () => {
+            if (!this._motion.enable_animations) {
+                if (this._stroke)
+                    this._stroke.animate = false;
+                this._resetLine(false);
+            }
+        });
         this._watch(this._scale, 'notify::scale-factor', () => this._build());
         this._speed();
         this._build();
@@ -164,6 +171,15 @@ export default class LapisTouch extends Extension {
         const handle = new St.Button({style_class: 'lt-handle', can_focus: true,
             accessible_name: 'Tablet tools', child: new St.Widget({style_class: 'lt-line',
                 x_align: center, y_align: center})});
+        handle.child.set_pivot_point(0.5, 0.5);
+        handle.connect('notify::pressed', () => {
+            if (this._stroke || !this._animateHandle())
+                return;
+            if (handle.pressed)
+                this._shapeLine('press');
+            else
+                this._resetLine(true);
+        });
         handle.connect('touch-event', (_actor, event) => this._touch(event));
         handle.connect('clicked', () => this._open());
         bar.add_child(handle);
@@ -173,6 +189,7 @@ export default class LapisTouch extends Extension {
         if (auto) {
             this._tab = button('Show dock', new St.Widget({style_class: 'lt-line',
                 x_align: center, y_align: center}), () => this._scheduleHide(), 'lt-tab');
+            this._tab.child.set_pivot_point(0.5, 0.5);
             this._tab.hide();
             Main.layoutManager.addChrome(this._tab);
             frame.connect('captured-event', (_, event) => {
@@ -220,6 +237,13 @@ export default class LapisTouch extends Extension {
                 this._hideId = 0;
                 this._frame.hide();
                 this._tab.show();
+                if (this._animateHandle()) {
+                    const line = this._tab.child;
+                    line.scale_x = 0.5;
+                    line.translation_y = 6 * this._scale.scale_factor;
+                    line.ease({scale_x: 1, translation_y: 0, duration: 180,
+                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+                }
                 return GLib.SOURCE_REMOVE;
             });
     }
@@ -275,9 +299,61 @@ export default class LapisTouch extends Extension {
         this._dock?.resize(width - handleWidth - size - (narrow ? 0 : this._keys.length * size));
     }
 
+    _animateHandle() {
+        return this._motion.enable_animations && this._settings.get_boolean('animate-handle');
+    }
+
+    _shapeLine(state) {
+        const line = this._handle.child;
+        const wide = this._handle.width > this._size;
+        const stretch = state === 'far-up' ? 1.52 : state === 'press' ? 1.13 : 1.32;
+        line.ease({
+            scale_x: wide ? stretch : 1,
+            scale_y: state === 'press' ? 1.28 : state === 'far-up' ? 2 : 1.65,
+            duration: 105,
+            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+        });
+    }
+
+    _resetLine(animate) {
+        if (this._holdId) {
+            GLib.Source.remove(this._holdId);
+            this._holdId = 0;
+        }
+        const line = this._handle?.child;
+        if (!line)
+            return;
+        line.remove_all_transitions();
+        const rest = {scale_x: 1, scale_y: 1, translation_x: 0, translation_y: 0};
+        if (animate && this._animateHandle())
+            line.ease({...rest, duration: 230, mode: Clutter.AnimationMode.EASE_OUT_BACK});
+        else
+            line.set(rest);
+    }
+
     _cancel() {
+        const tracking = !!this._stroke;
         this._stroke = null;
         this._handle?.remove_style_pseudo_class('tracking');
+        if (tracking)
+            this._resetLine(true);
+    }
+
+    _trackLine(dx, dy, elapsed) {
+        const s = this._stroke;
+        const scale = this._scale.scale_factor;
+        const line = this._handle.child;
+        // Move only the painted line. The touch target stays fixed.
+        const room = Math.max(0, (this._handle.width - 60 * scale) / 2);
+        line.translation_x = Math.min(13 * scale, room) * Math.tanh(dx / s.threshold);
+        line.translation_y = 12 * scale * Math.tanh(dy / s.threshold);
+        const key = gesture(dx, dy, elapsed, s.threshold, s.excursion);
+        const state = key && key !== 'tap' && this._settings.get_string(key) !== 'none'
+            ? key : 'press';
+        if (s.state !== state) {
+            s.state = state;
+            this._shapeLine(state);
+        }
     }
 
     _touch(event) {
@@ -296,8 +372,19 @@ export default class LapisTouch extends Extension {
                 this._cancel();
                 return Clutter.EVENT_STOP;
             }
-            this._stroke = {x, y, slot, start: event.get_time(), excursion: 0};
+            this._stroke = {x, y, slot, start: event.get_time(), excursion: 0,
+                threshold: this._settings.get_int('threshold'), animate: this._animateHandle()};
             this._handle.add_style_pseudo_class('tracking');
+            if (this._stroke.animate) {
+                this._handle.child.remove_all_transitions();
+                this._trackLine(0, 0, 0);
+                this._holdId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOLD_MS, () => {
+                    this._holdId = 0;
+                    if (this._stroke?.excursion <= 12)
+                        this._trackLine(0, 0, HOLD_MS);
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
             return Clutter.EVENT_STOP;
         }
         const s = this._stroke;
@@ -306,10 +393,12 @@ export default class LapisTouch extends Extension {
         const dx = (x - s.x) / this._scale.scale_factor;
         const dy = (y - s.y) / this._scale.scale_factor;
         s.excursion = Math.max(s.excursion, Math.abs(dx), Math.abs(dy));
+        const elapsed = (event.get_time() - s.start) >>> 0;
+        if (type === Clutter.EventType.TOUCH_UPDATE && s.animate)
+            this._trackLine(dx, dy, elapsed);
         if (type === Clutter.EventType.TOUCH_END) {
             this._cancel();
-            const key = gesture(dx, dy, (event.get_time() - s.start) >>> 0,
-                this._settings.get_int('threshold'), s.excursion);
+            const key = gesture(dx, dy, elapsed, s.threshold, s.excursion);
             if (key === 'tap')
                 this._open();
             else if (key)
