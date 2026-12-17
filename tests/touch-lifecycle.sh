@@ -14,6 +14,7 @@ cp -r sm8650/lapis-utils/lapis-touch/. "$ext/"
 glib-compile-schemas --strict "$ext/schemas"
 mv "$ext/extension.js" "$ext/subject.js"
 cat >"$ext/extension.js" <<'JS'
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -89,12 +90,16 @@ export default class Test extends LapisTouch {
         Main.overview.hide();
         await wait(800);
         await this.checkQuickSettings();
+        this._settings.set_int('corners', 40);
         const frame = this._frame;
         this._settings.set_boolean('wallpaper-color', true);
         for (const radius of [42, 0, 12, 0, 28]) {
             this._settings.set_int('blur-radius', radius);
             await wait(100);
             const effect = this._backdrop.get_effect('lt-blur');
+            if (effect && Clutter.ShaderEffect?.new_with_snippet &&
+                !this._mask.get_effect('lt-round'))
+                throw new Error('Missing rounded wallpaper clip');
             if (frame !== this._frame || this._backdrop.visible !== !!radius ||
                 !!effect !== !!radius || (!radius && (this._tint.opacity !== 0 || frame.style.includes('transparent'))))
                 throw new Error('Incorrect backdrop state at radius ' + radius);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Clutter from 'gi://Clutter';
+import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
@@ -154,7 +155,7 @@ export default class LapisTouch extends Extension {
         this._pressed = false;
         const frame = this._frame;
         this._background?.disconnectObject(this._backdrop);
-        this._background = this._backdrop = this._wallpaper = null;
+        this._background = this._mask = this._backdrop = this._wallpaper = null;
         this._frame = this._tint = null;
         this._bar = this._overview = null;
         frame?.destroy();
@@ -170,6 +171,30 @@ export default class LapisTouch extends Extension {
         this._wallpaper.set_size(monitor.width, monitor.height);
         this._wallpaper.set_position(monitor.x - this._frame.x, monitor.y - this._frame.y);
         this._backdrop.set_size(this._frame.width, this._frame.height);
+    }
+
+    _roundBackdrop(corners) {
+        // CSS rounds a widget's own paint only. Clip the blurred clone after
+        // filtering so the blur cannot spread back across the rounded edge.
+        if (!Clutter.ShaderEffect?.new_with_snippet)
+            return;
+        const {width, height} = this._frame;
+        const radius = Math.min(corners * this._scale.scale_factor, width / 2, height / 2);
+        const key = [width, height, radius].join(',');
+        if (this._mask._geometry === key)
+            return;
+        this._mask.remove_effect_by_name('lt-round');
+        if (radius > 0) {
+            const snippet = Cogl.Snippet.new(Cogl.SnippetHook.FRAGMENT, null, `
+                vec2 size = vec2(${width.toFixed(2)}, ${height.toFixed(2)});
+                float r = ${radius.toFixed(2)};
+                vec2 corner = abs(cogl_tex_coord0_in.xy - 0.5) * size - size * 0.5 + r;
+                float distanceToEdge = length(max(corner, vec2(0.0))) - r;
+                cogl_color_out *= 1.0 - smoothstep(-0.5, 0.5, distanceToEdge);
+            `);
+            this._mask.add_effect_with_name('lt-round', Clutter.ShaderEffect.new_with_snippet(snippet));
+        }
+        this._mask._geometry = key;
     }
 
     _updateBlur() {
@@ -203,6 +228,7 @@ export default class LapisTouch extends Extension {
             return;
         }
         this._syncWallpaper();
+        this._roundBackdrop(corners);
         if (!this._backdrop.visible)
             this._backdrop.show();
         if (!effect) {
@@ -252,7 +278,10 @@ export default class LapisTouch extends Extension {
         // Only the cropped strip is rendered into the blur effect.
         this._backdrop = new St.Widget({layout_manager: new Clutter.FixedLayout(),
             clip_to_allocation: true, x_expand: true, y_expand: true});
-        frame.add_child(this._backdrop);
+        this._mask = new St.Widget({layout_manager: new Clutter.BinLayout(),
+            clip_to_allocation: true, x_expand: true, y_expand: true});
+        frame.add_child(this._mask);
+        this._mask.add_child(this._backdrop);
         this._wallpaper = new Clutter.Clone();
         this._backdrop.add_child(this._wallpaper);
         this._background = Main.layoutManager._bgManagers?.[Main.layoutManager.primaryIndex];
