@@ -59,6 +59,10 @@ inactivity timeout clears this list. It does not erase the system clipboard.
 ## Checks
 
 Run `gjs -m gestures.test.gjs` and `glib-compile-schemas --strict --dry-run schemas`.
+From the repository root, run `bash tests/touch-lifecycle.sh` on a machine
+with GNOME Shell and headless Wayland support. This checks immediate tool
+dismissal, normal panel opening and shutdown on a private session bus.
+
 For a Shell update, test switching from both collapsed modes to Always
 visible with a maximized window. Confirm the window ends at the dock and
 the dock stays visible past the delay. Check Overview, All Apps and a
