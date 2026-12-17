@@ -331,6 +331,8 @@ ORDER = ["dynamic", "movie", "music", "game", "voice", "spatial"]
 SPEAKER_VOLMAX_UNITS = 128.0
 SPEAKER_VOLMAX_MAX_DB = 8.0
 SPEAKER_LIMIT_RELEASE = 0.15
+DEFAULT_BYPASS_GAIN_DB = 3
+MAX_BYPASS_GAIN_DB = 6
 ENDPOINTS = {
     "speaker": {
         "bass_db": 44 / 16,
@@ -423,6 +425,7 @@ ENDPOINT_KEYS = (
     "surround_level",
     "leveler",
     "volmax_on",
+    "bypass_gain",
 )
 
 
@@ -440,6 +443,7 @@ def default_endpoint_settings():
         "surround_level": None,
         "leveler": None,
         "volmax_on": True,
+        "bypass_gain": DEFAULT_BYPASS_GAIN_DB,
     }
 
 
@@ -497,6 +501,10 @@ def sanitize_endpoint_settings(raw):
         cfg["leveler"] = leveler
     if "volmax_on" in raw:
         cfg["volmax_on"] = bool(raw["volmax_on"])
+    try:
+        cfg["bypass_gain"] = max(0, min(MAX_BYPASS_GAIN_DB, int(raw.get("bypass_gain", DEFAULT_BYPASS_GAIN_DB))))
+    except (TypeError, ValueError, OverflowError):
+        pass
     return cfg
 
 
@@ -599,9 +607,15 @@ def effective_dialog_steps(state):
 
 
 def effective_surround_units(state):
+    if not state["enabled"]:
+        return 0
     override = state.get("surround_level")
     if override is not None:
         return override
+    # External outputs include Bluetooth earbuds, which may already apply
+    # spatial processing. Keep stereo by default and honor explicit overrides.
+    if state["endpoint"] == "other":
+        return 0
     return PROFILES[state["profile"]][state["endpoint"]]["surround"]
 
 
@@ -660,7 +674,7 @@ def chain_targets(state):
     tune = ENDPOINTS[ep]
     enabled = bool(state["enabled"])
     dialog_steps = effective_dialog_steps(state) if enabled else 0
-    surround_units = effective_surround_units(state) if enabled else 0
+    surround_units = effective_surround_units(state)
     vbass_level = effective_vbass_level(state) if enabled else 0
     g_main, g_side, g_hilb, g_xtc = spatial_gains(ep, surround_units)
     loud_on = enabled and bool(state.get("volmax_on", True))
@@ -697,7 +711,7 @@ def chain_targets(state):
         "dyn_hi_release": lvl["hi"]["release"],
         "dyn_hi_knee": lvl["hi"]["knee"],
         "dyn_hi_makeup": lvl["hi"]["makeup"] * makeup_scale,
-        "loud": volmax_db(ep, spec["volmax"], loud_on),
+        "loud": volmax_db(ep, spec["volmax"], loud_on) if enabled else state["bypass_gain"],
         "limit": tune["limit"] if enabled or guard else 0.0,
         "release": SPEAKER_LIMIT_RELEASE if guard else 0.05,
         "mix": 1.0 if enabled else 0.0,
@@ -813,6 +827,8 @@ def stock_control_params(state):
     vb_ov = state.get("vbass_level")
     dlg_ov = state.get("dialog_level")
     sur_ov = state.get("surround_level")
+    if ep == "other" and sur_ov is None:
+        sur_ov = 0
     is_spk = ep == "speaker"
     # Stock has no extra high-pass here: the AW_AFE crossover in the ADSP
     # routes sub-bass to the woofers. Keep only a 20 Hz rumble guard, same
@@ -829,11 +845,8 @@ def stock_control_params(state):
         "dap:Surround Boost": -1.0 if sur_ov is None else float(sur_ov),
         "dap:Volume Leveler": -1.0 if lvl_ov is None else float(STOCK_LEVELER_AMOUNT.get(lvl_ov, 0)),
         "dap:Volume Max": 1.0 if state.get("volmax_on", True) else 0.0,
-        # The speaker UCM uses unity gain. Keep the high-pass and peak
-        # limiter in circuit even when the user bypasses Dolby. Limiter
-        # input gain stays at 0 dB (stock has no extra drive here; the
-        # +2 dB from the LUT[0] era compensated for the missing AFE gain).
-        "dap:Output Gain (dB)": 0.0,
+        # Smooth the dry gain inside DAP, ahead of the existing limiter.
+        "dap:Output Gain (dB)": 0.0 if state["enabled"] else float(state["bypass_gain"]),
         "hp1L:Freq": hp_freq,
         "hp1R:Freq": hp_freq,
         "hp2L:Freq": hp_freq,
@@ -1681,6 +1694,7 @@ def status_dict(state):
         "leveler": state["leveler"],
         "leveler_effective": (state.get("leveler") or "auto") if stock else effective_leveler(state),
         "volmax_on": bool(state.get("volmax_on", True)),
+        "bypass_gain": state["bypass_gain"],
         "node": node,
         "default": default_sink_name(),
         "playback": playback_target(),
@@ -1733,6 +1747,7 @@ def print_status(state, as_json=False):
     print(f"leveler={'auto' if info['leveler'] is None else info['leveler']}")
     print(f"leveler_effective={info['leveler_effective']}")
     print(f"volmax_on={'on' if info['volmax_on'] else 'off'}")
+    print(f"bypass_gain={info['bypass_gain']}")
     print(f"node={info['node'] if info['node'] is not None else ''}")
     print(f"default={info['default']}")
     print(f"playback={info['playback']}")
@@ -1859,6 +1874,8 @@ def main():
     leveler_p.add_argument("value", choices=["auto", *LEVELER_MODES])
     volmax_p = sub.add_parser("volmax")
     volmax_p.add_argument("value", choices=["on", "off"])
+    bypass = sub.add_parser("bypass-gain", help="set the gain in dB when Dolby is off for this output")
+    bypass.add_argument("db", type=int, choices=range(MAX_BYPASS_GAIN_DB + 1))
     args = parser.parse_args()
     cmd = args.cmd or "status"
 
@@ -1873,6 +1890,9 @@ def main():
     with state_lock():
         state = load_state()
         previous = chain_targets(state)
+        target = valid_target_sink(default_sink_name())
+        if target:
+            switch_endpoint(state, endpoint_for(target))
         if cmd == "on":
             state["enabled"] = True
         elif cmd == "off":
@@ -1933,17 +1953,15 @@ def main():
             state["leveler"] = None if args.value == "auto" else args.value
         elif cmd == "volmax":
             state["volmax_on"] = args.value == "on"
+        elif cmd == "bypass-gain":
+            state["bypass_gain"] = args.db
         elif cmd == "reset":
             defaults = default_endpoint_settings()
             for key in ENDPOINT_KEYS:
                 state[key] = defaults[key]
-        elif cmd == "apply":
-            detected = endpoint_for(default_sink_name())
-            if detected:
-                switch_endpoint(state, detected)
 
         try:
-            apply_state(state, previous=previous)
+            apply_state(state, previous=previous, target_sink=target)
         except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
             print(f"lapis-dolby: {exc}", file=sys.stderr)
             return 1

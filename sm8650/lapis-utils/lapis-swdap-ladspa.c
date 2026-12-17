@@ -1271,13 +1271,16 @@ static void apply_profile_and_overrides(
     const DaxTuning *t = &g_xml.tunings[ep_idx];
     void *st = inst->state;
 
+    /* An explicit zero means plain stereo, including any adaptive paths. */
+    const int spatial = surround_ov != 0;
+
     /* Media Intelligence adaptive steering */
     if (a->mi2dv_leveler_steering_enable_set) a->mi2dv_leveler_steering_enable_set(st, pr->mi_dv_leveler);
     if (a->mi2ieq_steering_enable_set) a->mi2ieq_steering_enable_set(st, pr->mi_ieq);
-    if (a->mi2surround_compressor_steering_enable_set) a->mi2surround_compressor_steering_enable_set(st, pr->mi_surround_comp);
-    if (a->mi2adaptive_virtualizer_steering_enable_set) a->mi2adaptive_virtualizer_steering_enable_set(st, pr->mi_adaptive_virt);
+    if (a->mi2surround_compressor_steering_enable_set) a->mi2surround_compressor_steering_enable_set(st, spatial ? pr->mi_surround_comp : 0);
+    if (a->mi2adaptive_virtualizer_steering_enable_set) a->mi2adaptive_virtualizer_steering_enable_set(st, spatial ? pr->mi_adaptive_virt : 0);
     if (a->mi2dialog_enhancer_steering_enable_set) a->mi2dialog_enhancer_steering_enable_set(st, pep->mi_dialog_steering);
-    if (a->mi2virtualizer_binaural_steering_enable_set) a->mi2virtualizer_binaural_steering_enable_set(st, pep->mi_virt_binaural);
+    if (a->mi2virtualizer_binaural_steering_enable_set) a->mi2virtualizer_binaural_steering_enable_set(st, spatial ? pep->mi_virt_binaural : 0);
     if (a->volume_modeler_enable_set) a->volume_modeler_enable_set(st, pr->volume_modeler_enable);
 
     /* Virtualizer mode & rendering config */
@@ -1306,7 +1309,7 @@ static void apply_profile_and_overrides(
         if (a->headphone_virtualizer_mode_set) a->headphone_virtualizer_mode_set(st, 0);
     }
     if (a->virtualizer_start_band_set) a->virtualizer_start_band_set(st, pep->virtualizer_start_band);
-    if (a->surround_decoder_enable_set) a->surround_decoder_enable_set(st, pep->surround_decoder_enable);
+    if (a->surround_decoder_enable_set) a->surround_decoder_enable_set(st, spatial ? pep->surround_decoder_enable : 0);
     if (a->surround_boost_set) a->surround_boost_set(st, surround_boost);
 
     /* Bass enhancer & Virtual Bass */

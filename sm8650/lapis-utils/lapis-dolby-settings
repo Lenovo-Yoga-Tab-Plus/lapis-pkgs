@@ -117,6 +117,7 @@ COMMAND_ORDER = [
     "surround",
     "leveler",
     "volmax",
+    "bypass-gain",
 ]
 
 
@@ -163,6 +164,7 @@ def parse_status(text):
         "leveler": "auto",
         "leveler_effective": "off",
         "volmax_on": True,
+        "bypass_gain": 0,
         "node": "",
         "default": "",
         "playback": "",
@@ -197,6 +199,11 @@ def parse_status(text):
             state["bass_curve"] = curve if curve in (0, 1, 2) else 0
         except (TypeError, ValueError):
             state["bass_curve"] = 0
+    if "bypass_gain" in seen:
+        try:
+            state["bypass_gain"] = max(0, min(6, int(state["bypass_gain"])))
+        except (TypeError, ValueError):
+            state["bypass_gain"] = 0
     if "volmax_on" in seen:
         state["volmax_on"] = str(state["volmax_on"]).lower() in ("on", "true", "1")
     if any(
@@ -472,7 +479,7 @@ def main():
 
             self.surround_row = Adw.ComboRow(
                 title="Surround virtualizer",
-                subtitle="Band-limited speaker XTC + Hilbert 90° ambience (crossfeed on headphones)",
+                subtitle="Auto keeps external outputs and Bluetooth in stereo",
             )
             self.surround_row.set_model(Gtk.StringList.new([label for _key, label in SURROUND_OPTIONS]))
             self.surround_row.connect("notify::selected", self.on_surround)
@@ -492,6 +499,13 @@ def main():
             )
             self.volmax_row.connect("notify::active", self.on_volmax)
             enhance.add(self.volmax_row)
+            self.bypass_row = Adw.ComboRow(
+                title="Volume with Dolby off",
+                subtitle="Gain for this output. The peak limiter stays active.",
+                model=Gtk.StringList.new(["No boost", *[f"+{db} dB" for db in range(1, 7)]]),
+            )
+            self.bypass_row.connect("notify::selected", self.on_bypass_gain)
+            enhance.add(self.bypass_row)
             page.add(enhance)
 
             reset_group = Adw.PreferencesGroup()
@@ -610,6 +624,13 @@ def main():
                 return
             self.status_row.set_subtitle("Updating…")
             self.submit("volmax", ["volmax", "on" if row.get_active() else "off"])
+
+        def on_bypass_gain(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            db = row.get_selected()
+            if 0 <= db <= 6:
+                self.submit("bypass-gain", ["bypass-gain", str(db)])
 
         def on_reset(self, _button):
             if self._suppress or not self._ready:
@@ -822,6 +843,8 @@ def main():
                 volmax_on = bool(state.get("volmax_on", True))
                 if self.volmax_row.get_active() != volmax_on:
                     self.volmax_row.set_active(volmax_on)
+                self.bypass_row.set_visible("bypass_gain" in state["_seen"])
+                self.bypass_row.set_selected(state["bypass_gain"])
                 if not self._editing and not self._tone_want:
                     for band in TONE_BANDS:
                         if f"tone:{band}" in self._pending:
