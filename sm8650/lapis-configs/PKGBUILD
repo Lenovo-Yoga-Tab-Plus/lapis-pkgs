@@ -1,10 +1,10 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=42
+pkgrel=43
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
-depends=('glib2' 'iw')
+depends=('glib2' 'iw' 'python' 'libpulse')
 backup=('etc/machine-info' 'etc/xdg/kwinrc')
 install=lapis-configs.install
 source=(
@@ -39,8 +39,10 @@ source=(
   'lapis-wifi-suspend'
   'lapis-gnome-uclamp'
   '10-lapis-uclamp.conf'
+  'lapis-wait-audio'
+  '20-lapis-audio.conf'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' '9edb7af764b9ca976704d6f42ade0e586ad661278f153295111b7e57c709b4d5' '45196f27bcb205226fdb69858e231f5b620991fc55fc3d0c68f4b9b483549ca2')
 
 package() {
   install -Dm644 lapis.conf \
@@ -106,6 +108,10 @@ package() {
     "$pkgdir/usr/bin/lapis-gnome-uclamp"
   install -Dm644 10-lapis-uclamp.conf \
     "$pkgdir/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf"
+  install -Dm755 lapis-wait-audio \
+    "$pkgdir/usr/bin/lapis-wait-audio"
+  install -Dm644 20-lapis-audio.conf \
+    "$pkgdir/usr/lib/systemd/user/org.gnome.Shell@.service.d/20-lapis-audio.conf"
 
   install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.

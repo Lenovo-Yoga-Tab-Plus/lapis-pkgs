@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        42%{?dist}
+Release:        43%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -10,6 +10,7 @@ Requires:       glib2
 Requires:       iw
 Requires:       systemd
 Requires:       python3
+Requires:       /usr/bin/pactl
 
 %description
 USB gadget address, Wi-Fi MAC policy, camera rules, logind, the
@@ -84,6 +85,10 @@ install -Dm755 %{lapis_sourcedir}/lapis-gnome-uclamp \
     %{buildroot}/usr/bin/lapis-gnome-uclamp
 install -Dm644 %{lapis_sourcedir}/10-lapis-uclamp.conf \
     %{buildroot}/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf
+install -Dm755 %{lapis_sourcedir}/lapis-wait-audio \
+    %{buildroot}/usr/bin/lapis-wait-audio
+install -Dm644 %{lapis_sourcedir}/20-lapis-audio.conf \
+    %{buildroot}/usr/lib/systemd/user/org.gnome.Shell@.service.d/20-lapis-audio.conf
 
 mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
@@ -154,3 +159,5 @@ fi
 %config(noreplace) /etc/xdg/kwinrc
 /usr/bin/lapis-gnome-uclamp
 /usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf
+/usr/bin/lapis-wait-audio
+/usr/lib/systemd/user/org.gnome.Shell@.service.d/20-lapis-audio.conf
