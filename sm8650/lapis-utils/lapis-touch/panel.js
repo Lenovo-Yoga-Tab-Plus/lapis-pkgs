@@ -19,6 +19,9 @@ export class PanelStrip {
             this[key] = new St.BoxLayout({name: 'panel', style_class: 'lt-panel',
                 style: 'background-color: transparent; box-shadow: none; border: none; padding: 0; margin: 0;'});
         }
+        // At logout Shell destroys its UI without first disabling extensions.
+        // Child destruction must not queue a rebuild against the old panel.
+        bar.connect('destroy', () => this.stopUpdates());
         bar.add_child(this.left);
     }
 
@@ -101,10 +104,15 @@ export class PanelStrip {
         return [...this.entries.values()].some(e => e.indicator?.menu?.isOpen);
     }
 
-    destroy() {
+    stopUpdates() {
         this.dead = true;
         if (this.idle)
             GLib.Source.remove(this.idle);
+        this.idle = 0;
+    }
+
+    destroy() {
+        this.stopUpdates();
         for (const [source, id] of this.signals)
             source.disconnect(id);
         for (const [actor, entry] of this.entries) {

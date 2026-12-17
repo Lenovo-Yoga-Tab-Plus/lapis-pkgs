@@ -63,8 +63,12 @@ export class Dock {
             this.queue();
         };
         const tray = Main.messageTray;
-        this.signals.push([tray, tray.connect('source-added', (_, s) => attach(s))],
-            [tray, tray.connect('source-removed', (_, s) => detach(s))]);
+        // Shell can dispose the tray before the dock during logout. Let
+        // the signal tracker disconnect when either actor is destroyed.
+        tray.connectObject(
+            'source-added', (_, s) => attach(s),
+            'source-removed', (_, s) => detach(s),
+            this.row);
         for (const source of tray.getSources())
             attach(source);
         this.sources = sources;
