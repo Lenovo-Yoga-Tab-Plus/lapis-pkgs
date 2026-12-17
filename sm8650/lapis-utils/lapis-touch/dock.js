@@ -86,17 +86,13 @@ export class Dock {
             if (paged)
                 this.arrow(1, this.page < last);
         }
-        for (const {app, button, dots} of this.items) {
+        for (const {app, button, frost} of this.items) {
             const wins = this.windows(app);
             const active = wins.includes(global.display.focus_window);
             button.checked = active;
             const urgent = wins.some(w => w.demands_attention || w.urgent);
-            const count = Math.min(wins.length, 3);
-            for (let i = 0; i < 3; i++) {
-                const dot = dots.get_child_at_index(i);
-                dot.visible = i < count;
-                dot.style_class = urgent ? 'lt-dot lt-urgent' : 'lt-dot';
-            }
+            frost.visible = wins.length > 0;
+            frost.style_class = urgent ? 'lt-frost lt-attention' : 'lt-frost';
             button.accessible_name = app.get_name() + (wins.length ? ' · ' + wins.length + ' open' : '');
         }
     }
@@ -115,13 +111,16 @@ export class Dock {
 
     makeItem(app) {
         const stack = new St.Widget({layout_manager: new Clutter.BinLayout()});
+        // Tint the shared blurred backdrop once per running icon. Keep the
+        // icon itself sharp and avoid resampling the screen for each window.
+        const inset = 3 * St.ThemeContext.get_for_stage(global.stage).scale_factor;
+        const frost = new St.Widget({style_class: 'lt-frost', visible: false,
+            x_align: center, y_align: center,
+            width: this.size - 2 * inset, height: this.size - 2 * inset});
+        stack.add_child(frost);
         const face = app.create_icon_texture([32, 38, 44][this.settings.get_int('size')]);
         face.x_align = face.y_align = center;
         stack.add_child(face);
-        const dots = new St.BoxLayout({style_class: 'lt-dots', x_align: center, y_align: Clutter.ActorAlign.END});
-        for (let i = 0; i < 3; i++)
-            dots.add_child(new St.Widget({style_class: 'lt-dot'}));
-        stack.add_child(dots);
         const button = new St.Button({child: stack, can_focus: true, style_class: 'lt-app',
             width: this.size, height: this.size, button_mask: (St.ButtonMask.PRIMARY ?? St.ButtonMask.ONE) |
                 (St.ButtonMask.MIDDLE ?? St.ButtonMask.TWO) | (St.ButtonMask.SECONDARY ?? St.ButtonMask.THREE)});
@@ -156,7 +155,7 @@ export class Dock {
             });
         }
         this.row.add_child(button);
-        return {app, button, dots};
+        return {app, button, frost};
     }
 
     activate(app) {
