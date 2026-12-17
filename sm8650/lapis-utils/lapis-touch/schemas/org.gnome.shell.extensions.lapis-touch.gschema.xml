@@ -38,6 +38,8 @@
     <key name="saturation" type="i"><range min="0" max="160"/><default>100</default></key>
     <key name="clip-time" type="i"><range min="1" max="60"/><default>5</default></key>
     <key name="reading-brightness" type="i"><range min="5" max="100"/><default>38</default></key>
+    <key name="text-actions" type="b"><default>true</default></key>
+    <key name="text-actions-position" type="(dd)"><default>(1.0, 0.92)</default></key>
     <key name="keyboard-width" type="i"><range min="40" max="98"/><default>70</default></key>
     <key name="keyboard-size" type="i"><range min="32" max="70"/><default>44</default></key>
     <key name="labels" type="b"><default>false</default></key>

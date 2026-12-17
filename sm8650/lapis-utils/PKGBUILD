@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=81
+pkgrel=82
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -228,6 +228,8 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/panel.js"
   install -Dm644 "$startdir/lapis-touch/quick.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/quick.js"
+  install -Dm644 "$startdir/lapis-touch/textActions.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/textActions.js"
   install -Dm644 "$startdir/lapis-touch/prefs.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/touch@lapis/prefs.js"
   install -Dm644 "$startdir/lapis-touch/grip.svg" \

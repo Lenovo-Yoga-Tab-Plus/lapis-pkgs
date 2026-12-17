@@ -12,6 +12,7 @@ import {Tablet} from './tablet.js';
 import {PanelStrip} from './panel.js';
 import {Dock} from './dock.js';
 import {swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {TextActions} from './textActions.js';
 import {QuickLayout} from './quick.js';
 
 const center = Clutter.ActorAlign.CENTER;
@@ -40,18 +41,25 @@ export default class LapisTouch extends Extension {
         this._scale = St.ThemeContext.get_for_stage(global.stage);
         this._tablet = new Tablet(this._settings, () => this._updateBlur());
         this._tablet.clipboard();
+        this._text = new TextActions(this._settings, (...keys) => this._sendKeys(...keys));
         this._watch(Main.sessionMode, 'updated', () => this._tablet.clipboard());
         this._watch(Shell.WindowTracker.get_default(), 'notify::focus-app', () => {
+            this._text.dismiss();
             if (this._profile() !== this._policy)
                 this._build();
         });
         this._watch(global.stage, 'captured-event', (_, event) => {
+            this._text.outside(event);
             if ((event.type() === Clutter.EventType.MOTION || event.type() === Clutter.EventType.PROXIMITY_IN ||
                 event.type() === Clutter.EventType.BUTTON_PRESS) && event.get_device_tool?.())
                 this._pen = GLib.get_monotonic_time();
             return Clutter.EVENT_PROPAGATE;
         });
         this._watch(this._settings, 'changed', (_s, key) => {
+            if (key.startsWith('text-actions')) {
+                this._syncText();
+                return;
+            }
             if (key === 'wallpaper-color')
                 this._tablet.wallpaper();
             if (key === 'clipboard-history' || key === 'clip-time')
@@ -85,6 +93,8 @@ export default class LapisTouch extends Extension {
         this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => {
             if (this._strut && !this._placingKeyboard)
                 this._positionKeyboard();
+            if (Main.keyboard.visible && this._strut)
+                this._syncText();
         });
         this._watch(global.display, 'window-created', (_display, win) => this._trackWindow(win));
         this._watch(global.workspace_manager, 'active-workspace-changed', () => {
@@ -488,7 +498,14 @@ export default class LapisTouch extends Extension {
         this._keyboardOffset = null;
     }
 
+    _syncText() {
+        this._text?.sync(this._available && !this._blocked && !this._hideApp,
+            this._edge?.height ?? 0, this._scale.scale_factor);
+    }
+
     _onKeyboard() {
+        this._text?.keyboardChanged();
+        this._syncText();
         if (!this._frame || !this._strut || !this._available || !this._reserved || this._placingKeyboard)
             return;
         this._scheduleHide();
@@ -687,6 +704,7 @@ export default class LapisTouch extends Extension {
         this._frame.translation_y = 0;
         this._frame.visible = this._available;
         if (!monitor || !this._available) {
+            this._syncText();
             this._strut.set_size(0, 0);
             this._reserved = 0;
             this._restoreKeyboard();
@@ -726,6 +744,7 @@ export default class LapisTouch extends Extension {
         const reserved = height + gap;
         this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
             width: monitor.width, height: reserved};
+        this._syncText();
         this._syncTab(fullscreen, width, scale);
         const collapsed = fullscreen && !this._keyboardOpen();
         if (collapsed)
@@ -1393,6 +1412,8 @@ export default class LapisTouch extends Extension {
         this._restoreSpeed();
         this._hint?.destroy();
         this._hint = null;
+        this._text?.destroy();
+        this._text = null;
         this._quick?.restore();
         this._quick = null;
         this._tablet.destroy();

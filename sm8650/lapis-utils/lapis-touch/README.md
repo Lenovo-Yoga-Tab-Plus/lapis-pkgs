@@ -46,6 +46,19 @@ Settings. Tap the grid button for All Apps.
   solid theme background. Adaptive blur reduces the radius when the battery
   is at or below 20% and the tablet is not charging.
 
+## Floating text actions
+
+Tap the round keyboard button to show Select All, Cut, Copy, Paste and
+Keyboard. Drag the button to move it. Tap outside the strip to dismiss it.
+The edit buttons send Ctrl+A, Ctrl+X, Ctrl+C and Ctrl+V to the focused
+application. Applications with different shortcuts, including terminals,
+may interpret these differently. The strip never reads the clipboard.
+
+Keyboard opens or closes GNOME’s on-screen keyboard. If needed, the button
+temporarily enables the screen keyboard until you dismiss it. The button
+hides in Overview, full-screen apps and Game mode. Turn it off or reset its
+position under Customize → Tablet tools.
+
 ## Tablet tools
 
 Drag a tool by its title. Keys provides a basic Latin keyboard with a

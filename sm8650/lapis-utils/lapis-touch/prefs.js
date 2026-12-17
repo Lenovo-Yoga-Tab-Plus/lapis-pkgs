@@ -173,7 +173,6 @@ function addCompanions(window) {
             ['overview-vertical-swipe', 'Overview vertical swipes'],
             ['auto-maximize-windows', 'Maximize new windows'],
             ['window-tiling-flick', 'Flick to tile'],
-            ['text-action-fab', 'Floating text actions'],
         ]],
         ['Navigation and typing', 'touchup@mityax', 'touchup', [
             ['window-preview-gestures', 'Drag and dismiss window previews'],
@@ -337,6 +336,13 @@ function addOptions(window, settings) {
         modes.add(row);
     }
     const tools = group('Tablet tools');
+    toggle(tools, 'text-actions', 'Floating text actions',
+        'Drag the keyboard button to move it. Tap it for Select All, Cut, Copy, Paste and Keyboard.');
+    const resetPosition = new Adw.ActionRow({title: 'Button position'});
+    const reset = new Gtk.Button({label: 'Reset position', valign: Gtk.Align.CENTER});
+    reset.connect('clicked', () => settings.reset('text-actions-position'));
+    resetPosition.add_suffix(reset);
+    tools.add(resetPosition);
     toggle(tools,'split-keyboard','Split floating keyboard');
     number(tools,'keyboard-width','Floating keyboard width (%)');
     number(tools,'keyboard-size','Key height (px)');

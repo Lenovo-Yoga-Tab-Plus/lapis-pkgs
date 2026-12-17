@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-2.0-only
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import St from 'gi://St';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+
+const OSK = 'screen-keyboard-enabled';
+const actions = [
+    ['Select All', 'edit-select-all', Clutter.KEY_a],
+    ['Cut', 'edit-cut', Clutter.KEY_x],
+    ['Copy', 'edit-copy', Clutter.KEY_c],
+    ['Paste', 'edit-paste', Clutter.KEY_v],
+    ['Keyboard', 'input-keyboard', null],
+];
+
+export class TextActions {
+    constructor(settings, sendKeys) {
+        this.settings = settings;
+        this.sendKeys = sendKeys;
+        this.access = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'});
+        this.button = new St.Button({
+            accessible_name: 'Text actions', style_class: 'popup-menu-content lt-text-button',
+            child: new St.Icon({icon_name: 'input-keyboard-symbolic', icon_size: 24}),
+            can_focus: false, visible: false,
+        });
+        this.bar = new St.BoxLayout({style_class: 'popup-menu-content lt-text-actions',
+            reactive: true, visible: false});
+        for (const [label, icon, key] of actions) {
+            const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+            box.add_child(new St.Icon({icon_name: icon + '-symbolic', icon_size: 21}));
+            box.add_child(new St.Label({text: label, x_align: Clutter.ActorAlign.CENTER}));
+            const item = new St.Button({accessible_name: label, child: box,
+                style_class: 'button lt-text-action', can_focus: false});
+            item.connect('clicked', () => {
+                const target = this.target;
+                this.dismiss();
+                if (target !== global.display.focus_window)
+                    return;
+                if (key === null)
+                    this.toggleKeyboard();
+                else
+                    this.sendKeys(Clutter.KEY_Control_L, key);
+            });
+            this.bar.add_child(item);
+        }
+        this.button.connect('clicked', () => this.open());
+        this.button.connect('touch-event', (_, event) => this.touch(event));
+        Main.layoutManager.addTopChrome(this.button);
+        Main.layoutManager.addTopChrome(this.bar);
+    }
+
+    sync(allowed, reserved, scale) {
+        const monitor = Main.layoutManager.primaryMonitor;
+        this.allowed = !!monitor && allowed && this.settings.get_boolean('text-actions') &&
+            !Main.sessionMode.isLocked && !Main.overview.visible && !monitor.inFullscreen;
+        this.drag = null;
+        this.dismiss();
+        if (!this.allowed)
+            return;
+        const size = 50 * scale;
+        const margin = 10 * scale;
+        const keyboard = Main.keyboard.visible && Main.layoutManager.keyboardIndex === monitor.index
+            ? Main.layoutManager.keyboardBox.height : 0;
+        this.bounds = {
+            x: monitor.x + margin, y: monitor.y + margin,
+            width: Math.max(1, monitor.width - 2 * margin - size),
+            height: Math.max(1, monitor.height - 2 * margin - size - reserved - keyboard),
+        };
+        this.button.set_size(size, size);
+        const [x, y] = this.settings.get_value('text-actions-position').deepUnpack();
+        this.move(this.bounds.x + x * this.bounds.width, this.bounds.y + y * this.bounds.height);
+    }
+
+    move(x, y) {
+        const b = this.bounds;
+        this.button.set_position(Math.round(Math.clamp(x, b.x, b.x + b.width)),
+            Math.round(Math.clamp(y, b.y, b.y + b.height)));
+    }
+
+    touch(event) {
+        const [x, y] = event.get_coords();
+        const slot = event.get_event_sequence().get_slot();
+        const drag = this.drag;
+        if (event.type() === Clutter.EventType.TOUCH_BEGIN && !drag)
+            this.drag = {x, y, slot, left: this.button.x, top: this.button.y};
+        if (!drag || drag.slot !== slot)
+            return Clutter.EVENT_STOP;
+        const dx = x - drag.x;
+        const dy = y - drag.y;
+        drag.moved ||= Math.hypot(dx, dy) > this.button.width / 6;
+        if (event.type() === Clutter.EventType.TOUCH_CANCEL) {
+            this.move(drag.left, drag.top);
+            this.drag = null;
+        } else if (event.type() === Clutter.EventType.TOUCH_END) {
+            this.drag = null;
+            if (drag.moved) {
+                this.move(drag.left + dx, drag.top + dy);
+                const b = this.bounds;
+                this.settings.set_value('text-actions-position', new GLib.Variant('(dd)', [
+                    (this.button.x - b.x) / b.width, (this.button.y - b.y) / b.height,
+                ]));
+            } else {
+                this.open();
+            }
+        } else if (drag.moved) {
+            this.move(drag.left + dx, drag.top + dy);
+        }
+        return Clutter.EVENT_STOP;
+    }
+
+    open() {
+        if (!this.allowed || this.bar.visible)
+            return;
+        this.target = global.display.focus_window;
+        this.button.hide();
+        this.bar.show();
+        const b = this.bounds;
+        const [, , w, h] = this.bar.get_preferred_size();
+        const scale = Math.min(1, (b.width + this.button.width) / w);
+        this.bar.set_scale(scale, scale);
+        this.bar.set_position(Math.round(Math.clamp(this.button.x + (this.button.width - w * scale) / 2,
+            b.x, Math.max(b.x, b.x + b.width + this.button.width - w * scale))),
+        Math.round(Math.clamp(this.button.y, b.y, Math.max(b.y, b.y + b.height + this.button.height - h * scale))));
+    }
+
+    outside(event) {
+        if (!this.bar.visible)
+            return;
+        if (event.type() === Clutter.EventType.TOUCH_BEGIN || event.type() === Clutter.EventType.BUTTON_PRESS) {
+            const actor = global.stage.get_event_actor(event);
+            if (!actor || !this.bar.contains(actor))
+                this.dismiss();
+        }
+    }
+
+    dismiss() {
+        this.target = null;
+        this.bar.hide();
+        this.button.visible = this.allowed;
+    }
+
+    toggleKeyboard() {
+        if (Main.keyboard.visible) {
+            Main.keyboard.close();
+            return;
+        }
+        if (!Main.keyboard.keyboardActor && !this.access.get_boolean(OSK)) {
+            this.previous = this.access.get_user_value(OSK);
+            this.temporary = this.access.set_boolean(OSK, true);
+        }
+        if (Main.keyboard.keyboardActor) {
+            Main.layoutManager.keyboardIndex = Main.layoutManager.primaryIndex;
+            Main.keyboard.keyboardActor.open(true);
+        } else {
+            this.restore();
+            Main.notify('Lapis Touch', 'Screen keyboard unavailable.');
+        }
+    }
+
+    keyboardChanged() {
+        if (!this.temporary || Main.keyboard.visible || this.timer)
+            return;
+        // Let the keyboard finish its hide animation before releasing it.
+        this.timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 500, () => {
+            this.timer = 0;
+            if (!Main.keyboard.visible)
+                this.restore();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    restore() {
+        if (!this.temporary)
+            return;
+        this.temporary = false;
+        if (this.previous)
+            this.access.set_value(OSK, this.previous);
+        else
+            this.access.reset(OSK);
+    }
+
+    destroy() {
+        if (this.timer)
+            GLib.Source.remove(this.timer);
+        this.restore();
+        this.bar.destroy();
+        this.button.destroy();
+    }
+}

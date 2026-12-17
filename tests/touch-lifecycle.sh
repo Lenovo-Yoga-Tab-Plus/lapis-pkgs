@@ -128,6 +128,59 @@ export default class Test extends LapisTouch {
         this._settings.set_int('hide-mode', 0);
     }
 
+    async checkTextActions() {
+        const tool = this._text;
+        const touch = global.stage.context.get_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+        const tap = async (actor, move = 0) => {
+            const [left, top] = actor.get_transformed_position();
+            const x = left + actor.width / 2;
+            const y = top + actor.height / 2;
+            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, y);
+            await wait(80);
+            if (move) {
+                touch.notify_touch_motion(GLib.get_monotonic_time(), 0, x + move, y);
+                await wait(80);
+            }
+            touch.notify_touch_up(GLib.get_monotonic_time(), 0);
+            await wait(180);
+        };
+        await wait(250);
+        const oldX = tool.button.x;
+        await tap(tool.button, -150);
+        if (tool.bar.visible || tool.button.x > oldX - 100)
+            throw new Error('Dragging the text button failed');
+        const send = tool.sendKeys;
+        const received = [];
+        tool.sendKeys = (...keys) => received.push(keys);
+        for (const item of tool.bar.get_children()) {
+            await tap(tool.button);
+            if (!tool.bar.mapped || tool.button.visible)
+                throw new Error('Text actions did not open');
+            await tap(item);
+            if (tool.bar.visible)
+                throw new Error('Text actions did not close');
+        }
+        tool.sendKeys = send;
+        const expected = [Clutter.KEY_a, Clutter.KEY_x, Clutter.KEY_c, Clutter.KEY_v];
+        if (received.length !== 4 || received.some(([mod, key], i) =>
+            mod !== Clutter.KEY_Control_L || key !== expected[i]))
+            throw new Error('Incorrect editing shortcut');
+        await wait(500);
+        if (!Main.keyboard.visible)
+            throw new Error('Floating button failed to summon keyboard');
+        await tap(tool.button);
+        await tap(tool.bar.get_last_child());
+        await wait(1100);
+        if (Main.keyboard.visible || tool.access.get_boolean('screen-keyboard-enabled'))
+            throw new Error('Temporary keyboard setting was not restored');
+        this._settings.reset('text-actions-position');
+        this._settings.set_boolean('text-actions', false);
+        if (tool.button.visible || tool.bar.visible)
+            throw new Error('Disabled text button remained visible');
+        this._settings.reset('text-actions');
+    }
+
     async exercise() {
         this._settings.set_int('hide-mode', 0);
         this._settings.set_boolean('badges', true);
@@ -136,6 +189,7 @@ export default class Test extends LapisTouch {
         await wait(800);
         await this.checkQuickSettings();
         await this.checkGrip();
+        await this.checkTextActions();
         this._settings.set_int('corners', 40);
         const frame = this._frame;
         this._settings.set_boolean('wallpaper-color', true);

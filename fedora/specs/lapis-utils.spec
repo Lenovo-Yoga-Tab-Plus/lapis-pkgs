@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        81%{?dist}
+Release:        82%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -164,6 +164,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-touch/panel.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/panel.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/quick.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/quick.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/textActions.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/textActions.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/prefs.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/prefs.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/grip.svg \
