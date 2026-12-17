@@ -25,5 +25,44 @@
     <key name="hide-mode" type="i"><range min="0" max="2"/><default>2</default></key>
     <key name="hide-delay" type="i"><range min="1" max="15"/><default>3</default></key>
     <key name="animate-handle" type="b"><default>true</default></key>
+    <key name="layout" type="i"><range min="0" max="2"/><default>0</default></key>
+    <key name="portrait-layout" type="i"><range min="0" max="3"/><default>0</default></key>
+    <key name="portrait-size" type="i"><range min="0" max="3"/><default>0</default></key>
+    <key name="icon-size" type="i"><range min="20" max="52"/><default>32</default></key>
+    <key name="gap" type="i"><range min="0" max="16"/><default>2</default></key>
+    <key name="padding" type="i"><range min="0" max="16"/><default>4</default></key>
+    <key name="corners" type="i"><range min="0" max="40"/><default>22</default></key>
+    <key name="handle-width" type="i"><range min="24" max="86"/><default>42</default></key>
+    <key name="handle-height" type="i"><range min="3" max="12"/><default>5</default></key>
+    <key name="handle-color" type="i"><range min="0" max="4"/><default>0</default></key>
+    <key name="saturation" type="i"><range min="0" max="160"/><default>100</default></key>
+    <key name="clip-time" type="i"><range min="1" max="60"/><default>5</default></key>
+    <key name="reading-brightness" type="i"><range min="5" max="100"/><default>38</default></key>
+    <key name="keyboard-width" type="i"><range min="40" max="98"/><default>70</default></key>
+    <key name="keyboard-size" type="i"><range min="32" max="70"/><default>44</default></key>
+    <key name="labels" type="b"><default>false</default></key>
+    <key name="workspace-dots" type="b"><default>false</default></key>
+    <key name="wallpaper-color" type="b"><default>false</default></key>
+    <key name="battery-indicator" type="b"><default>false</default></key>
+    <key name="clipboard-history" type="b"><default>false</default></key>
+    <key name="quick-levels" type="b"><default>false</default></key>
+    <key name="split-keyboard" type="b"><default>false</default></key>
+    <key name="game-mode" type="b"><default>false</default></key>
+    <key name="reading-mode" type="b"><default>false</default></key>
+    <key name="badges" type="b"><default>true</default></key>
+    <key name="interactive" type="b"><default>true</default></key>
+    <key name="previews" type="b"><default>true</default></key>
+    <key name="drag-icons" type="b"><default>true</default></key>
+    <key name="adaptive-blur" type="b"><default>true</default></key>
+    <key name="auto-animate" type="b"><default>true</default></key>
+    <key name="separator" type="b"><default>true</default></key>
+    <key name="magnify" type="b"><default>true</default></key>
+    <key name="stylus-guard" type="b"><default>true</default></key>
+    <key name="hints" type="b"><default>true</default></key>
+    <key name="hidden-apps" type="as"><default>[]</default></key>
+    <key name="protected-apps" type="as"><default>[]</default></key>
+    <key name="reading-apps" type="as"><default>[]</default></key>
+    <key name="folders" type="as"><default>[]</default></key>
+    <key name="double-tap" type="s"><default>'none'</default></key>
   </schema>
 </schemalist>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {actions, dockPage, gesture, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -51,6 +51,16 @@ const tall = {...floating, height: 760};
 check(fitAboveDock(tall, 32, 744, true).height === 712, 'fit between panel and dock');
 check(fitAboveDock(tall, 32, 744, false).height === 760, 'respect fixed size');
 check(!fitAboveDock({...tall, y: 32}, 32, 744, false), 'no repeated repositioning');
+
+const range = {min: 20, max: 2047};
+check(backlightValue(range, -2) === 20, 'respect hardware backlight minimum');
+check(backlightValue(range, 38) === 790, 'reading level follows hardware range');
+check(backlightValue(range, 104) === 2047, 'clamp backlight maximum');
+check(swipeTarget('far-up', 1.5, 0, 200) === 2, 'long swipe to app grid');
+check(swipeTarget('up', 0.8, 0, 300) === 1, 'slow swipe to Overview');
+check(swipeTarget(null, 0.45, 0.008, 50) === 1, 'quick flick');
+check(swipeTarget(null, 0.45, 0.008, 200) === 0, 'cancel after pausing');
+check(swipeTarget(null, 0.2, -0.01, 30) === 0, 'reverse to cancel');
 
 if (failed) {
     printerr(`${failed} failed`);

@@ -33,6 +33,11 @@ export const actions = {
     capture: ['Screenshot', 'camera-photo'],
     control: ['Lapis', 'preferences-desktop-display'],
     prefs: ['Customize', 'emblem-system'],
+    floating: ['Keys', 'input-keyboard'],
+    clips: ['Clipboard', 'edit-paste'],
+    game: ['Game mode', 'input-gaming'],
+    read: ['Reading', 'view-reader'],
+    levels: ['Levels', 'audio-volume-high'],
     none: ['No action', 'list-remove'],
 };
 
@@ -68,4 +73,16 @@ export function fitAboveDock(rect, top, bottom, resizable) {
     const height = resizable ? Math.min(rect.height, bottom - top) : rect.height;
     const y = Math.max(top, bottom - height);
     return y === rect.y && height === rect.height ? null : {y, height};
+}
+
+export function backlightValue({min, max}, percent) {
+    return Math.round(min + (max - min) * Math.max(0, Math.min(100, percent)) / 100);
+}
+
+export function swipeTarget(key, progress, velocity, age) {
+    if (key === 'far-up')
+        return 2;
+    if (key === 'up' || (age < 100 && velocity > 0.005 && progress > 0.38))
+        return 1;
+    return 0;
 }
