@@ -190,6 +190,11 @@ export default class Test extends LapisTouch {
         await wait(200);
         if (this._frame.visible || !tool.button.mapped)
             throw new Error('Button visibility depends on dock visibility');
+        if (!this._tab?.mapped || this._tab.width >= this._frame.width)
+            throw new Error('Game mode has no compact reveal grip');
+        await tap(this._tab);
+        if (!this._frame.mapped || this._tab.visible)
+            throw new Error('Game mode grip did not reveal the dock');
         this._settings.set_boolean('game-mode', false);
         await wait(300);
         const b = tool.bounds;
