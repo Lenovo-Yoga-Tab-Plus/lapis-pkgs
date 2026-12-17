@@ -40,15 +40,44 @@ export default class TouchPreferences extends ExtensionPreferences {
             bar.add(row);
             bind(row, key, 'active');
         }
-        const appearance = group('Background blur', 'Set the radius to zero for a solid dock. Higher radii use more GPU time.');
+        const appearance = group('Dock background', 'Blur softens detail behind the dock. A lower tint lets more of the background show through.');
+        const blur = new Adw.SwitchRow({title: 'Blur background'});
+        appearance.add(blur);
         const spin = (section, key, title, min, max, step) => {
             const row = Adw.SpinRow.new_with_range(min, max, step);
             row.title = title;
             bind(row, key, 'value');
             section.add(row);
+            return row;
         };
-        spin(appearance, 'blur-radius', 'Blur radius (px)', 0, 48, 2);
-        spin(appearance, 'tint-opacity', 'Theme tint over blur (%)', 0, 100, 5);
+        // Radius zero is the only off state, including for existing installations.
+        const strength = Adw.SpinRow.new_with_range(1, 48, 1);
+        strength.title = 'Blur radius (px)';
+        appearance.add(strength);
+        const tint = spin(appearance, 'tint-opacity', 'Theme tint (%)', 0, 85, 1);
+        let lastRadius = 28;
+        const syncBlur = () => {
+            const radius = settings.get_int('blur-radius');
+            lastRadius = radius || lastRadius;
+            blur.active = radius > 0;
+            strength.value = lastRadius;
+            strength.visible = tint.visible = blur.active;
+        };
+        syncBlur();
+        blur.connect('notify::active', () => {
+            const radius = settings.get_int('blur-radius');
+            if (blur.active !== (radius > 0))
+                settings.set_int('blur-radius', blur.active ? lastRadius : 0);
+        });
+        strength.connect('notify::value', () => {
+            if (blur.active)
+                settings.set_int('blur-radius', Math.round(strength.value));
+        });
+        const blurHandler = settings.connect('changed::blur-radius', syncBlur);
+        window.connect('close-request', () => {
+            settings.disconnect(blurHandler);
+            return false;
+        });
         const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Compact mode keeps its handle visible.');
         choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
         spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);

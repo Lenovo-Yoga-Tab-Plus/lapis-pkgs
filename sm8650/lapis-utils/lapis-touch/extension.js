@@ -37,6 +37,8 @@ export default class LapisTouch extends Extension {
         this._watch(this._settings, 'changed', (_s, key) => {
             if (key === 'speed')
                 this._speed();
+            else if (key === 'blur-radius' || key === 'tint-opacity')
+                this._updateBlur();
             else
                 this._build();
         });
@@ -88,9 +90,31 @@ export default class LapisTouch extends Extension {
         this._tab?.destroy();
         this._tab = null;
         const frame = this._frame;
-        this._frame = null;
+        this._frame = this._tint = null;
         this._bar = this._handle = this._overview = null;
         frame?.destroy();
+    }
+
+    _updateBlur() {
+        if (!this._frame)
+            return;
+        const radius = this._settings.get_int('blur-radius') * this._scale.scale_factor;
+        const effect = this._frame.get_effect('lt-blur');
+        if (!radius) {
+            if (effect)
+                this._frame.remove_effect(effect);
+            this._tint.opacity = 255;
+            return;
+        }
+        if (effect) {
+            effect.radius = radius;
+        } else {
+            this._frame.add_effect_with_name('lt-blur', new Shell.BlurEffect({
+                mode: Shell.BlurMode.BACKGROUND, brightness: 1, radius,
+            }));
+        }
+        this._tint.opacity = Math.round(255 * this._settings.get_int('tint-opacity') / 100);
+        this._frame.queue_redraw();
     }
 
     _build() {
@@ -99,19 +123,12 @@ export default class LapisTouch extends Extension {
         this._destroyBar();
         const compact = this._settings.get_boolean('compact');
         const frame = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: true,
-            style_class: 'popup-menu-content lt-frame'});
+            style_class: 'popup-menu-content lt-frame', style: 'background-color: transparent;'});
         this._frame = frame;
-        const radius = this._settings.get_int('blur-radius');
-        const tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
+        this._tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
             x_expand: true, y_expand: true});
-        if (radius > 0) {
-            frame.add_effect_with_name('lt-blur', new Shell.BlurEffect({
-                mode: Shell.BlurMode.BACKGROUND, brightness: 1,
-                radius: radius * this._scale.scale_factor,
-            }));
-            tint.opacity = Math.round(255 * this._settings.get_int('tint-opacity') / 100);
-        }
-        frame.add_child(tint);
+        frame.add_child(this._tint);
+        this._updateBlur();
         const bar = new St.BoxLayout({style_class: 'lt-bar', reactive: true,
             x_expand: true, y_expand: true});
         frame.add_child(bar);
