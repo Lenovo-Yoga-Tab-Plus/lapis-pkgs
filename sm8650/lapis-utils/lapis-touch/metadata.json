@@ -6,5 +6,5 @@
   "session-modes": ["user"],
   "settings-schema": "org.gnome.shell.extensions.lapis-touch",
   "url": "https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs",
-  "version": 16
+  "version": 17
 }

@@ -17,6 +17,7 @@ cat >"$ext/extension.js" <<'JS'
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import {QuickSlider, QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import LapisTouch from './subject.js';
 
 const wait = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -30,12 +31,64 @@ export default class Test extends LapisTouch {
         this.exercise().catch(error => console.error('LIFECYCLE failed', error));
     }
 
+    async checkQuickSettings() {
+        const menu = Main.panel.statusArea.quickSettings.menu;
+        const grid = menu._grid;
+        const layout = grid.layout_manager;
+        const columns = layout.nColumns;
+        const span = item => layout.get_child_meta(grid, item).columnSpan;
+        const first = new QuickToggle({title: 'Duplicate'});
+        const second = new QuickToggle({title: 'Duplicate'});
+        const unavailable = new QuickToggle({title: 'Unavailable', visible: false});
+        const slider = new QuickSlider();
+        for (const item of [first, second, unavailable])
+            menu.addItem(item);
+        menu.addItem(slider, 2);
+        const original = [...grid];
+        await wait(200);
+        const id = item => this._quick._records.get(item).id;
+        if (!id(first) || id(first) === id(second) || unavailable.visible)
+            throw new Error('Tile identity or native visibility changed');
+        first.icon_name = 'starred-symbolic';
+        this._settings.set_strv('qs-hidden', ['starred-symbolic|Duplicate']);
+        if (this._settings.get_strv('qs-hidden')[0] !== id(first))
+            throw new Error('Legacy hidden tile was not migrated');
+        this._settings.set_strv('qs-order', [id(second), id(first)]);
+        first.title = 'Changed';
+        first.show();
+        for (const count of [3, 4, 5, 6]) {
+            this._settings.set_int('qs-columns', count);
+            menu.open(false);
+            await wait(200);
+            if (!grid.mapped || grid.width <= 0 || layout.nColumns !== count || span(slider) !== count ||
+                first.visible || unavailable.visible || [...grid].indexOf(first) < [...grid].indexOf(second))
+                throw new Error('Incorrect Quick Settings layout at ' + count);
+            menu.close(false);
+        }
+        this._settings.set_boolean('qs-sliders-full', false);
+        if (span(slider) !== 2)
+            throw new Error('Slider did not regain its original span');
+        this._quick.restore();
+        if (!first.visible || unavailable.visible || layout.nColumns !== columns ||
+            span(slider) !== 2 || original.some((item, i) => item !== grid.get_child_at_index(i)))
+            throw new Error('Native Quick Settings layout was not restored');
+        for (const key of ['qs-columns', 'qs-sliders-full', 'qs-order', 'qs-hidden'])
+            this._settings.reset(key);
+        this._quick.attach();
+        for (const item of [first, second, unavailable, slider])
+            item.destroy();
+        await wait(200);
+        if (this._settings.get_strv('qs-known').some(line => line.includes('Duplicate')))
+            throw new Error('Removed tile remained in preferences');
+    }
+
     async exercise() {
         this._settings.set_int('hide-mode', 0);
         this._settings.set_boolean('badges', true);
         await wait(1500);
         Main.overview.hide();
         await wait(800);
+        await this.checkQuickSettings();
         const frame = this._frame;
         this._settings.set_boolean('wallpaper-color', true);
         for (const radius of [42, 0, 12, 0, 28]) {

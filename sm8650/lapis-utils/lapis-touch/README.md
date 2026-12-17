@@ -58,12 +58,20 @@ text. It retains up to ten entries of at most 4096 characters in memory.
 Choosing one copies it again. Locking, disabling, clearing or reaching the
 inactivity timeout clears this list. It does not erase the system clipboard.
 
+## Quick Settings
+
+Choose GNOME’s default layout or three through six columns. Use the arrows
+to reorder tiles and the switches to hide them. GNOME still controls which
+devices are available. The system header stays in place. Turn off Stretch
+volume and brightness to use each slider’s original width. Disabling Lapis
+Touch restores the original grid.
+
 ## Checks
 
 Run `gjs -m gestures.test.gjs` and `glib-compile-schemas --strict --dry-run schemas`.
 From the repository root, run `bash tests/touch-lifecycle.sh` on a machine
 with GNOME Shell and headless Wayland support. This checks immediate tool
-dismissal, normal panel opening and shutdown on a private session bus.
+dismissal, panel opening, Quick Settings layout, keyboard placement and shutdown on a private session bus.
 
 For a Shell update, test switching from both collapsed modes to Always
 visible with a maximized window. Confirm the window ends at the dock and

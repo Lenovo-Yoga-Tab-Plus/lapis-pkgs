@@ -134,7 +134,8 @@ export default class TouchPreferences extends ExtensionPreferences {
         const reset = new Gtk.Button({label: 'Restore Lapis Touch defaults', css_classes: ['pill'], halign: Gtk.Align.CENTER});
         reset.connect('clicked', () => {
             for (const key of settings.settings_schema.list_keys())
-                settings.reset(key);
+                if (key !== 'qs-known')
+                    settings.reset(key);
         });
         const footer = new Adw.PreferencesGroup();
         footer.add(reset);
@@ -347,7 +348,7 @@ function addOptions(window, settings) {
 function addQuickSettings(window, settings, page) {
     const menu = new Adw.PreferencesGroup({
         title: 'Quick Settings',
-        description: 'Three or more columns make the system menu wider. Open Quick Settings once so the tiles below can be reordered.',
+        description: 'Choose the number of columns, then move or hide tiles below. Wider layouts work best in landscape.',
     });
     page.add(menu);
     const labels = ['GNOME default', '3 columns', '4 columns', '5 columns', '6 columns'];
@@ -392,14 +393,14 @@ function addQuickSettings(window, settings, page) {
         const hidden = new Set(settings.get_strv('qs-hidden'));
         if (!ids.length) {
             holder.append(new Gtk.Label({
-                label: 'Open Quick Settings on the tablet, then reopen this page.',
+                label: 'Tiles appear here when Lapis Touch is active.',
                 wrap: true,
                 xalign: 0,
             }));
             return;
         }
         ids.forEach((id, index) => {
-            const row = new Adw.ActionRow({title: titles.get(id) || id});
+            const row = new Adw.ActionRow({title: titles.get(id) || id, use_markup: false});
             const show = new Gtk.Switch({active: !hidden.has(id), valign: Gtk.Align.CENTER});
             show.connect('notify::active', () => {
                 const next = new Set(settings.get_strv('qs-hidden'));
@@ -432,10 +433,12 @@ function addQuickSettings(window, settings, page) {
     rebuild();
     const knownId = settings.connect('changed::qs-known', rebuild);
     const orderId = settings.connect('changed::qs-order', rebuild);
+    const hiddenId = settings.connect('changed::qs-hidden', rebuild);
     window.connect('close-request', () => {
         settings.disconnect(columnsId);
         settings.disconnect(knownId);
         settings.disconnect(orderId);
+        settings.disconnect(hiddenId);
         return false;
     });
 }

@@ -59,6 +59,8 @@ export default class LapisTouch extends Extension {
                 this._dock?.queue();
                 return;
             }
+            if (key === 'qs-known')
+                return;
             if (key === 'speed')
                 this._speed();
             else if (key?.startsWith('qs-'))
