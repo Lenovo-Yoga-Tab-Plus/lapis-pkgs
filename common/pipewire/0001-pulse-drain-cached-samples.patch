@@ -1,0 +1,86 @@
+diff --git a/src/modules/module-protocol-pulse/sample-play.c b/src/modules/module-protocol-pulse/sample-play.c
+index 7196046..088a800 100644
+--- a/src/modules/module-protocol-pulse/sample-play.c
++++ b/src/modules/module-protocol-pulse/sample-play.c
+@@ -40,7 +40,8 @@ static void sample_play_stream_state_changed(void *data, enum pw_stream_state ol
+ 		sample_play_emit_ready(p, p->id);
+ 		break;
+ 	case PW_STREAM_STATE_STREAMING:
+-		pw_timer_queue_cancel(&p->timer);
++		if (!p->drained)
++			pw_timer_queue_cancel(&p->timer);
+ 		break;
+ 	default:
+ 		break;
+@@ -81,7 +82,10 @@ static void sample_play_stream_process(void *data)
+ 	uint8_t *d;
+ 
+ 	if (p->offset >= s->length) {
+-		pw_stream_flush(p->stream, true);
++		if (!p->flushing) {
++			p->flushing = true;
++			pw_stream_flush(p->stream, true);
++		}
+ 		return;
+ 	}
+ 
+@@ -112,13 +116,36 @@ static void sample_play_stream_process(void *data)
+ 	pw_stream_queue_buffer(p->stream, b);
+ }
+ 
+-static void sample_play_stream_drained(void *data)
++static void sample_play_finished(void *data)
+ {
+ 	struct sample_play *p = data;
+ 
+ 	sample_play_emit_done(p, 0);
+ }
+ 
++static void sample_play_stream_drained(void *data)
++{
++	struct sample_play *p = data;
++	struct pw_time t;
++
++	if (p->drained)
++		return;
++	p->drained = true;
++
++	/* Local drain only empties the stream adapter. Keep the link alive
++	 * until downstream filters and the device have played the last frame. */
++	if (pw_stream_get_time_n(p->stream, &t, sizeof(t)) == 0 &&
++	    t.delay > 0 && t.rate.num && t.rate.denom) {
++		double ns = (double)t.delay * t.rate.num * SPA_NSEC_PER_SEC / t.rate.denom;
++		pw_log_debug("sample graph delay: %.0f ns", ns);
++		if (pw_timer_queue_add(p->sample->impl->timer_queue, &p->timer, NULL,
++				(int64_t)SPA_MIN(ns, (double)STREAM_CREATE_TIMEOUT),
++				sample_play_finished, p) == 0)
++			return;
++	}
++	sample_play_finished(p);
++}
++
+ static const struct pw_stream_events sample_play_stream_events = {
+ 	PW_VERSION_STREAM_EVENTS,
+ 	.state_changed = sample_play_stream_state_changed,
+@@ -151,6 +178,8 @@ struct sample_play *sample_play_new(struct pw_core *core,
+ 
+ 	pw_properties_update(props, &sample->props->dict);
+ 
++	if (!pw_properties_get(props, PW_KEY_NODE_ASYNC))
++		pw_properties_set(props, PW_KEY_NODE_ASYNC, "true");
+ 	p->stream = pw_stream_new(core, sample->name, props);
+ 	props = NULL;
+ 	if (p->stream == NULL) {
+diff --git a/src/modules/module-protocol-pulse/sample-play.h b/src/modules/module-protocol-pulse/sample-play.h
+index 98af7ee..c1eb6dd 100644
+--- a/src/modules/module-protocol-pulse/sample-play.h
++++ b/src/modules/module-protocol-pulse/sample-play.h
+@@ -40,6 +40,8 @@ struct sample_play {
+ 	struct spa_hook listener;
+ 	struct pw_context *context;
+ 	struct pw_loop *main_loop;
++	bool flushing;  /* data loop */
++	bool drained;   /* main loop */
+ 	uint32_t offset;
+ 	uint32_t stride;
+ 	struct spa_hook_list hooks;
