@@ -12,7 +12,9 @@ import {PopupMenuManager, PopupMenu, PopupSubMenuMenuItem, PopupBaseMenuItem} fr
 const center = Clutter.ActorAlign.CENTER;
 
 export class Dock {
-    constructor(bar, settings, size, tile, protectedApp, onHold) {
+    constructor(bar, settings, size, tile, protectedApp, onHold, onTargetsChanged) {
+        this.onTargetsChanged = onTargetsChanged;
+        this.targets = new Map();
         this.onHold = onHold;
         this.protectedApp = protectedApp;
         this.tile = tile;
@@ -31,6 +33,7 @@ export class Dock {
         this.row.style = 'spacing: ' + this.gap + 'px;';
         bar.add_child(this.row);
         this.row.connect('destroy', () => this.destroy());
+        this.row.connect('notify::allocation', () => this.onTargetsChanged());
         this.page = 0;
         this.items = [];
         this.signals = [];
@@ -286,7 +289,8 @@ export class Dock {
         const pins = this.settings.get_boolean('pinned') ? this.pins.getFavorites() : [];
         const tasks = this.settings.get_boolean('running')
             ? running.filter(a => !pins.includes(a) && this.windows(a).length) : [];
-        const {order, last, page, paged, visible} = dockPage(this.grouped(pins), tasks,
+        const grouped = this.grouped(pins);
+        const {order, last, page, paged, visible} = dockPage(grouped, tasks,
             this.order ?? [], this.slots, this.page);
         this.order = order;
         this.page = page;
@@ -303,7 +307,19 @@ export class Dock {
             if (paged)
                 this.arrow(1, this.page < last);
         }
-        for (const {app, button, frost, badge, divider} of this.items) {
+        this.targets.clear();
+        if (paged) {
+            const all = [...grouped, ...order];
+            const start = all.indexOf(visible[0]);
+            for (const [index, app] of all.entries()) {
+                if (index >= start && index < start + visible.length)
+                    continue;
+                const arrow = index < start ? this.row.get_first_child() : this.row.get_last_child();
+                for (const win of this.windows(app))
+                    this.targets.set(win, arrow);
+            }
+        }
+        for (const {app, button, frost, badge, divider, face} of this.items) {
             divider.visible = this.settings.get_boolean('separator') && pins.length > 0 &&
                 app === order[0] && app !== visible[0];
             const apps = app.members ?? [app];
@@ -317,6 +333,8 @@ export class Dock {
             badge.visible = count > 0;
             badge.text = count > 99 ? '99+' : String(count);
             const wins = this.windows(app);
+            for (const win of wins)
+                this.targets.set(win, face);
             const active = wins.includes(global.display.focus_window);
             button.checked = active;
             const urgent = wins.some(w => w.demands_attention || w.urgent);
@@ -324,6 +342,7 @@ export class Dock {
             frost.style_class = urgent ? 'lt-frost lt-attention' : 'lt-frost';
             button.accessible_name = app.get_name() + (wins.length ? ' · ' + wins.length + ' open' : '');
         }
+        this.onTargetsChanged();
     }
 
     arrow(delta, enabled) {

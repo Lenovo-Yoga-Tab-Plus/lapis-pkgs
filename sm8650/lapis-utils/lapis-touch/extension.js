@@ -4,6 +4,7 @@ import Cogl from 'gi://Cogl';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
+import Mtk from 'gi://Mtk';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
@@ -88,6 +89,7 @@ export default class LapisTouch extends Extension {
         this._watch(Main.layoutManager, 'monitors-changed', () => this._build());
         this._watch(global.workspace_manager, 'notify::n-workspaces', () => this._position());
         this._trackedWindows = new Map();
+        this._icons = new Map();
         this._clips = new Map();
         this._watch(global.display, 'workareas-changed', () => this._queueWindows());
         this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => {
@@ -337,7 +339,7 @@ export default class LapisTouch extends Extension {
                 this._stroke = null;
                 this._pressed = false;
                 this._scheduleHide();
-            });
+            }, () => this._queueIcons());
         this._panelStrip.attach(bar);
         const [title, symbol] = actions.overview;
         this._overview = button(title, icon(symbol), () => this._run('overview'));
@@ -391,14 +393,67 @@ export default class LapisTouch extends Extension {
             this._queueWindows();
         }));
         this._trackedWindows.set(win, ids);
+        this._queueIcons();
         this._queueWindows();
     }
 
     _untrackWindow(win) {
+        this._restoreIcon(win);
         this._clearClip(win);
         for (const id of this._trackedWindows.get(win))
             win.disconnect(id);
         this._trackedWindows.delete(win);
+    }
+
+    _restoreIcon(win) {
+        const saved = this._icons.get(win);
+        if (!saved)
+            return;
+        const [valid, current] = win.get_icon_geometry();
+        if (valid && current.equal(saved.rect))
+            win.set_icon_geometry(saved.previous);
+        this._icons.delete(win);
+    }
+
+    _queueIcons() {
+        if (this._iconPaint)
+            return;
+        // Read stage coordinates after layout, including any page or scale change.
+        this._iconPaint = global.stage.connect('before-paint', () => {
+            global.stage.disconnect(this._iconPaint);
+            this._iconPaint = 0;
+            this._syncIcons();
+        });
+    }
+
+    _syncIcons() {
+        const grip = this._tab?.mapped ? this._tab : null;
+        for (const win of this._trackedWindows.keys()) {
+            const target = grip ?? this._dock?.targets.get(win) ?? this._overview;
+            if (!this._available || win.skip_taskbar || !target?.mapped) {
+                this._restoreIcon(win);
+                continue;
+            }
+            const [x, y] = target.get_transformed_position();
+            const [w, h] = target.get_transformed_size();
+            // Aim at the grip itself, not its full-width touch area. Ignore
+            // the temporary slide offset when the taskbar is being revealed.
+            const width = grip ? Math.min(w, 108 * this._scale.scale_factor) : w;
+            const rect = new Mtk.Rectangle({
+                x: Math.round(x + (w - width) / 2),
+                y: Math.round(y - (grip ? 0 : this._frame.translation_y)),
+                width: Math.max(1, Math.round(width)),
+                height: Math.max(1, Math.round(h)),
+            });
+            const [valid, current] = win.get_icon_geometry();
+            if (valid && current.equal(rect))
+                continue;
+            const saved = this._icons.get(win);
+            const previous = valid && saved && current.equal(saved.rect)
+                ? saved.previous : (valid ? current : null);
+            this._icons.set(win, {rect, previous});
+            win.set_icon_geometry(rect);
+        }
     }
 
     _queueWindows() {
@@ -621,6 +676,7 @@ export default class LapisTouch extends Extension {
         }
         if (this._tab)
             this._tab.visible = this._available && collapsed;
+        this._queueIcons();
     }
 
     _scheduleHide() {
@@ -696,6 +752,7 @@ export default class LapisTouch extends Extension {
         const monitor = Main.layoutManager.primaryMonitor;
         this._stopHide();
         this._tab?.hide();
+        this._queueIcons();
         this._pressed = false;
         const overview = Main.overview.visible;
         const fullscreen = !overview && monitor?.inFullscreen && this._settings.get_boolean('hide-fullscreen');
@@ -1399,6 +1456,9 @@ export default class LapisTouch extends Extension {
         for (const [source, id] of this._signals)
             source.disconnect(id);
         this._signals = [];
+        if (this._iconPaint)
+            global.stage.disconnect(this._iconPaint);
+        this._iconPaint = 0;
         for (const win of this._trackedWindows.keys())
             this._untrackWindow(win);
         this._dragged = null;

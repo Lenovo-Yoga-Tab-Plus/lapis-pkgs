@@ -13,6 +13,24 @@ mkdir -p "$ext" "$XDG_RUNTIME_DIR"
 cp -r sm8650/lapis-utils/lapis-touch/. "$ext/"
 glib-compile-schemas --strict "$ext/schemas"
 mv "$ext/extension.js" "$ext/subject.js"
+mkdir -p "$XDG_DATA_HOME/applications"
+cat >"$XDG_DATA_HOME/applications/page.lapis.Test.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Lapis Test
+Exec=gjs
+Icon=utilities-terminal
+EOF
+cat >"$HOME/client.js" <<'JS'
+import Gtk from 'gi://Gtk?version=4.0';
+const app = new Gtk.Application({application_id: 'page.lapis.Test'});
+app.connect('activate', () => {
+    const window = new Gtk.ApplicationWindow({application: app, title: 'Lapis Test',
+        default_width: 420, default_height: 300});
+    window.present();
+});
+app.run([]);
+JS
 cat >"$ext/extension.js" <<'JS'
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
@@ -228,12 +246,76 @@ export default class Test extends LapisTouch {
         this._settings.reset('text-actions');
     }
 
+    async checkMinimize() {
+        const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.NONE});
+        launcher.setenv('WAYLAND_DISPLAY', 'wayland-0', true);
+        launcher.setenv('GDK_BACKEND', 'wayland', true);
+        const client = launcher.spawnv(['gjs', '-m', GLib.get_home_dir() + '/client.js']);
+        try {
+            let win;
+            for (let i = 0; i < 60 && !win; i++) {
+                await wait(100);
+                win = [...this._trackedWindows.keys()].find(w => w.title === 'Lapis Test');
+            }
+            if (!win)
+                throw new Error('Test window did not appear');
+            await wait(600);
+            const checkIcon = () => {
+                const face = this._dock.targets.get(win);
+                const [valid, rect] = win.get_icon_geometry();
+                if (!face?.mapped || !valid)
+                    throw new Error('No minimize target for test window');
+                const [x, y] = face.get_transformed_position();
+                if (rect.x !== Math.round(x) || rect.y !== Math.round(y) ||
+                    rect.y < this._frame.y || !rect.width || !rect.height)
+                    throw new Error('Minimize target missed the app icon');
+            };
+            checkIcon();
+            const [, original] = win.get_icon_geometry();
+            this._settings.set_boolean('labels', true);
+            await wait(350);
+            checkIcon();
+            const [, moved] = win.get_icon_geometry();
+            if (original.equal(moved))
+                throw new Error('Label layout did not relocate minimize target');
+            this._settings.reset('labels');
+            await wait(350);
+            checkIcon();
+            win.minimize();
+            await wait(450);
+            if (!win.minimized)
+                throw new Error('Test window did not minimize');
+            checkIcon();
+            win.unminimize();
+            await wait(450);
+            if (win.minimized)
+                throw new Error('Test window did not restore');
+            checkIcon();
+            this._settings.set_int('hide-mode', 1);
+            this._stopHide();
+            this._setCollapsed(true);
+            await wait(400);
+            const [valid, grip] = win.get_icon_geometry();
+            if (!valid || grip.y !== this._tab.y || grip.width >= this._tab.width)
+                throw new Error('Minimize target missed the hidden dock grip');
+            this._settings.set_int('hide-mode', 0);
+            await wait(400);
+            checkIcon();
+            win.delete(global.get_current_time());
+            await wait(400);
+        } finally {
+            if (client.get_identifier())
+                client.force_exit();
+        }
+    }
+
     async exercise() {
         this._settings.set_int('hide-mode', 0);
         this._settings.set_boolean('badges', true);
         await wait(1500);
         Main.overview.hide();
         await wait(800);
+        await this.checkMinimize();
         await this.checkQuickSettings();
         await this.checkGrip();
         await this.checkTextActions();

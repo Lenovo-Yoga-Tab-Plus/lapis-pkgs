@@ -5,6 +5,10 @@ readings, apps, clock and status menus. It borrows the native indicators
 while enabled and returns them to the top panel when disabled. System
 readings appear when a matching indicator is installed and space permits.
 
+Windows minimize toward their taskbar icons. For grouped apps the folder
+is the target. Apps on another page use the corresponding page arrow.
+When the taskbar is collapsed, windows minimize toward the bottom grip.
+
 Swipe anywhere on the bar, including icons and the clock. A short upward
 swipe enters Overview. A longer swipe opens All Apps. Reverse before
 release to cancel. Swipe horizontally to change workspaces. Configure
