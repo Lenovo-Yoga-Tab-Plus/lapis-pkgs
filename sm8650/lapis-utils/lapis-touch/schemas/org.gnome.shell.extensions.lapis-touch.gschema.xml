@@ -14,5 +14,10 @@
     <key name="right" type="s"><default>'previous'</default></key>
     <key name="leading" type="s"><default>'switch'</default></key>
     <key name="trailing" type="s"><default>'apps'</default></key>
+    <key name="pinned" type="b"><default>true</default></key>
+    <key name="running" type="b"><default>true</default></key>
+    <key name="reserve" type="b"><default>true</default></key>
+    <key name="local-windows" type="b"><default>false</default></key>
+    <key name="tap-minimize" type="b"><default>true</default></key>
   </schema>
 </schemalist>

@@ -156,6 +156,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-touch/extension.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/extension.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/gestures.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/gestures.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/dock.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/dock.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/prefs.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/prefs.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/stylesheet.css \

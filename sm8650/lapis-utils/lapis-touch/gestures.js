@@ -19,6 +19,9 @@ export const actions = {
     keyboard: ['Keyboard', 'input-keyboard'],
     previous: ['Previous space', 'go-previous'],
     next: ['Next space', 'go-next'],
+    desktop: ['Show desktop', 'user-desktop'],
+    back: ['Back', 'go-previous'],
+    touchpad: ['Touchpad', 'input-touchpad'],
     minimize: ['Minimize', 'window-minimize'],
     maximize: ['Maximize', 'window-maximize'],
     calendar: ['Notices', 'preferences-system-notifications'],
@@ -36,4 +39,16 @@ export function placement(rect, width, height, position, gap) {
     const inset = Math.min(Math.round(room / 2), gap);
     return [rect.x + [inset, Math.round(room / 2), room - inset][position],
         rect.y + Math.max(0, rect.height - height - gap)];
+}
+
+// A page always has room for at least one task between its two arrows.
+export function dockPage(pins, tasks, previous, slots, requested) {
+    const others = tasks.filter(app => !pins.includes(app));
+    const order = [...new Set([...previous.filter(app => others.includes(app)), ...others])];
+    const all = [...pins, ...order];
+    const paged = all.length > slots;
+    const capacity = Math.max(1, paged ? slots - 2 : slots);
+    const last = Math.max(0, Math.ceil(all.length / capacity) - 1);
+    const page = Math.min(last, Math.max(0, requested));
+    return {order, last, page, paged, visible: all.slice(page * capacity, (page + 1) * capacity)};
 }

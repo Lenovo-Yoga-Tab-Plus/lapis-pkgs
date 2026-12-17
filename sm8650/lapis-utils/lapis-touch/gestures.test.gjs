@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {actions, gesture, placement} from './gestures.js';
+import {actions, dockPage, gesture, placement} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -28,6 +28,15 @@ check(gesture(10, 0, 100, 44, 20) === null, 'short travel after a wander is igno
 
 for (const id of ['switch', 'overview', 'apps', 'keyboard', 'none'])
     check(Object.hasOwn(actions, id), `action ${id}`);
+
+const first = dockPage(['a', 'b'], ['c', 'a', 'd'], ['d', 'old'], 4, 0);
+check(first.visible.join('') === 'abdc', 'favorites first, stable tasks without duplicates');
+check(!first.paged, 'exact fit requires no arrows');
+const many = dockPage([], ['a', 'b', 'c', 'd', 'e', 'f'], [], 5, 1);
+check(many.last === 1 && many.visible.join('') === 'def', 'arrows leave space for three tasks');
+check(dockPage([], ['a'], [], 3, 4).page === 0, 'clamp page after closing tasks');
+check(!dockPage([], [], [], 3, 0).visible.length, 'empty dock');
+check(dockPage([], ['a', 'b', 'c', 'd'], [], 3, 3).visible[0] === 'd', 'narrow dock');
 
 if (failed) {
     printerr(`${failed} failed`);

@@ -22,10 +22,15 @@ export default class TouchPreferences extends ExtensionPreferences {
             section.add(row);
             bind(row, key, 'selected');
         };
-        const bar = group('Navigation bar', 'Tap the middle handle for tablet tools. Start swipes on the handle, above the screen edge.');
+        const bar = group('Tablet dock', 'Tap an app to launch or switch windows. Hold for window selection, pinning and reordering. Swipe the handle or tap it for tools.');
         choices(bar, 'placement', 'Reach', ['Left hand', 'Center', 'Right hand']);
         choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px']);
         for (const [key, title] of [
+            ['pinned', 'Show GNOME favorites'],
+            ['running', 'Show other running apps'],
+            ['local-windows', 'Limit running indicators and tasks to this workspace'],
+            ['tap-minimize', 'Tap a focused single window to minimize'],
+            ['reserve', 'Keep maximized windows above the dock'],
             ['compact', 'Show only the handle'],
             ['hide-fullscreen', 'Hide in full-screen apps'],
             ['recent', 'Show recent apps in tablet tools'],

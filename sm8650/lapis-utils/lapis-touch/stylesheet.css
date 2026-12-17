@@ -1,35 +1,35 @@
-.lt-bar, .lt-sheet {
-    color: #f5f7ff;
-    background-color: rgba(24, 29, 43, 0.97);
-    border: 1px solid rgba(207, 220, 255, 0.25);
-    border-radius: 32px;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.24);
+.lt-bar {
+    padding: 4px 0;
+    spacing: 0;
+    border: 0;
+    border-radius: 0;
 }
-.lt-key, .lt-handle {
-    min-width: 48px;
-    min-height: 48px;
-    border-radius: 32px;
+.lt-key, .lt-handle, .lt-app, .lt-tile {
+    padding: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 16px;
 }
-.lt-line {
-    background-color: #a9c7ff;
-    width: 72px;
-    height: 6px;
-    border-radius: 4px;
+.lt-key { min-width: 48px; min-height: 48px; }
+.lt-app, .lt-handle { background-color: transparent; box-shadow: none; }
+.lt-app:hover, .lt-handle:hover { background-color: st-transparentize(-st-accent-color, 0.86); }
+.lt-app:checked, .lt-app:active, .lt-handle:tracking {
+    background-color: st-transparentize(-st-accent-color, 0.74);
 }
-.lt-handle:tracking .lt-line, .lt-handle:active .lt-line { background-color: white; }
-.lt-shade { background-color: rgba(6, 9, 18, 0.32); }
+.lt-line, .lt-dot {
+    background-color: -st-accent-color;
+    height: 5px;
+    border-radius: 5px;
+}
+.lt-line { width: 42px; }
+.lt-dots { spacing: 3px; padding-bottom: 2px; }
+.lt-dot { width: 5px; }
+.lt-app:checked .lt-dot { width: 11px; }
+.lt-urgent { background-color: #e5a50a; width: 13px; }
+.lt-shade { background-color: rgba(0, 0, 0, 0.32); }
 .lt-sheet { padding: 16px; spacing: 10px; }
 .lt-header { font-weight: bold; font-size: 15pt; padding-left: 10px; }
 .lt-row { spacing: 8px; }
 .lt-stack { spacing: 6px; }
-.lt-tile {
-    background-color: #30374c;
-    border-radius: 19px;
-    width: 114px;
-    height: 76px;
-    font-weight: 500;
-    font-size: 10pt;
-}
-.lt-key:hover, .lt-tile:hover, .lt-key:focus, .lt-tile:focus, .lt-handle:focus { background-color: #405172; }
-.lt-tile:checked, .lt-key:checked { color: #102849; background-color: #a9c7ff; }
-.lt-key:active, .lt-tile:active, .lt-handle:tracking { background-color: #395f99; color: white; }
+.lt-tile { width: 114px; height: 76px; font-weight: 500; font-size: 10pt; }
+.lt-surface { width: 272px; height: 164px; }
