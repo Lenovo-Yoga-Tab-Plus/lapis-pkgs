@@ -52,7 +52,8 @@
 }
 .lt-shade { background-color: rgba(0, 0, 0, 0.32); }
 .lt-sheet { padding: 16px; spacing: 10px; }
-.lt-header { font-weight: bold; font-size: 15pt; padding-left: 10px; }
+.lt-header { font-weight: bold; font-size: 15pt; padding-left: 10px; spacing: 10px; }
+.lt-header .lt-key { min-width: 48px; min-height: 48px; }
 .lt-row { spacing: 8px; }
 .lt-stack { spacing: 6px; }
 .lt-tile { width: 114px; height: 76px; font-weight: 500; font-size: 10pt; }
