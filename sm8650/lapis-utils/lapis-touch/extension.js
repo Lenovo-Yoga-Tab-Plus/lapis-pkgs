@@ -164,7 +164,8 @@ export default class LapisTouch extends Extension {
         if (!compact)
             this._dock = new Dock(bar, this._settings, size);
         if (!compact) {
-            this._overview = button('Overview', icon('view-grid'), () => this._run('overview'));
+            const [title, symbol] = actions.overview;
+            this._overview = button(title, icon(symbol), () => this._run('overview'));
             this._overview.set_size(size, size);
             bar.add_child(this._overview);
         }
