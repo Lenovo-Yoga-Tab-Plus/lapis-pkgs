@@ -96,6 +96,8 @@ typedef struct _LADSPA_Descriptor {
 #define DEFAULT_SWDAP_XML "/usr/lib/lapis-dolby/dax-default.xml"
 
 #define DAP_BLOCK_FRAMES 256
+/* Impulse peak of the bundled DAP at 32, 44.1 and 48 kHz, plus staging. */
+#define DAP_LATENCY_FRAMES (960 + DAP_BLOCK_FRAMES)
 #define DAP_NBANDS       20
 
 static const uint32_t DAP_BAND_FREQS[DAP_NBANDS] = {
@@ -1159,8 +1161,10 @@ typedef struct {
     float in_r[DAP_BLOCK_FRAMES];
     float out_l[DAP_BLOCK_FRAMES];
     float out_r[DAP_BLOCK_FRAMES];
-    float dry_l[DAP_BLOCK_FRAMES];
-    float dry_r[DAP_BLOCK_FRAMES];
+    float dry_l[DAP_LATENCY_FRAMES];
+    float dry_r[DAP_LATENCY_FRAMES];
+    unsigned dry_pos;
+    int wet_valid;
     unsigned fill;
 
     /* Smooth click-free bypass crossfade & output gain */
@@ -1387,9 +1391,11 @@ static LADSPA_Handle swdap_instantiate(const LADSPA_Descriptor *desc, unsigned l
 
     SwdapInst *inst = calloc(1, sizeof(*inst));
     if (!inst) return NULL;
-    inst->sample_rate = (sample_rate == 44100 || sample_rate == 48000 ||
-                         sample_rate == 32000 || sample_rate == 96000)
-                        ? sample_rate : 48000;
+    /* The bundled engine crashes processing 96 kHz with 256-frame blocks.
+     * Leave unsupported rates in direct passthrough. */
+    inst->sample_rate = sample_rate;
+    if (sample_rate != 44100 && sample_rate != 48000 && sample_rate != 32000)
+        return inst;
 
     dap_cpdp_init_info info = {
         .sample_rate = inst->sample_rate,
@@ -1457,6 +1463,8 @@ static void swdap_activate(LADSPA_Handle h) {
     memset(inst->out_r, 0, sizeof(inst->out_r));
     memset(inst->dry_l, 0, sizeof(inst->dry_l));
     memset(inst->dry_r, 0, sizeof(inst->dry_r));
+    inst->dry_pos = 0;
+    inst->wet_valid = 0;
     inst->fill = 0;
 }
 
@@ -1512,23 +1520,17 @@ static void process_one_block(SwdapInst *inst) {
     dlb_buffer out_buf = { .nchannel = 2, .nstride = 1, .data_type = 7, .ppdata = out_ptrs };
 
     int out_ch = g_elf.api.prepare(inst->state, 1, &in_buf, 0x22, NULL, NULL, NULL, NULL, NULL, 0, 0);
-    if (out_ch == 2) {
+    inst->wet_valid = out_ch == 2;
+    if (inst->wet_valid) {
         (void)g_elf.api.process(inst->state, &out_buf, inst->scratch);
-        memcpy(inst->dry_l, inst->in_l, sizeof(inst->dry_l));
-        memcpy(inst->dry_r, inst->in_r, sizeof(inst->dry_r));
         memcpy(inst->out_l, tmp_l, sizeof(inst->out_l));
         memcpy(inst->out_r, tmp_r, sizeof(inst->out_r));
-    } else {
-        memcpy(inst->dry_l, inst->in_l, sizeof(inst->dry_l));
-        memcpy(inst->dry_r, inst->in_r, sizeof(inst->dry_r));
-        memcpy(inst->out_l, inst->in_l, sizeof(inst->out_l));
-        memcpy(inst->out_r, inst->in_r, sizeof(inst->out_r));
     }
 }
 
 static void swdap_run(LADSPA_Handle h, unsigned long nframes) {
     SwdapInst *inst = (SwdapInst *)h;
-    if (inst->ports[PORT_LATENCY]) *inst->ports[PORT_LATENCY] = (LADSPA_Data)DAP_BLOCK_FRAMES;
+    if (inst->ports[PORT_LATENCY]) *inst->ports[PORT_LATENCY] = inst->state ? DAP_LATENCY_FRAMES : 0;
 
     const LADSPA_Data *src_l = inst->ports[PORT_IN_L];
     const LADSPA_Data *src_r = inst->ports[PORT_IN_R];
@@ -1536,6 +1538,11 @@ static void swdap_run(LADSPA_Handle h, unsigned long nframes) {
     LADSPA_Data *dst_r = inst->ports[PORT_OUT_R];
     if (!src_l || !src_r || !dst_l || !dst_r) return;
 
+    if (!inst->state) {
+        memmove(dst_l, src_l, nframes * sizeof(*dst_l));
+        memmove(dst_r, src_r, nframes * sizeof(*dst_r));
+        return;
+    }
     sync_controls(inst);
 
     float target_mix = (inst->ports[PORT_ENABLED] && *inst->ports[PORT_ENABLED] < 0.5f) ? 0.0f : 1.0f;
@@ -1551,10 +1558,14 @@ static void swdap_run(LADSPA_Handle h, unsigned long nframes) {
 
     for (unsigned long i = 0; i < nframes; i++) {
         unsigned pos = inst->fill;
-        float wl = inst->out_l[pos] * inst->wet_makeup_lin;
-        float wr = inst->out_r[pos] * inst->wet_makeup_lin;
-        float dl = inst->dry_l[pos];
-        float dr = inst->dry_r[pos];
+        unsigned d = inst->dry_pos;
+        float dl = inst->dry_l[d];
+        float dr = inst->dry_r[d];
+        float wl = inst->wet_valid ? inst->out_l[pos] * inst->wet_makeup_lin : dl;
+        float wr = inst->wet_valid ? inst->out_r[pos] * inst->wet_makeup_lin : dr;
+        inst->dry_l[d] = src_l[i];
+        inst->dry_r[d] = src_r[i];
+        inst->dry_pos = (d + 1) % DAP_LATENCY_FRAMES;
 
         inst->in_l[pos] = src_l[i];
         inst->in_r[pos] = src_r[i];
