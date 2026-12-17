@@ -6,7 +6,14 @@
     box-shadow: none;
 }
 /* No background here. Blur-off uses the shell theme; blur-on covers it. */
-.lt-tab { background-color: transparent; padding: 0; }
+.lt-tab {
+    background-color: transparent;
+    background-image: url("grip.svg");
+    background-size: 108px 10px;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+}
 .lt-bar {
     padding: 4px 0;
     spacing: 0;

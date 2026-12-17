@@ -338,18 +338,6 @@ export default class LapisTouch extends Extension {
                 this._open();
             return Clutter.EVENT_PROPAGATE;
         });
-        this._mode = this._reading ? 1 : this._settings.get_int('hide-mode');
-        if (this._mode !== 0) {
-            this._tab = new St.Button({accessible_name: 'Show dock', style_class: 'lt-tab', can_focus: true});
-            this._tab.connect('clicked', () => this._scheduleHide());
-            this._tab.connect('touch-event', (_, event) => {
-                if (event.type() === Clutter.EventType.TOUCH_END)
-                    this._scheduleHide();
-                return Clutter.EVENT_STOP;
-            });
-            this._tab.hide();
-            Main.layoutManager.addChrome(this._tab);
-        }
         frame.connect('captured-event', (_, event) => {
             const type = event.type();
             if (type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) {
@@ -554,6 +542,33 @@ export default class LapisTouch extends Extension {
         Main.layoutManager._queueUpdateRegions?.();
     }
 
+    _syncTab(fullscreen, width, scale) {
+        this._mode = fullscreen || this._reading ? 1 : this._settings.get_int('hide-mode');
+        if (!this._mode) {
+            this._tab?.destroy();
+            this._tab = null;
+            return;
+        }
+        if (!this._tab) {
+            const tab = new St.Button({accessible_name: 'Show taskbar', style_class: 'lt-tab',
+                can_focus: true, visible: false});
+            this._tab = tab;
+            tab.connect('clicked', () => this._scheduleHide());
+            tab.connect('touch-event', (_, event) => {
+                if (event.type() === Clutter.EventType.TOUCH_END)
+                    this._scheduleHide();
+                return Clutter.EVENT_STOP;
+            });
+            Main.layoutManager.addChrome(tab);
+        }
+        // Leave the rest of the bottom edge available to fullscreen apps.
+        const monitor = Main.layoutManager.primaryMonitor;
+        const target = fullscreen ? Math.min(width, 180 * scale) : width;
+        this._tab.set_size(target, 24 * scale);
+        this._tab.set_position(this._frame.x + Math.round((width - target) / 2),
+            monitor.y + monitor.height - this._tab.height);
+    }
+
     _setCollapsed(collapsed) {
         const {height} = this._edge;
         const slide = collapsed && this._frame.visible && this._motion.enable_animations &&
@@ -665,9 +680,8 @@ export default class LapisTouch extends Extension {
         this._tab?.hide();
         this._pressed = false;
         const overview = Main.overview.visible;
-        this._available = !!monitor && !Main.sessionMode.isLocked &&
-            (overview || !monitor.inFullscreen || !this._settings.get_boolean('hide-fullscreen'));
-        this._available &&= overview || !this._hideApp;
+        const fullscreen = !overview && monitor?.inFullscreen && this._settings.get_boolean('hide-fullscreen');
+        this._available = !!monitor && !Main.sessionMode.isLocked && (overview || !this._hideApp);
         this._syncDash(overview && this._available);
         this._frame.remove_all_transitions();
         this._frame.translation_y = 0;
@@ -712,12 +726,12 @@ export default class LapisTouch extends Extension {
         const reserved = height + gap;
         this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
             width: monitor.width, height: reserved};
-        if (this._tab) {
-            this._tab.set_size(width, 12 * scale);
-            this._tab.set_position(this._frame.x, monitor.y + monitor.height - this._tab.height);
-        }
-        this._setCollapsed(false);
-        if (this._tab && this._available && !overview && !this._keyboardOpen() && this._mode === 1)
+        this._syncTab(fullscreen, width, scale);
+        const collapsed = fullscreen && !this._keyboardOpen();
+        if (collapsed)
+            this._frame.hide();
+        this._setCollapsed(collapsed);
+        if (!collapsed && !overview && !this._keyboardOpen() && this._mode === 1)
             this._startHide();
         this._dock?.resize(room);
     }

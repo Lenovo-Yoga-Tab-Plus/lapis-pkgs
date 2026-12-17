@@ -29,11 +29,12 @@ Settings. Tap the grid button for All Apps.
 - Always visible reserves the dock height. Auto-hide uses the inactivity
   delay. Intellihide watches windows on the current workspace. Tap or
   swipe up from the bottom edge to reveal the dock. Swipe down anywhere
-  on the taskbar to collapse it in automatic modes. The invisible reveal
-  area reserves 12 logical pixels along the bottom edge.
+  on the taskbar to collapse it in automatic modes. The visible grip
+  has a 24-pixel touch area. In full-screen apps, tap the grip or swipe
+  up from it to show the dock until the hide delay expires.
 - The system keyboard opens above the taskbar and keeps it visible while
-  typing. Tap the keyboard shortcut again to dismiss it. The lock screen,
-  full-screen option and explicit app profiles take precedence. Game mode hides the dock outside Overview.
+  typing. Tap the keyboard shortcut again to dismiss it. The lock screen and
+  explicit app profiles take precedence. Game mode hides the dock outside Overview.
   To exit, open Overview and tap empty taskbar space, or use Preferences.
 - Customize includes a schematic preview, portrait overrides, and optional
   workspace buttons. On narrow screens, side controls and workspace buttons

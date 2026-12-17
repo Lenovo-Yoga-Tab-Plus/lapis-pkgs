@@ -83,6 +83,51 @@ export default class Test extends LapisTouch {
             throw new Error('Removed tile remained in preferences');
     }
 
+    async checkGrip() {
+        const touch = global.stage.context.get_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+        const monitor = Main.layoutManager.primaryMonitor;
+        for (const mode of [1, 0]) {
+            this._settings.set_int('hide-mode', mode);
+            if (mode === 1) {
+                this._stopHide();
+                this._setCollapsed(true);
+            } else {
+                // Simulate entering fullscreen with Always visible selected.
+                Object.defineProperty(monitor, 'inFullscreen', {value: true, configurable: true});
+                this._position();
+            }
+            await wait(350);
+            const tab = this._tab;
+            if (!tab?.mapped || this._frame.visible || tab.height < 24 ||
+                this._reserved !== tab.height || !tab.get_theme_node().get_background_image())
+                throw new Error('Missing reveal grip in mode ' + mode);
+            const [left, top] = tab.get_transformed_position();
+            const x = left + tab.width / 2;
+            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, top + 10);
+            await wait(80);
+            if (mode === 1) {
+                touch.notify_touch_motion(GLib.get_monotonic_time(), 0, x, top - 75);
+                await wait(80);
+            }
+            touch.notify_touch_up(GLib.get_monotonic_time(), 0);
+            await wait(350);
+            if (!this._frame.visible || tab.visible || this._reserved !== this._edge.height)
+                throw new Error('Grip failed to reveal taskbar in mode ' + mode);
+        }
+        delete monitor.inFullscreen;
+        this._position();
+        if (this._tab || !this._frame.visible)
+            throw new Error('Always visible retained the grip');
+        // No window overlaps the dock on this empty desktop.
+        this._settings.set_int('hide-mode', 2);
+        this._setCollapsed(true);
+        await wait(600);
+        if (!this._frame.visible || this._tab.visible)
+            throw new Error('Intellihide failed to reopen on an empty workspace');
+        this._settings.set_int('hide-mode', 0);
+    }
+
     async exercise() {
         this._settings.set_int('hide-mode', 0);
         this._settings.set_boolean('badges', true);
@@ -90,6 +135,7 @@ export default class Test extends LapisTouch {
         Main.overview.hide();
         await wait(800);
         await this.checkQuickSettings();
+        await this.checkGrip();
         this._settings.set_int('corners', 40);
         const frame = this._frame;
         this._settings.set_boolean('wallpaper-color', true);

@@ -33,7 +33,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             ['running', 'Show other running apps'],
             ['local-windows', 'Limit running indicators and tasks to this workspace'],
             ['tap-minimize', 'Tap a focused single window to minimize'],
-            ['hide-fullscreen', 'Hide in full-screen apps'],
+            ['hide-fullscreen', 'Collapse to a grip in full-screen apps'],
             ['recent', 'Show recent apps in tablet tools'],
         ]) {
             const row = new Adw.SwitchRow({title});
@@ -79,7 +79,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             settings.disconnect(blurHandler);
             return false;
         });
-        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Tap or swipe up from the bottom edge to reveal the dock.');
+        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Tap the bottom grip or swipe up from it to reveal the dock.');
         choices(visibility, 'hide-mode', 'Visibility', ['Always visible', 'Auto-hide', 'Intellihide']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
