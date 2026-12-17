@@ -69,7 +69,7 @@ export class TextActions {
         group.set_child_above_sibling(this.bar, null);
     }
 
-    sync(reserved, scale) {
+    sync(reserved, scale, edge) {
         if (!this.button || !this.bar)
             return;
         const monitor = Main.layoutManager.primaryMonitor;
@@ -85,10 +85,11 @@ export class TextActions {
         const margin = 10 * scale;
         const keyboard = Main.keyboard.visible && Main.layoutManager.keyboardIndex === monitor.index
             ? Main.layoutManager.keyboardBox.height : 0;
+        const area = edge.inset(monitor, reserved);
         this.bounds = {
-            x: monitor.x + margin, y: monitor.y + margin,
-            width: Math.max(1, monitor.width - 2 * margin - size),
-            height: Math.max(1, monitor.height - 2 * margin - size - reserved - keyboard),
+            x: area.x + margin, y: area.y + margin,
+            width: Math.max(1, area.width - 2 * margin - size),
+            height: Math.max(1, area.height - 2 * margin - size - keyboard),
         };
         this.button.set_size(size, size);
         const [x, y] = this.settings.get_value('text-actions-position').deepUnpack();

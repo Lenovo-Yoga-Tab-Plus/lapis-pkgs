@@ -25,9 +25,15 @@ export default class TouchPreferences extends ExtensionPreferences {
             bind(row, key, 'selected');
             rows[key] = row;
         };
-        const bar = group('Tablet dock', 'Swipe anywhere on the taskbar to navigate. Tap empty space for tools. Hold an app for its menu or pause briefly before dragging it.');
-        choices(bar, 'placement', 'Floating dock and tools position', ['Left hand', 'Center', 'Right hand']);
-        choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px']);
+        const bar = group('Tablet dock', 'Swipe inward from the taskbar to navigate. Tap empty space for tools. Hold an app for its menu or pause briefly before dragging it.');
+        choices(bar, 'bar-edge', 'Taskbar position', ['Bottom', 'Top', 'Left', 'Right']);
+        choices(bar, 'placement', 'Floating dock and tools alignment', ['Start', 'Center', 'End']);
+        choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px', 'Custom']);
+        const custom = Adw.SpinRow.new_with_range(32, 96, 1);
+        custom.title = 'Custom touch target (px)';
+        custom.subtitle = 'Used for layouts set to Custom';
+        bind(custom, 'custom-size', 'value');
+        bar.add(custom);
         for (const [key, title] of [
             ['pinned', 'Show GNOME favorites'],
             ['running', 'Show other running apps'],
@@ -79,7 +85,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             settings.disconnect(blurHandler);
             return false;
         });
-        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Tap the bottom grip or swipe up from it to reveal the dock.');
+        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Tap the grip or swipe inward from it to reveal the dock.');
         choices(visibility, 'hide-mode', 'Visibility', ['Always visible', 'Auto-hide', 'Intellihide']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
@@ -88,11 +94,11 @@ export default class TouchPreferences extends ExtensionPreferences {
         distance.title = 'Swipe distance in logical pixels';
         bind(distance, 'threshold', 'value');
         motion.add(distance);
-        const gestures = group('Shortcuts', 'Hold for 450 ms and release. A long upward swipe travels at least 2½ times the swipe distance.');
+        const gestures = group('Shortcuts', 'Hold for 450 ms and release. A long inward swipe travels at least 2½ times the swipe distance.');
         for (const [key, title] of [
-            ['leading', 'Left button'], ['trailing', 'Right button'],
-            ['double-tap', 'Double tap empty space'], ['hold', 'Hold empty space'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
-            ['left', 'Swipe left'], ['right', 'Swipe right'],
+            ['leading', 'Start button'], ['trailing', 'End button'],
+            ['double-tap', 'Double tap empty space'], ['hold', 'Hold empty space'], ['up', 'Swipe inward'], ['far-up', 'Long swipe inward'],
+            ['left', 'Swipe left or up along the bar'], ['right', 'Swipe right or down along the bar'],
         ]) {
             const ids = Object.keys(actions).filter(id => id !== 'overview' ||
                 !['leading', 'trailing'].includes(key));
@@ -120,6 +126,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         // Preserve the user's choices when switching modes, but only show
         // controls that can affect the current layout.
         const syncLayout = () => {
+            custom.visible = settings.get_int('size') === 3 || settings.get_int('portrait-size') === 4;
             const automatic = settings.get_int('hide-mode') !== 0;
             const apps = settings.get_boolean('pinned') || settings.get_boolean('running');
             rows['local-windows'].visible = rows['tap-minimize'].visible = apps;
@@ -272,8 +279,24 @@ function addOptions(window, settings) {
     design.add(preview);
     preview.set_draw_func((_widget, cr, width, height) => {
         const val = key => settings.get_int(key);
+        const edge = val('bar-edge');
         const w = width * [1, 0.85, 0.66][val('layout')];
-        const h = ([48, 56, 64][val('size')] + 2 * val('padding')) * 0.8;
+        const h = Math.min(height - 8, ([48, 56, 64, val('custom-size')][val('size')] + 2 * val('padding')) * 0.8);
+        if (edge >= 2) {
+            const wBar = Math.min(width / 4, h * 0.65);
+            const xBar = edge === 2 ? 4 : width - wBar - 4;
+            const len = height * w / width;
+            cr.setSourceRGBA(0.35, 0.38, 0.42, 0.45);
+            cr.rectangle(xBar, (height - len) / 2, wBar, len);
+            cr.fill();
+            for (let i = -1; i <= 1; i++) {
+                cr.setSourceRGBA(0.5 + i * 0.2, 0.5, 0.85, 1);
+                cr.arc(xBar + wBar / 2, height / 2 + i * len / 3, Math.min(wBar / 3, len / 8), 0, 2 * Math.PI);
+                cr.fill();
+            }
+            return;
+        }
+        cr.translate(0, (edge === 1 ? -1 : 1) * (height - h - 8) / 2);
         const x = (width - w) / 2;
         const y = (height - h) / 2;
         const rounded = (a, b, c, d, r) => {
@@ -304,11 +327,11 @@ function addOptions(window, settings) {
     });
     const changed = settings.connect('changed', () => preview.queue_draw());
     window.connect('close-request', () => { settings.disconnect(changed); return false; });
-    const layouts = ['Full width', 'Floating', 'Compact dock'];
+    const layouts = ['Full length', 'Floating', 'Compact dock'];
     combo(design, 'layout', 'Layout', layouts);
     combo(design, 'portrait-layout', 'Portrait layout', ['Same as landscape', ...layouts]);
-    combo(design, 'portrait-size', 'Portrait touch targets', ['Same as landscape', '48 px', '56 px', '64 px']);
-    for (const [key, title] of [['icon-size','Icon size'],['gap','Icon spacing'],['padding','Vertical padding'],
+    combo(design, 'portrait-size', 'Portrait touch targets', ['Same as landscape', '48 px', '56 px', '64 px', 'Custom']);
+    for (const [key, title] of [['icon-size','Icon size'],['gap','Icon spacing'],['padding','Taskbar padding'],
         ['corners','Corner radius']])
         number(design, key, title + ' (px)');
     number(design,'saturation','Tint saturation (%)',5);

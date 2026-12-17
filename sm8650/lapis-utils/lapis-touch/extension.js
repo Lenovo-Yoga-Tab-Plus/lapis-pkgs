@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Tablet} from './tablet.js';
 import {PanelStrip} from './panel.js';
 import {Dock} from './dock.js';
-import {swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {DockEdge, swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
 import {TextActions} from './textActions.js';
 import {QuickLayout} from './quick.js';
 
@@ -305,7 +305,9 @@ export default class LapisTouch extends Extension {
         this._tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
             x_expand: true, y_expand: true});
         frame.add_child(this._tint);
-        const bar = new St.BoxLayout({style_class: 'lt-bar', reactive: true,
+        const edge = this._side = new DockEdge(this._settings.get_int('bar-edge'));
+        const orientation = edge.vertical ? column : Clutter.Orientation.HORIZONTAL;
+        const bar = new St.BoxLayout({orientation, style_class: 'lt-bar', reactive: true,
             x_expand: true, y_expand: true});
         frame.add_child(bar);
         this._bar = bar;
@@ -314,12 +316,13 @@ export default class LapisTouch extends Extension {
         const option = key => (portrait && this._settings.get_int('portrait-' + key)) ||
             this._settings.get_int(key) + 1;
         this._layout = option('layout') - 1;
-        const size = [48, 56, 64][option('size') - 1] * this._scale.scale_factor;
-        bar.style = 'padding: ' + this._settings.get_int('padding') + 'px 0;';
+        const size = [48, 56, 64, this._settings.get_int('custom-size')][option('size') - 1] * this._scale.scale_factor;
+        const padding = this._settings.get_int('padding') + 'px';
+        bar.style = edge.vertical ? 'padding: 0 ' + padding + ';' : 'padding: ' + padding + ' 0;';
         this._size = size;
         this._keys = [];
-        this._spaces = new St.BoxLayout({y_align: center});
-        this._panelStrip = new PanelStrip(bar, () => this._position());
+        this._spaces = new St.BoxLayout({orientation, x_align: center, y_align: center});
+        this._panelStrip = new PanelStrip(bar, () => this._position(), edge, size);
         const side = key => {
             const id = this._settings.get_string(key);
             if (id === 'overview' || id === 'none' || !Object.hasOwn(actions, id))
@@ -339,7 +342,7 @@ export default class LapisTouch extends Extension {
                 this._stroke = null;
                 this._pressed = false;
                 this._scheduleHide();
-            }, () => this._queueIcons());
+            }, () => this._queueIcons(), edge);
         this._panelStrip.attach(bar);
         const [title, symbol] = actions.overview;
         this._overview = button(title, icon(symbol), () => this._run('overview'));
@@ -438,12 +441,14 @@ export default class LapisTouch extends Extension {
             const [w, h] = target.get_transformed_size();
             // Aim at the grip itself, not its full-width touch area. Ignore
             // the temporary slide offset when the taskbar is being revealed.
-            const width = grip ? Math.min(w, 108 * this._scale.scale_factor) : w;
+            const limit = 108 * this._scale.scale_factor;
+            const width = grip && !this._side.vertical ? Math.min(w, limit) : w;
+            const height = grip && this._side.vertical ? Math.min(h, limit) : h;
             const rect = new Mtk.Rectangle({
-                x: Math.round(x + (w - width) / 2),
-                y: Math.round(y - (grip ? 0 : this._frame.translation_y)),
+                x: Math.round(x + (w - width) / 2 - (grip ? 0 : this._frame.translation_x)),
+                y: Math.round(y + (h - height) / 2 - (grip ? 0 : this._frame.translation_y)),
                 width: Math.max(1, Math.round(width)),
-                height: Math.max(1, Math.round(h)),
+                height: Math.max(1, Math.round(height)),
             });
             const [valid, current] = win.get_icon_geometry();
             if (valid && current.equal(rect))
@@ -482,7 +487,9 @@ export default class LapisTouch extends Extension {
         if (!actor || (actor.has_clip && !this._clips.has(win)))
             return;
         const buffer = win.get_buffer_rect();
-        actor.set_clip(0, 0, buffer.width, Math.max(0, bottom - buffer.y));
+        const local = this._side.local(buffer);
+        const clip = this._side.screen({...local, height: Math.max(0, bottom - local.y)});
+        actor.set_clip(clip.x - buffer.x, clip.y - buffer.y, clip.width, clip.height);
         this._clips.set(win, actor);
     }
 
@@ -494,11 +501,11 @@ export default class LapisTouch extends Extension {
             return;
         }
         const workspace = global.workspace_manager.get_active_workspace();
-        const top = Main.layoutManager.getWorkAreaForMonitor(monitor.index).y;
+        const top = this._side.local(Main.layoutManager.getWorkAreaForMonitor(monitor.index)).y;
         const bottom = this._edge.y + this._edge.height - this._reserved;
         let occupied = false;
         for (const win of this._trackedWindows.keys()) {
-            const rect = win.get_frame_rect();
+            const rect = this._side.local(win.get_frame_rect());
             if (win.minimized || win.is_fullscreen() || win.get_monitor() !== monitor.index ||
                 !win.located_on_workspace(workspace) || !win.showing_on_its_workspace() ||
                 !meetsDock(rect, this._edge)) {
@@ -510,17 +517,20 @@ export default class LapisTouch extends Extension {
                 this._clearClip(win);
                 continue;
             }
-            // Move normal frames up during a drag. Leave interactive resize
+            // Move normal frames away from the dock during a drag. Leave interactive resize
             // negotiation to Mutter and constrain oversized clients on release.
             if ((win !== this._dragged || this._moving) && !maximized(win) &&
-                !win.maximized_vertically && win.allows_move()) {
+                !(this._side.vertical ? win.maximized_horizontally : win.maximized_vertically) && win.allows_move()) {
                 const fit = fitAboveDock(rect, top, bottom, win !== this._dragged && win.allows_resize());
-                if (fit && fit.height !== rect.height)
-                    win.move_resize_frame(false, rect.x, fit.y, rect.width, fit.height);
-                else if (fit)
-                    win.move_frame(false, rect.x, fit.y);
+                if (fit) {
+                    const next = this._side.screen({...rect, ...fit});
+                    if (fit.height !== rect.height)
+                        win.move_resize_frame(false, next.x, next.y, next.width, next.height);
+                    else
+                        win.move_frame(false, next.x, next.y);
+                }
             }
-            const current = win.get_frame_rect();
+            const current = this._side.local(win.get_frame_rect());
             if (current.y + current.height > bottom)
                 this._clipOverflow(win, bottom);
             else
@@ -545,7 +555,9 @@ export default class LapisTouch extends Extension {
         if (!this._keyboardOffset)
             return;
         const box = Main.layoutManager.keyboardBox;
-        const {translation, clip} = this._keyboardOffset;
+        const {translation, left, scale, clip} = this._keyboardOffset;
+        box.translation_x = left;
+        box.scale_x = scale;
         box.translation_y = translation;
         if (clip)
             box.set_clip(...clip);
@@ -556,7 +568,7 @@ export default class LapisTouch extends Extension {
 
     _syncText() {
         const reserved = this._available ? this._edge?.height ?? 0 : 0;
-        this._text?.sync(reserved, this._scale.scale_factor);
+        this._text?.sync(reserved, this._scale.scale_factor, this._side);
     }
 
     _onKeyboard() {
@@ -573,7 +585,7 @@ export default class LapisTouch extends Extension {
         const layout = Main.layoutManager;
         const monitor = layout.primaryMonitor;
         const box = layout.keyboardBox;
-        if (!this._available || !this._reserved || !monitor ||
+        if (!this._available || !this._reserved || !monitor || this._side.name === 'top' ||
             layout.keyboardIndex !== monitor.index) {
             this._restoreKeyboard();
             return;
@@ -583,9 +595,20 @@ export default class LapisTouch extends Extension {
         this._placingKeyboard = true;
         try {
             this._keyboardOffset ??= {
-                translation: box.translation_y,
+                translation: box.translation_y, left: box.translation_x, scale: box.scale_x,
                 clip: box.has_clip ? box.get_clip() : null,
             };
+            const inset = this._side.vertical ? this._reserved : 0;
+            box.scale_x = this._keyboardOffset.scale * (monitor.width - inset) / monitor.width;
+            box.translation_x = this._keyboardOffset.left + (this._side.name === 'left' ? inset : 0);
+            if (this._side.vertical) {
+                box.translation_y = this._keyboardOffset.translation;
+                if (this._keyboardOffset.clip)
+                    box.set_clip(...this._keyboardOffset.clip);
+                else
+                    box.remove_clip();
+                return;
+            }
             const shift = this._keyboardOffset.translation - this._reserved;
             if (box.translation_y !== shift)
                 box.translation_y = shift;
@@ -604,12 +627,9 @@ export default class LapisTouch extends Extension {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!this._strut || !monitor || !this._edge)
             return;
-        // Touch the screen bottom exactly. A strut that stops one pixel short
-        // is ignored, and windows then slide behind the dock.
-        const bottom = monitor.y + monitor.height;
-        const height = Math.max(1, Math.round(this._reserved));
-        this._strut.set_position(monitor.x, bottom - height);
-        this._strut.set_size(monitor.width, height);
+        const strip = this._side.strip(monitor, Math.max(1, Math.round(this._reserved)));
+        this._strut.set_position(strip.x, strip.y);
+        this._strut.set_size(strip.width, strip.height);
         this._positionKeyboard();
         this._queueWindows();
         Main.layoutManager._queueUpdateRegions?.();
@@ -625,6 +645,11 @@ export default class LapisTouch extends Extension {
         if (!this._tab) {
             const tab = new St.Button({accessible_name: 'Show taskbar', style_class: 'lt-tab',
                 can_focus: true, visible: false});
+            if (this._side.vertical) {
+                tab.style_class = 'lt-side-tab';
+                tab.set_child(new St.Widget({style_class: 'lt-side-grip', x_align: center, y_align: center}));
+                tab.x_align = tab.y_align = center;
+            }
             this._tab = tab;
             tab.connect('clicked', () => this._scheduleHide());
             tab.connect('touch-event', (_, event) => {
@@ -634,45 +659,49 @@ export default class LapisTouch extends Extension {
             });
             Main.layoutManager.addChrome(tab);
         }
-        // Leave the rest of the bottom edge available to fullscreen apps.
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this._side.local(Main.layoutManager.primaryMonitor);
         const target = fullscreen ? Math.min(width, 180 * scale) : width;
-        this._tab.set_size(target, 24 * scale);
-        this._tab.set_position(this._frame.x + Math.round((width - target) / 2),
-            monitor.y + monitor.height - this._tab.height);
+        const start = this._side.vertical ? this._frame.y : this._frame.x;
+        const tab = this._side.screen({x: start + Math.round((width - target) / 2),
+            y: monitor.y + monitor.height - 24 * scale, width: target, height: 24 * scale});
+        this._tab.set_size(tab.width, tab.height);
+        this._tab.set_position(tab.x, tab.y);
     }
 
     _setCollapsed(collapsed) {
         const {height} = this._edge;
+        const axis = this._side.translation;
+        const offset = height * this._side.sign;
+        const tabSize = this._side.vertical ? this._tab?.width : this._tab?.height;
         const slide = collapsed && this._frame.visible && this._motion.enable_animations &&
             this._settings.get_boolean('auto-animate') && !this._sliding;
         // Keep the whole area reserved until the last visible animation frame.
         if (!slide)
-            this._reserve(collapsed ? this._tab.height : height);
+            this._reserve(collapsed ? tabSize : height);
         const reveal = !this._frame.visible;
         if (slide) {
             this._sliding = true;
             const frame = this._frame;
-            frame.ease({translation_y: height, duration: 135, mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            frame.ease({[axis]: offset, duration: 135, mode: Clutter.AnimationMode.EASE_IN_CUBIC,
                 onStopped: finished => {
                     this._sliding = false;
                     if (finished && frame === this._frame && this._tab?.visible) {
                         frame.hide();
-                        frame.translation_y = 0;
-                        this._reserve(this._tab.height);
+                        frame[axis] = 0;
+                        this._reserve(tabSize);
                     }
                 }});
         } else {
             if (!collapsed && this._sliding) {
                 this._frame.remove_all_transitions();
-                this._frame.translation_y = 0;
+                this._frame[axis] = 0;
             }
             this._frame.visible = this._available && !collapsed;
         }
         if (reveal && this._frame.visible && this._motion.enable_animations &&
             this._settings.get_boolean('auto-animate')) {
-            this._frame.translation_y = height;
-            this._frame.ease({translation_y: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
+            this._frame[axis] = offset;
+            this._frame.ease({[axis]: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
         }
         if (this._tab)
             this._tab.visible = this._available && collapsed;
@@ -759,7 +788,7 @@ export default class LapisTouch extends Extension {
         this._available = !!monitor && !Main.sessionMode.isLocked && (overview || !this._hideApp);
         this._syncDash(overview && this._available);
         this._frame.remove_all_transitions();
-        this._frame.translation_y = 0;
+        this._frame[this._side.translation] = 0;
         this._frame.visible = this._available;
         if (!monitor || !this._available) {
             this._syncText();
@@ -771,10 +800,11 @@ export default class LapisTouch extends Extension {
         }
         const size = this._size;
         const scale = this._scale.scale_factor;
-        const width = this._dock ? Math.min(monitor.width,
-            Math.max(8 * size, Math.round(monitor.width * [1, 0.86, 0.66][this._layout]))) : 2 * size;
+        const local = this._side.local(monitor);
+        const width = Math.min(local.width,
+            Math.max(8 * size, Math.round(local.width * [1, 0.86, 0.66][this._layout])));
         const height = size + 2 * this._settings.get_int('padding') * scale;
-        const gap = width === monitor.width ? 0 : 12 * scale;
+        const gap = width === local.width ? 0 : 12 * scale;
         const narrow = width < 8 * size;
         for (const key of this._keys)
             key.visible = !narrow;
@@ -783,7 +813,7 @@ export default class LapisTouch extends Extension {
         let room = width - size - (narrow ? 0 : this._keys.length * size);
         const minimum = 3 * (size + this._settings.get_int('gap') * scale);
         room = minimum + this._panelStrip.fit(room - minimum);
-        const spaceWidth = 36 * scale;
+        const spaceWidth = size;
         if (this._dock && this._settings.get_boolean('workspace-dots') &&
             room - manager.n_workspaces * spaceWidth >= 4 * size) {
             for (let i = 0; i < manager.n_workspaces; i++) {
@@ -795,13 +825,13 @@ export default class LapisTouch extends Extension {
             }
             this._markSpaces();
         }
-        this._frame.set_size(width, height);
-        this._frame.set_position(...placement(monitor, width, height,
-            this._settings.get_int('placement'), gap));
+        const [x, y] = placement(local, width, height, this._settings.get_int('placement'), gap);
+        const frame = this._side.screen({x, y, width, height});
+        this._frame.set_size(frame.width, frame.height);
+        this._frame.set_position(frame.x, frame.y);
         this._updateBlur();
         const reserved = height + gap;
-        this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
-            width: monitor.width, height: reserved};
+        this._edge = {...local, y: local.y + local.height - reserved, height: reserved};
         this._syncText();
         this._syncTab(fullscreen, width, scale);
         const collapsed = fullscreen && !this._keyboardOpen();
@@ -846,8 +876,9 @@ export default class LapisTouch extends Extension {
                     this._hint.text = title ?? actions[action]?.[0] ?? '';
                     this._hint.show();
                     const [, , w, h] = this._hint.get_preferred_size();
-                    const m = Main.layoutManager.primaryMonitor;
-                    this._hint.set_position(Math.max(m.x, Math.min(m.x+m.width-w, s.x-w/2)), this._edge.y-h-8);
+                    const m = this._side.inset(Main.layoutManager.primaryMonitor, this._edge.height + 8);
+                    this._hint.set_position(Math.clamp(s.x - w / 2, m.x, m.x + m.width - w),
+                        Math.clamp(s.y - h / 2, m.y, m.y + m.height - h));
                 }
             }
         }
@@ -894,8 +925,8 @@ export default class LapisTouch extends Extension {
         const s = this._stroke;
         if (!s || s.slot !== slot)
             return Clutter.EVENT_STOP;
-        const dx = (x - s.x) / this._scale.scale_factor;
-        const dy = (y - s.y) / this._scale.scale_factor;
+        const scale = this._scale.scale_factor;
+        const [dx, dy] = this._side.delta((x - s.x) / scale, (y - s.y) / scale);
         s.excursion = Math.max(s.excursion, Math.abs(dx), Math.abs(dy));
         const elapsed = (event.get_time() - s.start) >>> 0;
         if (s.item) {

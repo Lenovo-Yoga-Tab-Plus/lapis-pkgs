@@ -102,3 +102,40 @@ export function swipeTarget(key, progress, velocity, age) {
         return 1;
     return 0;
 }
+
+// Layout and gesture calculations use the bottom edge as their coordinate
+// system. Along the bar is +x, and a swipe inward always has negative y.
+export class DockEdge {
+    constructor(index) {
+        this.name = ['bottom', 'top', 'left', 'right'][index];
+        this.vertical = index >= 2;
+        this.sign = index === 1 || index === 2 ? -1 : 1;
+        this.translation = this.vertical ? 'translation_x' : 'translation_y';
+    }
+
+    delta(x, y) {
+        return this.vertical ? [y, this.sign * x] : [x, this.sign * y];
+    }
+
+    local({x, y, width, height}) {
+        if (this.vertical)
+            [x, y, width, height] = [y, x, height, width];
+        return {x, y: this.sign < 0 ? -y - height : y, width, height};
+    }
+
+    screen({x, y, width, height}) {
+        if (this.sign < 0)
+            y = -y - height;
+        return this.vertical ? {x: y, y: x, width: height, height: width} : {x, y, width, height};
+    }
+
+    strip(monitor, depth) {
+        const m = this.local(monitor);
+        return this.screen({...m, y: m.y + m.height - depth, height: depth});
+    }
+
+    inset(monitor, depth) {
+        const m = this.local(monitor);
+        return this.screen({...m, height: m.height - depth});
+    }
+}

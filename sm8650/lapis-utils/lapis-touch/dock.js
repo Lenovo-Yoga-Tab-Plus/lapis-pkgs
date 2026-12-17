@@ -12,7 +12,9 @@ import {PopupMenuManager, PopupMenu, PopupSubMenuMenuItem, PopupBaseMenuItem} fr
 const center = Clutter.ActorAlign.CENTER;
 
 export class Dock {
-    constructor(bar, settings, size, tile, protectedApp, onHold, onTargetsChanged) {
+    constructor(bar, settings, size, tile, protectedApp, onHold, onTargetsChanged, edge) {
+        this.edge = edge;
+        this.side = St.Side[edge.name.toUpperCase()];
         this.onTargetsChanged = onTargetsChanged;
         this.targets = new Map();
         this.onHold = onHold;
@@ -29,7 +31,9 @@ export class Dock {
         this.apps = Shell.AppSystem.get_default();
         this.pins = AppFavorites.getAppFavorites();
         this.manager = new PopupMenuManager(bar);
-        this.row = new St.BoxLayout({x_expand: true, x_align: center, y_align: center});
+        this.row = new St.BoxLayout({
+            orientation: edge.vertical ? Clutter.Orientation.VERTICAL : Clutter.Orientation.HORIZONTAL,
+            x_expand: !edge.vertical, y_expand: edge.vertical, x_align: center, y_align: center});
         this.row.style = 'spacing: ' + this.gap + 'px;';
         bar.add_child(this.row);
         this.row.connect('destroy', () => this.destroy());
@@ -104,7 +108,7 @@ export class Dock {
 
     folderMenu(button, group) {
         this.close();
-        const menu = new PopupMenu(button, 0.5, St.Side.BOTTOM);
+        const menu = new PopupMenu(button, 0.5, this.side);
         this.menu = menu;
         for (const app of group.members) {
             const entry = menu.addAction(app.get_name(), () => this.activate(app));
@@ -161,8 +165,7 @@ export class Dock {
         const d = this.drag;
         if (!d || d.button !== button)
             return Clutter.EVENT_STOP;
-        const dx = x - d.x;
-        const dy = y - d.y;
+        const [dx, dy] = this.edge.delta(x - d.x, y - d.y);
         if (this.protectedApp) {
             if (Math.max(Math.abs(dx), Math.abs(dy)) > 12 * this.scale)
                 this.cancelDrag();
@@ -188,8 +191,8 @@ export class Dock {
         if (d.moved) {
             this.ghost?.set_position(x - 20*this.scale, y - 40*this.scale);
             for (const item of this.items) {
-                const [left] = item.button.get_transformed_position();
-                const distance = Math.abs(left + this.size/2 - x);
+                const [left, top] = item.button.get_transformed_position();
+                const distance = Math.abs((this.edge.vertical ? top - y : left - x) + this.size / 2);
                 if (distance < this.size/2)
                     target = item;
                 if (this.settings.get_boolean('magnify') && St.Settings.get().enable_animations) {
@@ -214,7 +217,7 @@ export class Dock {
             if (win.can_minimize())
                 win.minimize();
         } else if (this.settings.get_boolean('drag-icons')) {
-            if (win && y < m.y + m.height - this.size*2 &&
+            if (win && Math.abs(dy) >= this.size &&
                 (x < m.x+this.size || x > m.x+m.width-this.size)) {
                 this.tile(win, x < m.x + m.width/2);
             } else if (target && target.app !== app && Math.abs(dy) < this.size &&
@@ -368,7 +371,7 @@ export class Dock {
         stack.add_child(frost);
         const labels = this.settings.get_boolean('labels');
         const face = app.create_icon_texture(Math.min(this.settings.get_int('icon-size'),
-            this.size / this.scale - (labels ? 20 : 10)));
+            Math.max(16, this.size / this.scale - (labels ? 20 : 10))));
         face.set_pivot_point(0.5, 0.5);
         face.x_align = face.y_align = center;
         stack.add_child(face);
@@ -426,7 +429,7 @@ export class Dock {
         this.close();
         if (app.members)
             return this.folderMenu(button, app);
-        const menu = new AppMenu(button, St.Side.BOTTOM, {favoritesSection: true, showSingleWindows: true});
+        const menu = new AppMenu(button, this.side, {favoritesSection: true, showSingleWindows: true});
         this.menu = menu;
         menu.setApp(app);
         const wins = this.windows(app);

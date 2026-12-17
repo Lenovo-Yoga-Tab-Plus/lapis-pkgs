@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock, quickColumns, quickOrder} from './gestures.js';
+import {DockEdge, backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock, quickColumns, quickOrder} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -66,6 +66,19 @@ check(quickColumns(0) === 2, 'default columns');
 check(quickColumns(3) === 3, 'three columns');
 check(quickColumns(8) === 6, 'column count stays within the menu');
 check(quickOrder(['a', 'b', 'c'], ['c', 'a']).join() === 'c,a,b', 'saved order keeps new tiles');
+
+const monitor = {x: -1100, y: 95, width: 1050, height: 820};
+for (const [index, inward] of [[0, [0, -60]], [1, [0, 60]], [2, [60, 0]], [3, [-60, 0]]]) {
+    const edge = new DockEdge(index);
+    const local = edge.local(monitor);
+    const strip = edge.strip(monitor, 57);
+    const work = edge.inset(monitor, 57);
+    check(JSON.stringify(edge.screen(local)) === JSON.stringify(monitor), 'round trip ' + edge.name);
+    check(edge.delta(...inward).join() === '0,-60', 'inward swipe ' + edge.name);
+    check(edge.local(strip).y === local.y + local.height - 57 &&
+        edge.local(work).height === local.height - 57, 'reserved area ' + edge.name);
+    check(meetsDock(edge.local(work), edge.local(strip)), 'intellihide ' + edge.name);
+}
 
 if (failed) {
     printerr(`${failed} failed`);

@@ -1,19 +1,19 @@
 # Lapis Touch
 
-The bottom taskbar combines GNOME’s workspace control, shortcuts, system
+The taskbar combines GNOME’s workspace control, shortcuts, system
 readings, apps, clock and status menus. It borrows the native indicators
 while enabled and returns them to the top panel when disabled. System
 readings appear when a matching indicator is installed and space permits.
 
 Windows minimize toward their taskbar icons. For grouped apps the folder
 is the target. Apps on another page use the corresponding page arrow.
-When the taskbar is collapsed, windows minimize toward the bottom grip.
+When the taskbar is collapsed, windows minimize toward the reveal grip.
 
-Swipe anywhere on the bar, including icons and the clock. A short upward
+Swipe anywhere on the bar, including icons and the clock. A short inward
 swipe enters Overview. A longer swipe opens All Apps. Reverse before
-release to cancel. Swipe horizontally to change workspaces. Configure
+release to cancel. Swipe along the bar to change workspaces. Configure
 these actions in Shortcuts. Finger tracking uses the default pair of
-upward actions with animations enabled on supported Shell versions.
+inward actions with animations enabled on supported Shell versions.
 Other configurations act on release.
 
 Tap empty space for tablet tools, or hold the Overview button when the
@@ -22,21 +22,30 @@ Settings. Tap the grid button for All Apps.
 
 ## Dock
 
+Choose **Tablet dock → Taskbar position** to place the bar at the bottom,
+top, left or right. Side bars use compact Calendar and Quick Settings
+buttons in place of wide panel indicators. The floating and compact
+layouts align to the start, center or end of the chosen edge.
+
+Choose **Touch targets → Custom** to enter a size from 32 to 96 logical
+pixels. Icons and spacing have separate controls under Customize.
+The portrait override can use the same custom value or a preset.
+
 - Tap a pin to launch an app or cycle its windows. Hold for a preview,
   window controls, and pin options. For an app drag, pause on its icon
   for about a quarter second, then start moving before the menu opens.
-  Drag up to minimize its first window. Drag across pins to reorder them or onto a folder to join it.
+  Drag inward to minimize its first window. Drag across pins to reorder them or onto a folder to join it.
   Create a folder by holding a pin and choosing one of the three folders.
 - Drag an app with an open window up to either side of the screen to tile
   it. This sends the default Super+Left or Super+Right shortcut after
   verifying focus. Custom window manager shortcuts may behave differently.
-- Always visible reserves the dock height. Auto-hide uses the inactivity
+- Always visible reserves space along the chosen edge. Auto-hide uses the inactivity
   delay. Intellihide watches windows on the current workspace. Tap or
-  swipe up from the bottom edge to reveal the dock. Swipe down anywhere
-  on the taskbar to collapse it in automatic modes. The visible grip
+  swipe inward from the grip to reveal the dock. Swipe toward the edge
+  of the screen to collapse it in automatic modes. The visible grip
   has a 24-pixel touch area. In full-screen apps, tap the grip or swipe
-  up from it to show the dock until the hide delay expires.
-- The system keyboard opens above the taskbar and keeps it visible while
+  inward from it to show the dock until the hide delay expires.
+- The system keyboard fits alongside the taskbar and keeps it visible while
   typing. Tap the keyboard shortcut again to dismiss it. The lock screen and
   explicit app profiles take precedence. Game mode hides the dock outside Overview.
   To exit, open Overview and tap empty taskbar space, or use Preferences.

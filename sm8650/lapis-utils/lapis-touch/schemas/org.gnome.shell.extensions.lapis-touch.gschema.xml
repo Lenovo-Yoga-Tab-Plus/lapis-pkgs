@@ -1,7 +1,9 @@
 <schemalist>
   <schema id="org.gnome.shell.extensions.lapis-touch" path="/org/gnome/shell/extensions/lapis-touch/">
     <key name="placement" type="i"><range min="0" max="2"/><default>1</default></key>
-    <key name="size" type="i"><range min="0" max="2"/><default>1</default></key>
+    <key name="bar-edge" type="i"><range min="0" max="3"/><default>0</default></key>
+    <key name="custom-size" type="i"><range min="32" max="96"/><default>56</default></key>
+    <key name="size" type="i"><range min="0" max="3"/><default>1</default></key>
     <key name="compact" type="b"><default>false</default></key>
     <!-- Older Shell sessions still read this when switching to fixed mode. -->
     <key name="reserve" type="b"><default>true</default></key>
@@ -27,7 +29,7 @@
     <key name="animate-handle" type="b"><default>true</default></key>
     <key name="layout" type="i"><range min="0" max="2"/><default>0</default></key>
     <key name="portrait-layout" type="i"><range min="0" max="3"/><default>0</default></key>
-    <key name="portrait-size" type="i"><range min="0" max="3"/><default>0</default></key>
+    <key name="portrait-size" type="i"><range min="0" max="4"/><default>0</default></key>
     <key name="icon-size" type="i"><range min="20" max="52"/><default>32</default></key>
     <key name="gap" type="i"><range min="0" max="16"/><default>2</default></key>
     <key name="padding" type="i"><range min="0" max="16"/><default>4</default></key>

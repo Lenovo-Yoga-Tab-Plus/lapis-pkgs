@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
+import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -6,7 +7,10 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 // Borrow the existing indicators so their menus, state and updates stay native.
 // Never destroy an indicator with the dock, even when preferences rebuild it.
 export class PanelStrip {
-    constructor(bar, resize) {
+    constructor(bar, resize, edge, size) {
+        this.side = St.Side[edge.name.toUpperCase()];
+        this.vertical = edge.vertical;
+        this.size = size;
         this.resize = resize;
         this.entries = new Map();
         this.signals = [];
@@ -26,8 +30,33 @@ export class PanelStrip {
     }
 
     attach(bar) {
-        for (const group of [this.clock, this.extras, this.status])
-            bar.add_child(group);
+        if (this.vertical) {
+            this.left.hide();
+            this.meters.hide();
+            this.extras.hide();
+            bar.add_child(this.extras);
+            this.compact = [];
+            for (const [group, role, name, icon] of [
+                [this.clock, 'dateMenu', 'Calendar', 'x-office-calendar-symbolic'],
+                [this.status, 'quickSettings', 'Quick Settings', 'emblem-system-symbolic'],
+            ]) {
+                // Keep the native menu anchor mapped without laying its wide
+                // horizontal contents out across the side bar.
+                const slot = new St.Widget({layout_manager: new Clutter.FixedLayout(),
+                    clip_to_allocation: true, width: this.size, height: this.size});
+                group.opacity = 0;
+                slot.add_child(group);
+                const button = new St.Button({accessible_name: name, style_class: 'lt-key',
+                    width: this.size, height: this.size, child: new St.Icon({icon_name: icon, icon_size: 22})});
+                button.connect('clicked', () => Main.panel.statusArea[role]?.menu?.toggle());
+                slot.add_child(button);
+                bar.add_child(slot);
+                this.compact.unshift(slot);
+            }
+        } else {
+            for (const group of [this.clock, this.extras, this.status])
+                bar.add_child(group);
+        }
         this.sync();
         for (const source of this.sources)
             this.signals.push([source, source.connect('child-added', () => this.queue())]);
@@ -68,12 +97,20 @@ export class PanelStrip {
                 }
                 source.remove_child(actor);
                 group.add_child(actor);
-                pointer?.updateArrowSide?.(St.Side.BOTTOM);
+                pointer?.updateArrowSide?.(this.side);
             });
         }
     }
 
     fit(room) {
+        if (this.vertical) {
+            for (const slot of this.compact) {
+                slot.visible = room >= this.size;
+                if (slot.visible)
+                    room -= this.size;
+            }
+            return room;
+        }
         for (const group of [this.status, this.clock, this.left, this.extras, this.meters]) {
             const width = group.get_preferred_width(-1)[1];
             group.visible = width <= room;

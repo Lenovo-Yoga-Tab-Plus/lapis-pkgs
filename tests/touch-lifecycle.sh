@@ -102,7 +102,7 @@ export default class Test extends LapisTouch {
     }
 
     async checkGrip() {
-        const touch = global.stage.context.get_backend().get_default_seat()
+        const touch = this.testTouch ??= global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
         const monitor = Main.layoutManager.primaryMonitor;
         for (const mode of [1, 0]) {
@@ -150,7 +150,7 @@ export default class Test extends LapisTouch {
 
     async checkTextActions() {
         const tool = this._text;
-        const touch = global.stage.context.get_backend().get_default_seat()
+        const touch = this.testTouch ??= global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
         const tap = async (actor, move = 0) => {
             const [left, top] = actor.get_transformed_position();
@@ -309,12 +309,50 @@ export default class Test extends LapisTouch {
         }
     }
 
+    async checkEdges() {
+        const s = this._settings;
+        s.set_int('size', 3);
+        s.set_int('hide-mode', 1);
+        const touch = this.testTouch ??= global.stage.context.get_backend().get_default_seat()
+            .create_virtual_device(Clutter.InputDeviceType.TOUCHSCREEN_DEVICE);
+        for (const [index, size] of [[1, 32], [2, 59], [3, 96], [0, 53]]) {
+            s.set_int('custom-size', size);
+            s.set_int('bar-edge', index);
+            this._stopHide();
+            await wait(550);
+            const edge = this._side;
+            const monitor = Main.layoutManager.primaryMonitor;
+            const area = edge.local(Main.layoutManager.getWorkAreaForMonitor(monitor.index));
+            const frame = edge.local(this._frame);
+            if (this._overview.width !== size || this._overview.height !== size ||
+                frame.height !== size + 2 * s.get_int('padding') || area.y + area.height !== frame.y)
+                throw new Error('Bad work area or custom target on ' + edge.name);
+            this._setCollapsed(true);
+            await wait(400);
+            if (!this._tab.mapped || edge.local(this._tab).height !== 24 || this._reserved !== 24)
+                throw new Error('Incorrect grip on ' + edge.name);
+            const x = this._tab.x + this._tab.width / 2;
+            const y = this._tab.y + this._tab.height / 2;
+            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, y);
+            await wait(100);
+            touch.notify_touch_up(GLib.get_monotonic_time(), 0);
+            await wait(400);
+            if (!this._frame.visible || this._tab.visible)
+                throw new Error('Grip failed on ' + edge.name);
+        }
+        for (const key of ['size', 'custom-size', 'bar-edge'])
+            s.reset(key);
+        s.set_int('hide-mode', 0);
+        await wait(300);
+    }
+
     async exercise() {
         this._settings.set_int('hide-mode', 0);
         this._settings.set_boolean('badges', true);
         await wait(1500);
         Main.overview.hide();
         await wait(800);
+        await this.checkEdges();
         await this.checkMinimize();
         await this.checkQuickSettings();
         await this.checkGrip();
@@ -345,9 +383,19 @@ export default class Test extends LapisTouch {
         if (!Main.keyboard.visible || !frame.visible || this._strut.y !== frame.y ||
             Math.abs(kb.get_transformed_position()[1] + kb.height - frame.y) > 1)
             throw new Error('Keyboard and taskbar edges do not line up');
+        for (const index of [2, 3, 1, 0]) {
+            this._settings.set_int('bar-edge', index);
+            await wait(250);
+            const area = Main.layoutManager.getWorkAreaForMonitor(0);
+            const [x, y] = kb.get_transformed_position();
+            const [w, h] = kb.get_transformed_size();
+            if (x < area.x - 1 || x + w > area.x + area.width + 1 ||
+                y < area.y - 1 || y + h > area.y + area.height + 1)
+                throw new Error('Keyboard overlaps ' + this._side.name + ' dock');
+        }
         this._run('keyboard');
         await wait(700);
-        if (Main.keyboard.visible || !frame.visible)
+        if (Main.keyboard.visible || !this._frame.visible)
             throw new Error('Keyboard toggle failed');
         access.set_boolean('screen-keyboard-enabled', false);
         for (const id of ['floating', 'touchpad', 'levels']) {
@@ -376,7 +424,7 @@ gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell welcome-dialog-last-shown-version '99'
 gnome-shell --wayland --headless --virtual-monitor 1280x800 --no-x11 >"$HOME/shell.log" 2>&1 &
 pid=$!
-for i in {1..60}; do
+for i in {1..100}; do
     grep -q 'LIFECYCLE' "$HOME/shell.log" && break
     kill -0 "$pid" || break
     sleep 1
