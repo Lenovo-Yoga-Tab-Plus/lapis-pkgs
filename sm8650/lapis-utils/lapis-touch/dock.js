@@ -128,9 +128,10 @@ export class Dock {
         button.connect('clicked', (_actor, which) => {
             if (which === 3)
                 this.popup(button, app);
-            else if (which === 2 && app.can_open_new_window())
+            else if (which === 2 && app.can_open_new_window()) {
                 app.open_new_window(-1);
-            else
+                Main.overview.hide();
+            } else
                 this.activate(app);
         });
         button.connect('popup-menu', () => {
@@ -166,7 +167,8 @@ export class Dock {
                 app.open_new_window(-1);
             else
                 app.activate();
-        } else if (index < 0) {
+            Main.overview.hide();
+        } else if (Main.overview.visible || index < 0) {
             Main.activateWindow(this.windows(app)[0]);
         } else if (windows.length > 1) {
             Main.activateWindow(windows[(index + 1) % windows.length]);

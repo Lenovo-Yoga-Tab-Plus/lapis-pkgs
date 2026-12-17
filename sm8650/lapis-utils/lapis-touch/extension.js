@@ -45,7 +45,6 @@ export default class LapisTouch extends Extension {
         for (const [source, signal] of [
             [Main.layoutManager, 'monitors-changed'],
             [global.display, 'in-fullscreen-changed'], [Main.keyboard, 'visibility-changed'],
-            [Main.overview, 'showing'], [Main.overview, 'hidden'],
             [Main.sessionMode, 'updated'],
         ])
             this._watch(source, signal, () => this._position());
@@ -54,6 +53,14 @@ export default class LapisTouch extends Extension {
             this._watch(source, signal, () => {
                 if (this._settings.get_int('hide-mode') === 2)
                     this._scheduleHide();
+            });
+        }
+        for (const signal of ['showing', 'hidden']) {
+            this._watch(Main.overview, signal, () => {
+                if (this._settings.get_boolean('compact'))
+                    this._build();
+                else
+                    this._position();
             });
         }
         this._watch(this._scale, 'notify::scale-factor', () => this._build());
@@ -121,7 +128,7 @@ export default class LapisTouch extends Extension {
         this._close();
         this._cancel();
         this._destroyBar();
-        const compact = this._settings.get_boolean('compact');
+        const compact = this._settings.get_boolean('compact') && !Main.overview.visible;
         const frame = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: true,
             style_class: 'popup-menu-content lt-frame', style: 'background-color: transparent;'});
         this._frame = frame;
@@ -184,7 +191,7 @@ export default class LapisTouch extends Extension {
                 return Clutter.EVENT_PROPAGATE;
             });
         }
-        Main.layoutManager.addChrome(frame, {affectsStruts: !compact && !auto &&
+        Main.layoutManager.addChrome(frame, {affectsStruts: !this._settings.get_boolean('compact') && !auto &&
             this._settings.get_boolean('reserve')});
         this._position();
     }
@@ -204,7 +211,7 @@ export default class LapisTouch extends Extension {
             (win && win.get_monitor() === Main.layoutManager.primaryIndex && maximized(win));
         this._tab.hide();
         this._frame.show();
-        if (!eligible)
+        if (Main.overview.visible || !eligible)
             return;
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             this._settings.get_int('hide-delay') * 1000, () => {
@@ -215,6 +222,18 @@ export default class LapisTouch extends Extension {
                 this._tab.show();
                 return GLib.SOURCE_REMOVE;
             });
+    }
+
+    _syncDash(replace) {
+        // Keep the native Show Apps toggle and its page transitions intact.
+        // Only restore visibility when this extension hid the dash.
+        if (replace && !this._hiddenDash && Main.overview.dash.visible) {
+            this._hiddenDash = Main.overview.dash;
+            this._hiddenDash.hide();
+        } else if (!replace && this._hiddenDash) {
+            this._hiddenDash.show();
+            this._hiddenDash = null;
+        }
     }
 
     _position() {
@@ -228,8 +247,10 @@ export default class LapisTouch extends Extension {
         const monitor = Main.layoutManager.primaryMonitor;
         this._stopHide();
         this._tab?.hide();
-        this._available = !!monitor && !Main.sessionMode.isLocked && !Main.overview.visible &&
-            !Main.keyboard.visible && !(monitor.inFullscreen && this._settings.get_boolean('hide-fullscreen'));
+        const overview = Main.overview.visible;
+        this._available = !!monitor && !Main.sessionMode.isLocked && !Main.keyboard.visible &&
+            (overview || !monitor.inFullscreen || !this._settings.get_boolean('hide-fullscreen'));
+        this._syncDash(overview && this._available);
         this._frame.visible = this._available;
         if (!monitor)
             return;
@@ -308,8 +329,20 @@ export default class LapisTouch extends Extension {
             return;
         const workspace = global.workspace_manager.get_active_workspace();
         switch (id) {
-        case 'overview': Main.overview.toggle(); break;
-        case 'apps': Main.overview.showApps(); break;
+        case 'overview':
+            if (Main.overview.visible && Main.overview.dash.showAppsButton.checked)
+                Main.overview.dash.showAppsButton.checked = false;
+            else
+                Main.overview.toggle();
+            break;
+        case 'apps':
+            if (Main.overview.visible) {
+                const toggle = Main.overview.dash.showAppsButton;
+                toggle.checked = !toggle.checked;
+            } else {
+                Main.overview.showApps();
+            }
+            break;
         case 'switch': {
             const other = this._windows().find(w => w !== win);
             if (other)
@@ -592,6 +625,7 @@ export default class LapisTouch extends Extension {
         this._close();
         this._cancel();
         this._destroyBar();
+        this._syncDash(false);
         this._restoreSpeed();
         this._keysDevice = this._hidden = null;
         this._settings = this._scale = this._motion = null;

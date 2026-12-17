@@ -81,7 +81,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             settings.disconnect(blurHandler);
             return false;
         });
-        const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Compact mode keeps its handle visible.');
+        const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Overview and All Apps always show the full dock.');
         choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
