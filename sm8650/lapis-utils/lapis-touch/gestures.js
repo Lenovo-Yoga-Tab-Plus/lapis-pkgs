@@ -75,6 +75,22 @@ export function fitAboveDock(rect, top, bottom, resizable) {
     return y === rect.y && height === rect.height ? null : {y, height};
 }
 
+// Values below 3 keep GNOME's two columns.
+export function quickColumns(columns) {
+    if (columns < 3)
+        return 2;
+    return Math.min(6, columns);
+}
+
+// Unknown tiles stay in their original order after the saved sequence.
+export function quickOrder(ids, order) {
+    const rank = new Map(order.map((id, index) => [id, index]));
+    return ids.slice().sort((a, b) => {
+        const delta = (rank.get(a) ?? 1e9) - (rank.get(b) ?? 1e9);
+        return delta || ids.indexOf(a) - ids.indexOf(b);
+    });
+}
+
 export function backlightValue({min, max}, percent) {
     return Math.round(min + (max - min) * Math.max(0, Math.min(100, percent)) / 100);
 }

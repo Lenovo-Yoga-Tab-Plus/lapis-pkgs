@@ -14,6 +14,7 @@ cp -r sm8650/lapis-utils/lapis-touch/. "$ext/"
 glib-compile-schemas --strict "$ext/schemas"
 mv "$ext/extension.js" "$ext/subject.js"
 cat >"$ext/extension.js" <<'JS'
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import LapisTouch from './subject.js';
@@ -35,6 +36,33 @@ export default class Test extends LapisTouch {
         await wait(1500);
         Main.overview.hide();
         await wait(800);
+        const frame = this._frame;
+        this._settings.set_boolean('wallpaper-color', true);
+        for (const radius of [42, 0, 12, 0, 28]) {
+            this._settings.set_int('blur-radius', radius);
+            await wait(100);
+            const effect = this._backdrop.get_effect('lt-blur');
+            if (frame !== this._frame || this._backdrop.visible !== !!radius ||
+                !!effect !== !!radius || (!radius && this._tint.opacity !== 255))
+                throw new Error('Incorrect backdrop state at radius ' + radius);
+        }
+        const access = new Gio.Settings({schema_id: 'org.gnome.desktop.a11y.applications'});
+        access.set_boolean('screen-keyboard-enabled', true);
+        for (let i = 0; i < 30 && !Main.keyboard.keyboardActor; i++)
+            await wait(100);
+        this._run('keyboard');
+        for (let i = 0; i < 30 && !Main.keyboard.visible; i++)
+            await wait(100);
+        await wait(500);
+        const kb = Main.keyboard.keyboardActor;
+        if (!Main.keyboard.visible || !frame.visible || this._strut.y !== frame.y ||
+            Math.abs(kb.get_transformed_position()[1] + kb.height - frame.y) > 1)
+            throw new Error('Keyboard and taskbar edges do not line up');
+        this._run('keyboard');
+        await wait(700);
+        if (Main.keyboard.visible || !frame.visible)
+            throw new Error('Keyboard toggle failed');
+        access.set_boolean('screen-keyboard-enabled', false);
         for (const id of ['floating', 'touchpad', 'levels']) {
             for (let i = 0; i < 5; i++) {
                 this._panel(id);

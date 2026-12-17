@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock, quickColumns, quickOrder} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -61,6 +61,11 @@ check(swipeTarget('up', 0.8, 0, 300) === 1, 'slow swipe to Overview');
 check(swipeTarget(null, 0.45, 0.008, 50) === 1, 'quick flick');
 check(swipeTarget(null, 0.45, 0.008, 200) === 0, 'cancel after pausing');
 check(swipeTarget(null, 0.2, -0.01, 30) === 0, 'reverse to cancel');
+
+check(quickColumns(0) === 2, 'default columns');
+check(quickColumns(3) === 3, 'three columns');
+check(quickColumns(8) === 6, 'column count stays within the menu');
+check(quickOrder(['a', 'b', 'c'], ['c', 'a']).join() === 'c,a,b', 'saved order keeps new tiles');
 
 if (failed) {
     printerr(`${failed} failed`);

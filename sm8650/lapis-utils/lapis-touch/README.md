@@ -31,8 +31,9 @@ Settings. Tap the grid button for All Apps.
   swipe up from the bottom edge to reveal the dock. Swipe down anywhere
   on the taskbar to collapse it in automatic modes. The invisible reveal
   area reserves 12 logical pixels along the bottom edge.
-- The lock screen, on-screen keyboard, full-screen option and explicit
-  app profiles take precedence. Game mode hides the dock outside Overview.
+- The system keyboard opens above the taskbar and keeps it visible while
+  typing. Tap the keyboard shortcut again to dismiss it. The lock screen,
+  full-screen option and explicit app profiles take precedence. Game mode hides the dock outside Overview.
   To exit, open Overview and tap empty taskbar space, or use Preferences.
 - Customize includes a schematic preview, portrait overrides, and optional
   workspace buttons. On narrow screens, side controls and workspace buttons
@@ -40,8 +41,9 @@ Settings. Tap the grid button for All Apps.
 - Enter comma-separated desktop IDs such as org.gnome.Papers.desktop in
   Profiles. Reading mode temporarily changes internal display brightness.
   Manual adjustments during reading take precedence when leaving the mode.
-  Adaptive blur samples GPU frequency on focus changes. It also responds
-  to battery changes. Frequency is only a proxy for graphics demand.
+- Blur uses the wallpaper under the taskbar. Turning it off restores a
+  solid theme background. Adaptive blur reduces the radius when the battery
+  is at or below 20% and the tablet is not charging.
 
 ## Tablet tools
 

@@ -82,28 +82,6 @@ export class Tablet {
         });
     }
 
-    sampleGpu() {
-        const now = GLib.get_monotonic_time();
-        if (!this.settings.get_boolean('adaptive-blur') || now - (this.lastSample ?? 0) < 1000000)
-            return;
-        this.lastSample = now;
-        const values = {};
-        for (const key of ['cur_freq', 'max_freq']) {
-            const file = Gio.File.new_for_path('/sys/class/devfreq/3d00000.gpu/' + key);
-            file.load_contents_async(this.cancel, (_, res) => {
-                try {
-                    values[key] = Number(new TextDecoder().decode(file.load_contents_finish(res)[1]));
-                } catch {
-                    return;
-                }
-                if (!this.cancel.is_cancelled() && values.max_freq && values.cur_freq !== undefined) {
-                    this.busy = values.cur_freq >= 0.85 * values.max_freq;
-                    this.redraw();
-                }
-            });
-        }
-    }
-
     get light() {
         const [serial, outputs] = this.screen?.get_cached_property('Backlight')?.recursiveUnpack() ?? [];
         const output = outputs?.find(o => o.active && o.max > o.min && o.value >= o.min &&

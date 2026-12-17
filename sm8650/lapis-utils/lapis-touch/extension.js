@@ -11,6 +11,7 @@ import {Tablet} from './tablet.js';
 import {PanelStrip} from './panel.js';
 import {Dock} from './dock.js';
 import {swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {QuickLayout} from './quick.js';
 
 const center = Clutter.ActorAlign.CENTER;
 const column = Clutter.Orientation.VERTICAL;
@@ -42,7 +43,6 @@ export default class LapisTouch extends Extension {
         this._watch(Shell.WindowTracker.get_default(), 'notify::focus-app', () => {
             if (this._profile() !== this._policy)
                 this._build();
-            this._tablet.sampleGpu();
         });
         this._watch(global.stage, 'captured-event', (_, event) => {
             if ((event.type() === Clutter.EventType.MOTION || event.type() === Clutter.EventType.PROXIMITY_IN ||
@@ -61,33 +61,40 @@ export default class LapisTouch extends Extension {
             }
             if (key === 'speed')
                 this._speed();
-            else if (key === 'blur-radius' || key === 'tint-opacity')
+            else if (key?.startsWith('qs-'))
+                this._quick?.apply();
+            else if (['blur-radius', 'tint-opacity', 'wallpaper-color', 'adaptive-blur', 'saturation'].includes(key))
                 this._updateBlur();
             else
                 this._build();
         });
         for (const [source, signal] of [
-            [global.display, 'in-fullscreen-changed'], [Main.keyboard, 'visibility-changed'],
+            [global.display, 'in-fullscreen-changed'],
             [Main.sessionMode, 'updated'],
         ])
             this._watch(source, signal, () => this._position());
+        this._watch(Main.keyboard, 'visibility-changed', () => this._onKeyboard());
         this._watch(Main.layoutManager, 'monitors-changed', () => this._build());
         this._watch(global.workspace_manager, 'notify::n-workspaces', () => this._position());
         this._trackedWindows = new Map();
+        this._clips = new Map();
+        this._watch(global.display, 'workareas-changed', () => this._queueWindows());
+        this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => this._onKeyboard());
         this._watch(global.display, 'window-created', (_display, win) => this._trackWindow(win));
         this._watch(global.workspace_manager, 'active-workspace-changed', () => {
             this._queueWindows();
             this._markSpaces();
         });
-        this._watch(global.display, 'grab-op-begin', (_display, win) => {
+        this._watch(global.display, 'grab-op-begin', (_display, win, op) => {
+            this._moving = op === Meta.GrabOp.MOVING || op === Meta.GrabOp.KEYBOARD_MOVING;
             this._dragged = win;
         });
         this._watch(global.display, 'grab-op-end', () => {
             this._dragged = null;
             this._queueWindows();
         });
-        for (const win of this._windows())
-            this._trackWindow(win);
+        for (const actor of global.get_window_actors())
+            this._trackWindow(actor.meta_window);
         for (const signal of ['showing', 'hidden']) {
             this._watch(Main.overview, signal, () => {
                 if (this._stroke?.tracker && signal === 'showing') {
@@ -99,6 +106,8 @@ export default class LapisTouch extends Extension {
         }
         this._watch(this._scale, 'notify::scale-factor', () => this._build());
         this._speed();
+        this._quick = new QuickLayout(this._settings);
+        this._quick.attach();
         this._build();
     }
 
@@ -139,47 +148,80 @@ export default class LapisTouch extends Extension {
         this._strut = null;
         this._pressed = false;
         const frame = this._frame;
+        this._background?.disconnectObject(this._backdrop);
+        this._background = this._backdrop = this._wallpaper = null;
         this._frame = this._tint = null;
         this._bar = this._overview = null;
         frame?.destroy();
     }
 
+    _syncWallpaper() {
+        const source = this._background?.backgroundActor;
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!source || !monitor || !this._frame)
+            return;
+        if (this._wallpaper.source !== source)
+            this._wallpaper.source = source;
+        this._wallpaper.set_size(monitor.width, monitor.height);
+        this._wallpaper.set_position(monitor.x - this._frame.x, monitor.y - this._frame.y);
+        this._backdrop.set_size(this._frame.width, this._frame.height);
+    }
+
     _updateBlur() {
         if (!this._frame)
             return;
+        const corners = this._settings.get_int('corners');
+        const requested = this._settings.get_int('blur-radius');
         const battery = this._tablet.battery;
         const charge = battery?.get_cached_property('Percentage')?.unpack();
         const charging = battery?.get_cached_property('State')?.unpack() === 1;
-        const adaptive = this._settings.get_boolean('adaptive-blur');
-        const low = adaptive && (this._tablet.busy || (!charging && charge <= 20));
-        const radius = Math.round(this._settings.get_int('blur-radius') *
-            this._scale.scale_factor * (low ? 0.4 : 1));
+        const low = this._settings.get_boolean('adaptive-blur') && !charging && charge <= 20;
+        const radius = requested > 0
+            ? Math.max(1, Math.round(requested * this._scale.scale_factor * (low ? 0.4 : 1)))
+            : 0;
+        // A missing wallpaper must not flash the bar back to solid.
+        const enabled = radius > 0 && !!this._background?.backgroundActor;
+        if (radius > 0 && !enabled)
+            return;
+        const effect = this._backdrop.get_effect('lt-blur');
+        if (!enabled) {
+            if (effect)
+                this._backdrop.remove_effect(effect);
+            if (this._backdrop.visible)
+                this._backdrop.hide();
+            // popup-menu-content paints the theme color once transparency is gone.
+            const solid = 'border-radius: ' + corners + 'px;';
+            if (this._frame.style !== solid)
+                this._frame.style = solid;
+            if (this._tint.opacity !== 0)
+                this._tint.opacity = 0;
+            return;
+        }
+        this._syncWallpaper();
+        if (!this._backdrop.visible)
+            this._backdrop.show();
+        if (!effect) {
+            this._backdrop.add_effect_with_name('lt-blur', new Shell.BlurEffect({
+                mode: Shell.BlurMode.ACTOR, brightness: 1, radius,
+            }));
+        } else if (effect.radius !== radius) {
+            effect.radius = radius;
+        }
+        const glass = 'background-color: transparent; border-radius: ' + corners + 'px;';
+        if (this._frame.style !== glass)
+            this._frame.style = glass;
         const rgb = this._tablet.rgb;
         const saturation = this._settings.get_int('saturation') / 100;
         const tint = rgb ?? [128, 128, 128];
-        const gray = tint.reduce((a, b) => a+b) / 3;
-        const color = tint.map(v => Math.max(0, Math.min(255, Math.round(gray + (v-gray)*saturation))));
-        const alpha = rgb ? 0.65 : Math.abs(1 - saturation) * 0.55;
-        const shade = saturation > 1 && !rgb ? 'st-transparentize(-st-accent-color, 0.55)' :
-            'rgba(' + color.join(',') + ',' + alpha + ')';
-        this._tint.style = 'border-radius: ' + this._settings.get_int('corners') + 'px;' +
-            (alpha ? 'background-color: ' + shade + ';' : '');
-        const effect = this._frame.get_effect('lt-blur');
-        if (!radius) {
-            if (effect)
-                this._frame.remove_effect(effect);
-            this._tint.opacity = 255;
-            return;
-        }
-        if (effect) {
-            effect.radius = radius;
-        } else {
-            this._frame.add_effect_with_name('lt-blur', new Shell.BlurEffect({
-                mode: Shell.BlurMode.BACKGROUND, brightness: 1, radius,
-            }));
-        }
-        this._tint.opacity = Math.round(255 * this._settings.get_int('tint-opacity') / 100);
-        this._frame.queue_redraw();
+        const gray = tint.reduce((a, b) => a + b) / 3;
+        const color = tint.map(v => Math.max(0, Math.min(255, Math.round(gray + (v - gray) * saturation))));
+        const shade = rgb ? 'rgb(' + color.join(',') + ')' : 'rgb(20, 20, 22)';
+        const style = 'border-radius: ' + corners + 'px; background-color: ' + shade + ';';
+        if (this._tint.style !== style)
+            this._tint.style = style;
+        const opacity = Math.round(255 * this._settings.get_int('tint-opacity') / 100);
+        if (this._tint.opacity !== opacity)
+            this._tint.opacity = opacity;
     }
 
     _profile() {
@@ -201,6 +243,18 @@ export default class LapisTouch extends Extension {
         const frame = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: true,
             style_class: 'popup-menu-content lt-frame', style: 'background-color: transparent;'});
         this._frame = frame;
+        // Isolate blur from app redraws, animations and the taskbar's icons.
+        // Only the cropped strip is rendered into the blur effect.
+        this._backdrop = new St.Widget({layout_manager: new Clutter.FixedLayout(),
+            clip_to_allocation: true, x_expand: true, y_expand: true});
+        frame.add_child(this._backdrop);
+        this._wallpaper = new Clutter.Clone();
+        this._backdrop.add_child(this._wallpaper);
+        this._background = Main.layoutManager._bgManagers?.[Main.layoutManager.primaryIndex];
+        this._background?.connectObject('changed', () => {
+            this._syncWallpaper();
+            this._updateBlur();
+        }, this._backdrop);
         this._tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
             x_expand: true, y_expand: true});
         frame.add_child(this._tint);
@@ -293,10 +347,11 @@ export default class LapisTouch extends Extension {
     }
 
     _trackWindow(win) {
-        if (win.is_override_redirect() || this._trackedWindows.has(win) ||
-            win.get_window_type() !== Meta.WindowType.NORMAL)
+        if (!win || win.is_override_redirect() || this._trackedWindows.has(win) ||
+            ![Meta.WindowType.NORMAL, Meta.WindowType.DIALOG, Meta.WindowType.MODAL_DIALOG,
+                Meta.WindowType.UTILITY].includes(win.get_window_type()))
             return;
-        const ids = ['position-changed', 'size-changed', 'workspace-changed', 'notify::minimized']
+        const ids = ['position-changed', 'size-changed', 'workspace-changed', 'notify::minimized', 'notify::fullscreen']
             .map(signal => win.connect(signal, () => this._queueWindows()));
         ids.push(win.connect('unmanaged', () => {
             this._untrackWindow(win);
@@ -307,48 +362,83 @@ export default class LapisTouch extends Extension {
     }
 
     _untrackWindow(win) {
+        this._clearClip(win);
         for (const id of this._trackedWindows.get(win))
             win.disconnect(id);
         this._trackedWindows.delete(win);
     }
 
     _queueWindows() {
-        if (this._windowIdle)
+        if (this._windowLater)
             return;
-        this._windowIdle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-            this._windowIdle = 0;
+        this._windowLater = global.compositor.get_laters().add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._windowLater = 0;
             this._syncWindows();
             return GLib.SOURCE_REMOVE;
         });
     }
 
+    _clearClip(win) {
+        const actor = this._clips.get(win);
+        if (!actor)
+            return;
+        this._clips.delete(win);
+        if (actor === win.get_compositor_private())
+            actor.remove_clip();
+    }
+
+    _clipOverflow(win, bottom) {
+        // While Mutter owns a drag or a client is still resizing, mask the
+        // overflow before paint. Never replace a clip set by another owner.
+        const actor = win.get_compositor_private();
+        if (!actor || (actor.has_clip && !this._clips.has(win)))
+            return;
+        const buffer = win.get_buffer_rect();
+        actor.set_clip(0, 0, buffer.width, Math.max(0, bottom - buffer.y));
+        this._clips.set(win, actor);
+    }
+
     _syncWindows() {
         const monitor = Main.layoutManager.primaryMonitor;
-        if (!this._available || !monitor || Main.overview.visible || !this._strut)
+        if (!this._available || !monitor || Main.overview.visible || !this._strut) {
+            for (const win of this._clips.keys())
+                this._clearClip(win);
             return;
+        }
         const workspace = global.workspace_manager.get_active_workspace();
         const top = Main.layoutManager.getWorkAreaForMonitor(monitor.index).y;
+        const bottom = this._edge.y + this._edge.height - this._reserved;
         let occupied = false;
         for (const win of this._trackedWindows.keys()) {
-            if (win.skip_taskbar || win.minimized || win.is_fullscreen() ||
-                !win.located_on_workspace(workspace) || !win.showing_on_its_workspace())
-                continue;
             const rect = win.get_frame_rect();
-            if (!meetsDock(rect, this._edge))
+            if (win.minimized || win.is_fullscreen() || win.get_monitor() !== monitor.index ||
+                !win.located_on_workspace(workspace) || !win.showing_on_its_workspace() ||
+                !meetsDock(rect, this._edge)) {
+                this._clearClip(win);
                 continue;
+            }
             occupied = true;
-            // Mutter handles maximized and tiled windows via the work area.
-            // Floating windows can still be dragged past it. Fit on drop.
-            if (win === this._dragged || win.get_monitor() !== monitor.index ||
-                maximized(win) || win.maximized_vertically || !win.allows_move())
+            if (rect.y + rect.height <= bottom) {
+                this._clearClip(win);
                 continue;
-            const fit = fitAboveDock(rect, top, this._strut.y, win.allows_resize());
-            if (fit && fit.height !== rect.height)
-                win.move_resize_frame(false, rect.x, fit.y, rect.width, fit.height);
-            else if (fit)
-                win.move_frame(false, rect.x, fit.y);
+            }
+            // Move normal frames up during a drag. Leave interactive resize
+            // negotiation to Mutter and constrain oversized clients on release.
+            if ((win !== this._dragged || this._moving) && !maximized(win) &&
+                !win.maximized_vertically && win.allows_move()) {
+                const fit = fitAboveDock(rect, top, bottom, win !== this._dragged && win.allows_resize());
+                if (fit && fit.height !== rect.height)
+                    win.move_resize_frame(false, rect.x, fit.y, rect.width, fit.height);
+                else if (fit)
+                    win.move_frame(false, rect.x, fit.y);
+            }
+            const current = win.get_frame_rect();
+            if (current.y + current.height > bottom)
+                this._clipOverflow(win, bottom);
+            else
+                this._clearClip(win);
         }
-        if (this._mode !== 2 || !this._tab || this._pressed)
+        if (this._mode !== 2 || !this._tab || this._pressed || this._keyboardOpen())
             return;
         if (!occupied) {
             this._stopHide();
@@ -359,15 +449,86 @@ export default class LapisTouch extends Extension {
         }
     }
 
+    _keyboardOpen() {
+        return Main.keyboard.visible && Main.layoutManager.keyboardIndex === Main.layoutManager.primaryIndex;
+    }
+
+    _restoreKeyboard() {
+        if (!this._keyboardOffset)
+            return;
+        const box = Main.layoutManager.keyboardBox;
+        const {translation, clip} = this._keyboardOffset;
+        box.translation_y = translation;
+        if (clip)
+            box.set_clip(...clip);
+        else
+            box.remove_clip();
+        this._keyboardOffset = null;
+    }
+
+    _onKeyboard() {
+        if (!this._frame || this._placingKeyboard)
+            return;
+        // Visibility already changed. Only move the keyboard and the strut.
+        // Rebuilding the bar here flashes its icons and blur.
+        this._applyChrome();
+    }
+
+    _positionKeyboard() {
+        const layout = Main.layoutManager;
+        const monitor = layout.primaryMonitor;
+        const box = layout.keyboardBox;
+        if (!this._available || !this._reserved || !monitor || !this._keyboardOpen() ||
+            layout.keyboardIndex !== monitor.index) {
+            this._restoreKeyboard();
+            return;
+        }
+        // The keyboard actor slides up inside a box anchored on the screen
+        // bottom. Shift that box by the dock height so the keys land above it.
+        this._placingKeyboard = true;
+        try {
+            this._keyboardOffset ??= {
+                translation: box.translation_y,
+                clip: box.has_clip ? box.get_clip() : null,
+            };
+            const shift = this._keyboardOffset.translation - this._reserved;
+            if (box.translation_y !== shift)
+                box.translation_y = shift;
+            box.set_clip(0, -monitor.height, monitor.width, monitor.height);
+        } finally {
+            this._placingKeyboard = false;
+        }
+    }
+
+    _reserve(height) {
+        this._reserved = height;
+        this._applyChrome();
+    }
+
+    _applyChrome() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!this._strut || !monitor || !this._edge)
+            return;
+        // Touch the screen bottom exactly. A strut that stops one pixel short
+        // is ignored, and windows then slide behind the dock.
+        const bottom = monitor.y + monitor.height;
+        const height = Math.max(1, Math.round(this._reserved));
+        this._strut.set_position(monitor.x, bottom - height);
+        this._strut.set_size(monitor.width, height);
+        this._positionKeyboard();
+        this._queueWindows();
+        Main.layoutManager._queueUpdateRegions?.();
+    }
+
     _setCollapsed(collapsed) {
-        const {x, y, width, height} = this._edge;
-        const bottom = y + height;
-        const reserved = collapsed ? this._tab.height : height;
-        this._strut.set_position(x, bottom - reserved);
-        this._strut.set_size(width, reserved);
+        const {height} = this._edge;
+        const slide = collapsed && this._frame.visible && this._motion.enable_animations &&
+            this._settings.get_boolean('auto-animate') && !this._sliding;
+        // Keep the whole area reserved until the last visible animation frame.
+        if (!slide)
+            this._reserve(collapsed ? this._tab.height : height);
         const reveal = !this._frame.visible;
-        if (collapsed && this._frame.visible && this._motion.enable_animations &&
-            this._settings.get_boolean('auto-animate') && !this._sliding) {
+        if (slide) {
             this._sliding = true;
             const frame = this._frame;
             frame.ease({translation_y: height, duration: 135, mode: Clutter.AnimationMode.EASE_IN_CUBIC,
@@ -376,6 +537,7 @@ export default class LapisTouch extends Extension {
                     if (finished && frame === this._frame && this._tab?.visible) {
                         frame.hide();
                         frame.translation_y = 0;
+                        this._reserve(this._tab.height);
                     }
                 }});
         } else {
@@ -392,7 +554,6 @@ export default class LapisTouch extends Extension {
         }
         if (this._tab)
             this._tab.visible = this._available && collapsed;
-        this._queueWindows();
     }
 
     _scheduleHide() {
@@ -400,14 +561,14 @@ export default class LapisTouch extends Extension {
         if (!this._tab || !this._available)
             return;
         this._setCollapsed(false);
-        if (!Main.overview.visible && this._mode === 1)
+        if (!Main.overview.visible && !this._keyboardOpen() && this._mode === 1)
             this._startHide();
     }
 
     _startHide() {
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             this._settings.get_int('hide-delay') * 1000, () => {
-                if (this._pressed || this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen || this._panelStrip?.open)
+                if (this._keyboardOpen() || this._pressed || this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen || this._panelStrip?.open)
                     return GLib.SOURCE_CONTINUE;
                 this._hideId = 0;
                 this._setCollapsed(true);
@@ -470,7 +631,7 @@ export default class LapisTouch extends Extension {
         this._tab?.hide();
         this._pressed = false;
         const overview = Main.overview.visible;
-        this._available = !!monitor && !Main.sessionMode.isLocked && !Main.keyboard.visible &&
+        this._available = !!monitor && !Main.sessionMode.isLocked &&
             (overview || !monitor.inFullscreen || !this._settings.get_boolean('hide-fullscreen'));
         this._available &&= overview || !this._hideApp;
         this._syncDash(overview && this._available);
@@ -479,6 +640,9 @@ export default class LapisTouch extends Extension {
         this._frame.visible = this._available;
         if (!monitor || !this._available) {
             this._strut.set_size(0, 0);
+            this._reserved = 0;
+            this._restoreKeyboard();
+            this._queueWindows();
             return;
         }
         const size = this._size;
@@ -486,9 +650,6 @@ export default class LapisTouch extends Extension {
         const width = this._dock ? Math.min(monitor.width,
             Math.max(8 * size, Math.round(monitor.width * [1, 0.86, 0.66][this._layout]))) : 2 * size;
         const height = size + 2 * this._settings.get_int('padding') * scale;
-        const radius = this._settings.get_int('corners');
-        this._frame.style = 'background-color: transparent; border-radius: ' + radius + 'px;';
-        this._updateBlur();
         const gap = width === monitor.width ? 0 : 12 * scale;
         const narrow = width < 8 * size;
         for (const key of this._keys)
@@ -513,6 +674,7 @@ export default class LapisTouch extends Extension {
         this._frame.set_size(width, height);
         this._frame.set_position(...placement(monitor, width, height,
             this._settings.get_int('placement'), gap));
+        this._updateBlur();
         const reserved = height + gap;
         this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
             width: monitor.width, height: reserved};
@@ -521,7 +683,7 @@ export default class LapisTouch extends Extension {
             this._tab.set_position(this._frame.x, monitor.y + monitor.height - this._tab.height);
         }
         this._setCollapsed(false);
-        if (this._tab && this._available && !overview && this._mode === 1)
+        if (this._tab && this._available && !overview && !this._keyboardOpen() && this._mode === 1)
             this._startHide();
         this._dock?.resize(room);
     }
@@ -683,7 +845,7 @@ export default class LapisTouch extends Extension {
                 this._open();
             } else if (this._blocked) {
                 return Clutter.EVENT_STOP;
-            } else if (dy > s.threshold/2 && dy > Math.abs(dx) && this._tab && !overview.visible) {
+            } else if (dy > s.threshold/2 && dy > Math.abs(dx) && this._tab && !overview.visible && !this._keyboardOpen()) {
                 this._stopHide();
                 this._setCollapsed(true);
             } else if (key)
@@ -792,7 +954,9 @@ export default class LapisTouch extends Extension {
         }
         case 'prefs': this.openPreferences(); break;
         case 'keyboard':
-            if (Main.keyboard.keyboardActor)
+            if (this._keyboardOpen())
+                Main.keyboard.close();
+            else if (Main.keyboard.keyboardActor)
                 Main.keyboard.open(Main.layoutManager.primaryIndex);
             else
                 Main.notify('Lapis Touch', 'Enable Screen Keyboard in Accessibility → Typing.');
@@ -1170,16 +1334,19 @@ export default class LapisTouch extends Extension {
         for (const win of this._trackedWindows.keys())
             this._untrackWindow(win);
         this._dragged = null;
-        if (this._windowIdle)
-            GLib.Source.remove(this._windowIdle);
-        this._windowIdle = 0;
+        if (this._windowLater)
+            global.compositor.get_laters().remove(this._windowLater);
+        this._windowLater = 0;
         this._close();
         this._cancel();
         this._destroyBar();
+        this._restoreKeyboard();
         this._syncDash(false);
         this._restoreSpeed();
         this._hint?.destroy();
         this._hint = null;
+        this._quick?.restore();
+        this._quick = null;
         this._tablet.destroy();
         this._tablet = null;
         this._keysDevice = this._hidden = null;

@@ -162,6 +162,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-touch/tablet.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/tablet.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/panel.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/panel.js
+install -Dm644 %{lapis_sourcedir}/lapis-touch/quick.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/quick.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/prefs.js \
     %{buildroot}/usr/share/gnome-shell/extensions/touch@lapis/prefs.js
 install -Dm644 %{lapis_sourcedir}/lapis-touch/stylesheet.css \

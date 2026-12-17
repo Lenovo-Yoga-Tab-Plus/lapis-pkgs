@@ -4,7 +4,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import {actions} from './gestures.js';
+import {actions, quickOrder} from './gestures.js';
 
 export default class TouchPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -41,7 +41,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             rows[key] = row;
             bind(row, key, 'active');
         }
-        const appearance = group('Dock background', 'Blur softens detail behind the dock. A lower tint lets more of the background show through.');
+        const appearance = group('Dock background', 'Blur uses the wallpaper behind the dock. Turn it off for a solid background.');
         const blur = new Adw.SwitchRow({title: 'Blur background'});
         appearance.add(blur);
         const spin = (section, key, title, min, max, step) => {
@@ -319,7 +319,7 @@ function addOptions(window, settings) {
         ['previews','Window previews on hold'],['drag-icons','Pause on a pin, then drag to reorder or tile'],
         ['interactive','Follow upward swipes into Overview'],['hints','Preview taskbar swipes'],
         ['auto-animate','Animate app launches and dock transitions'],
-        ['wallpaper-color','Tint from wallpaper'],['adaptive-blur','Reduce blur on low battery or high GPU frequency'],
+        ['wallpaper-color','Tint from wallpaper'],['adaptive-blur','Reduce blur on low battery'],
         ['stylus-guard','Ignore dock touches while the pen is in use']])
         toggle(apps,key,title);
     const modes = group('Profiles');
@@ -341,4 +341,101 @@ function addOptions(window, settings) {
     number(tools,'keyboard-size','Key height (px)');
     toggle(tools,'clipboard-history','Remember copied text','Opt in to store up to 10 text entries in memory. Copies may include passwords. Locking clears the list.');
     number(tools,'clip-time','Clear history after inactivity (minutes)');
+    addQuickSettings(window, settings, page);
+}
+
+function addQuickSettings(window, settings, page) {
+    const menu = new Adw.PreferencesGroup({
+        title: 'Quick Settings',
+        description: 'Three or more columns make the system menu wider. Open Quick Settings once so the tiles below can be reordered.',
+    });
+    page.add(menu);
+    const labels = ['GNOME default', '3 columns', '4 columns', '5 columns', '6 columns'];
+    const values = [0, 3, 4, 5, 6];
+    const columns = new Adw.ComboRow({title: 'Columns', model: Gtk.StringList.new(labels)});
+    const syncColumns = () => {
+        const found = values.indexOf(settings.get_int('qs-columns'));
+        columns.selected = found < 0 ? 0 : found;
+    };
+    syncColumns();
+    columns.connect('notify::selected', () => {
+        const value = values[columns.selected];
+        if (value !== undefined && value !== settings.get_int('qs-columns'))
+            settings.set_int('qs-columns', value);
+    });
+    const columnsId = settings.connect('changed::qs-columns', syncColumns);
+    menu.add(columns);
+    const stretch = new Adw.SwitchRow({
+        title: 'Stretch volume and brightness',
+        subtitle: 'Keep those sliders on a row of their own',
+    });
+    menu.add(stretch);
+    settings.bind('qs-sliders-full', stretch, 'active', Gio.SettingsBindFlags.DEFAULT);
+
+    const order = new Adw.PreferencesGroup({title: 'Tile order'});
+    page.add(order);
+    const holder = new Gtk.Box({orientation: Gtk.Orientation.VERTICAL, spacing: 6});
+    order.add(holder);
+    const rebuild = () => {
+        let child = holder.get_first_child();
+        while (child) {
+            const next = child.get_next_sibling();
+            holder.remove(child);
+            child = next;
+        }
+        const known = settings.get_strv('qs-known').map(line => {
+            const split = line.split('\u001f');
+            return {id: split[0], label: split[1] || split[0]};
+        });
+        const ids = quickOrder(known.map(tile => tile.id), settings.get_strv('qs-order'));
+        const titles = new Map(known.map(tile => [tile.id, tile.label]));
+        const hidden = new Set(settings.get_strv('qs-hidden'));
+        if (!ids.length) {
+            holder.append(new Gtk.Label({
+                label: 'Open Quick Settings on the tablet, then reopen this page.',
+                wrap: true,
+                xalign: 0,
+            }));
+            return;
+        }
+        ids.forEach((id, index) => {
+            const row = new Adw.ActionRow({title: titles.get(id) || id});
+            const show = new Gtk.Switch({active: !hidden.has(id), valign: Gtk.Align.CENTER});
+            show.connect('notify::active', () => {
+                const next = new Set(settings.get_strv('qs-hidden'));
+                if (show.active)
+                    next.delete(id);
+                else
+                    next.add(id);
+                settings.set_strv('qs-hidden', [...next]);
+            });
+            row.add_suffix(show);
+            const move = delta => {
+                const next = ids.slice();
+                const swap = index + delta;
+                [next[index], next[swap]] = [next[swap], next[index]];
+                settings.set_strv('qs-order', next);
+            };
+            const up = new Gtk.Button({icon_name: 'go-up-symbolic', valign: Gtk.Align.CENTER, sensitive: index > 0});
+            const down = new Gtk.Button({
+                icon_name: 'go-down-symbolic',
+                valign: Gtk.Align.CENTER,
+                sensitive: index < ids.length - 1,
+            });
+            up.connect('clicked', () => move(-1));
+            down.connect('clicked', () => move(1));
+            row.add_suffix(up);
+            row.add_suffix(down);
+            holder.append(row);
+        });
+    };
+    rebuild();
+    const knownId = settings.connect('changed::qs-known', rebuild);
+    const orderId = settings.connect('changed::qs-order', rebuild);
+    window.connect('close-request', () => {
+        settings.disconnect(columnsId);
+        settings.disconnect(knownId);
+        settings.disconnect(orderId);
+        return false;
+    });
 }

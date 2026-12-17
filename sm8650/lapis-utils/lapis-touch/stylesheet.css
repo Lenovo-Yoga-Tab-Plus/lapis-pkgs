@@ -4,7 +4,7 @@
     border-radius: 0;
     box-shadow: none;
 }
-.lt-frame { background-color: transparent; }
+/* No background here. Blur-off uses the shell theme; blur-on covers it. */
 .lt-tab { background-color: transparent; padding: 0; }
 .lt-bar {
     padding: 4px 0;

@@ -64,5 +64,11 @@
     <key name="reading-apps" type="as"><default>[]</default></key>
     <key name="folders" type="as"><default>[]</default></key>
     <key name="double-tap" type="s"><default>'none'</default></key>
+    <key name="qs-columns" type="i"><range min="0" max="6"/><default>0</default>
+      <summary>Quick Settings columns. Zero keeps GNOME's two columns.</summary></key>
+    <key name="qs-order" type="as"><default>[]</default></key>
+    <key name="qs-hidden" type="as"><default>[]</default></key>
+    <key name="qs-sliders-full" type="b"><default>true</default></key>
+    <key name="qs-known" type="as"><default>[]</default></key>
   </schema>
 </schemalist>
