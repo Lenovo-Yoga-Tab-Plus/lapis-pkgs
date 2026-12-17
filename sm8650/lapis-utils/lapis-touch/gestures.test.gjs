@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {DockEdge, backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock, quickColumns, quickOrder} from './gestures.js';
+import {DockEdge, dockVisibility, backlightValue, swipeTarget, actions, dockPage, gesture, placement, meetsDock, fitAboveDock, quickColumns, quickOrder} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -9,6 +9,20 @@ function check(condition, message) {
     failed += 1;
     printerr(`FAIL ${message}`);
 }
+
+for (const fullscreen of [false, true]) {
+    const game = {game: true, fullscreen};
+    const bar = dockVisibility(game);
+    check(bar.available && bar.compact && bar.collapsed, 'game retains a compact grip');
+    const overview = dockVisibility({...game, overview: true});
+    check(overview.available && !overview.compact && !overview.collapsed, 'overview reveals game dock');
+    const keyboard = dockVisibility({...game, keyboard: true});
+    check(keyboard.available && keyboard.compact && !keyboard.collapsed, 'keyboard holds game dock open');
+    check(!dockVisibility({...game, locked: true, overview: true}).available, 'lock hides game grip');
+    check(!dockVisibility({...game, hiddenApp: true}).available, 'explicit hide is respected');
+}
+check(!dockVisibility({game: false, fullscreen: false}).compact, 'exit restores normal hide policy');
+check(dockVisibility({game: false, fullscreen: true}).collapsed, 'fullscreen still collapses');
 
 const rect = {x: 10, y: 20, width: 400, height: 300};
 check(placement(rect, 100, 40, 0, 16)[0] === 26, 'left reach');

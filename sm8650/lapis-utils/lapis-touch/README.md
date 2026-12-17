@@ -47,8 +47,10 @@ The portrait override can use the same custom value or a preset.
   inward from it to show the dock until the hide delay expires.
 - The system keyboard fits alongside the taskbar and keeps it visible while
   typing. Tap the keyboard shortcut again to dismiss it. The lock screen and
-  explicit app profiles take precedence. Game mode hides the dock outside Overview.
-  To exit, open Overview and tap empty taskbar space, or use Preferences.
+  explicit app profiles take precedence. Game mode leaves a small grip centered
+  along the selected edge, even in windowed games. Tap it or swipe inward
+  to reveal the taskbar until the hide delay expires. To exit Game mode,
+  tap empty taskbar space and select Game mode, or use Preferences.
 - Customize includes a schematic preview, portrait overrides, and optional
   workspace buttons. On narrow screens, side controls and workspace buttons
   give way to app icons. Badges depend on notifications exposed by Shell.

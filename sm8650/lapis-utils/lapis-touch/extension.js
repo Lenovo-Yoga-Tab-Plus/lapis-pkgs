@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Tablet} from './tablet.js';
 import {PanelStrip} from './panel.js';
 import {Dock} from './dock.js';
-import {DockEdge, swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
+import {DockEdge, dockVisibility, swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
 import {TextActions} from './textActions.js';
 import {QuickLayout} from './quick.js';
 
@@ -274,8 +274,8 @@ export default class LapisTouch extends Extension {
         this._reading = this._settings.get_boolean('reading-mode') || listed('reading-apps');
         this._game = this._settings.get_boolean('game-mode');
         this._blocked = listed('protected-apps');
-        this._hideApp = listed('hidden-apps') || this._game;
-        return [this._reading, this._blocked, this._hideApp].join('/');
+        this._hideApp = listed('hidden-apps');
+        return [this._reading, this._blocked, this._hideApp, this._game].join('/');
     }
 
     _build() {
@@ -635,8 +635,8 @@ export default class LapisTouch extends Extension {
         Main.layoutManager._queueUpdateRegions?.();
     }
 
-    _syncTab(fullscreen, width, scale) {
-        this._mode = fullscreen || this._reading ? 1 : this._settings.get_int('hide-mode');
+    _syncTab(compact, width, scale) {
+        this._mode = compact || this._reading ? 1 : this._settings.get_int('hide-mode');
         if (!this._mode) {
             this._tab?.destroy();
             this._tab = null;
@@ -660,7 +660,7 @@ export default class LapisTouch extends Extension {
             Main.layoutManager.addChrome(tab);
         }
         const monitor = this._side.local(Main.layoutManager.primaryMonitor);
-        const target = fullscreen ? Math.min(width, 180 * scale) : width;
+        const target = compact ? Math.min(width, 180 * scale) : width;
         const start = this._side.vertical ? this._frame.y : this._frame.x;
         const tab = this._side.screen({x: start + Math.round((width - target) / 2),
             y: monitor.y + monitor.height - 24 * scale, width: target, height: 24 * scale});
@@ -784,8 +784,12 @@ export default class LapisTouch extends Extension {
         this._queueIcons();
         this._pressed = false;
         const overview = Main.overview.visible;
-        const fullscreen = !overview && monitor?.inFullscreen && this._settings.get_boolean('hide-fullscreen');
-        this._available = !!monitor && !Main.sessionMode.isLocked && (overview || !this._hideApp);
+        const {available, compact, collapsed} = dockVisibility({
+            locked: Main.sessionMode.isLocked, overview, hiddenApp: this._hideApp,
+            game: this._game, keyboard: this._keyboardOpen(),
+            fullscreen: !!monitor?.inFullscreen && this._settings.get_boolean('hide-fullscreen'),
+        });
+        this._available = !!monitor && available;
         this._syncDash(overview && this._available);
         this._frame.remove_all_transitions();
         this._frame[this._side.translation] = 0;
@@ -833,8 +837,7 @@ export default class LapisTouch extends Extension {
         const reserved = height + gap;
         this._edge = {...local, y: local.y + local.height - reserved, height: reserved};
         this._syncText();
-        this._syncTab(fullscreen, width, scale);
-        const collapsed = fullscreen && !this._keyboardOpen();
+        this._syncTab(compact, width, scale);
         if (collapsed)
             this._frame.hide();
         this._setCollapsed(collapsed);

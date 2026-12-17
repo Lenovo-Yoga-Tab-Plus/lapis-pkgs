@@ -346,7 +346,7 @@ function addOptions(window, settings) {
         ['stylus-guard','Ignore dock touches while the pen is in use']])
         toggle(apps,key,title);
     const modes = group('Profiles');
-    toggle(modes,'game-mode','Game mode','Protect against accidental touches. Use Overview to reach the dock.');
+    toggle(modes,'game-mode','Game mode','Collapse to a small grip. Tap it or swipe inward to show the taskbar.');
     toggle(modes,'reading-mode','Reading mode','Hide the dock after inactivity and temporarily adjust brightness.');
     number(modes,'reading-brightness','Reading brightness (%)');
     for (const [key,title] of [['hidden-apps','Hide dock'],['protected-apps','Disable gestures'],['reading-apps','Use reading mode']]) {

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 export const HOLD_MS = 450;
 
+// Only the lock screen and explicit app exclusions may remove the grip.
+export function dockVisibility({locked, overview, hiddenApp, game, fullscreen, keyboard}) {
+    const available = !locked && (overview || !hiddenApp);
+    const compact = available && !overview && (game || fullscreen);
+    return {available, compact, collapsed: compact && !keyboard};
+}
+
 // Preview and release use the same thresholds, in logical pixels.
 export function gesture(dx, dy, duration, threshold, excursion) {
     const x = Math.abs(dx);
