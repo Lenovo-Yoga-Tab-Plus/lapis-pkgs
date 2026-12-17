@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=43
+pkgrel=44
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -118,4 +118,7 @@ package() {
   for target in hibernate hybrid-sleep suspend-then-hibernate; do
     ln -s /dev/null "$pkgdir/etc/systemd/system/${target}.target"
   done
+  # Preserve tablet navigation after a Shell crash.
+  install -d "$pkgdir/etc/systemd/user"
+  ln -s /dev/null "$pkgdir/etc/systemd/user/org.gnome.Shell-disable-extensions.service"
 }

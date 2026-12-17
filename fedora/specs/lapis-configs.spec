@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        43%{?dist}
+Release:        44%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -94,6 +94,9 @@ mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
     ln -s /dev/null %{buildroot}/etc/systemd/system/${target}.target
 done
+# Preserve tablet navigation after a Shell crash.
+mkdir -p %{buildroot}/etc/systemd/user
+ln -s /dev/null %{buildroot}/etc/systemd/user/org.gnome.Shell-disable-extensions.service
 
 %post
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
@@ -128,6 +131,7 @@ fi
 /etc/systemd/system/hibernate.target
 /etc/systemd/system/hybrid-sleep.target
 /etc/systemd/system/suspend-then-hibernate.target
+/etc/systemd/user/org.gnome.Shell-disable-extensions.service
 /usr/lib/modules-load.d/lapis.conf
 /usr/lib/modules-load.d/waydroid.conf
 /usr/lib/modules-load.d/lapis-camera.conf
