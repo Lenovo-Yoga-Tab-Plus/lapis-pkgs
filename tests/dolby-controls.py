@@ -16,11 +16,19 @@ for profile in dolby["PROFILES"]:
     external = dolby["stock_control_params"](state)
     assert external["dap:Surround Boost"] == 0
     assert external["dap:Volume Max"] == 1
+    assert external["dap:Volume Leveler"] == external["dap:Dialog Amount"] == 0
+    assert external["dap:Output Gain (dB)"] == dolby["chain_targets"](state)["loud"] == 3
     assert dolby["chain_targets"](state)["sp_hilb"] == 0
     dolby["switch_endpoint"](state, "speaker")
 
 dolby["switch_endpoint"](state, "other")
-state.update(surround_level=64, bypass_gain=5)
+state.update(external_gain=5)
+assert dolby["stock_control_params"](state)["dap:Output Gain (dB)"] == 5
+state["volmax_on"] = False
+assert dolby["stock_control_params"](state)["dap:Output Gain (dB)"] == 0
+state.update(volmax_on=True, leveler="low", dialog_level=4, surround_level=64, bypass_gain=5)
+assert dolby["stock_control_params"](state)["dap:Dialog Amount"] == 4
+assert dolby["stock_control_params"](state)["dap:Volume Leveler"] > 0
 assert dolby["stock_control_params"](state)["dap:Surround Boost"] == 64
 assert dolby["stock_control_params"](state)["dap:Output Gain (dB)"] == 0
 for endpoint in ("speaker", "other", "headphone"):

@@ -117,6 +117,7 @@ COMMAND_ORDER = [
     "surround",
     "leveler",
     "volmax",
+    "external-gain",
     "bypass-gain",
 ]
 
@@ -164,6 +165,7 @@ def parse_status(text):
         "leveler": "auto",
         "leveler_effective": "off",
         "volmax_on": True,
+        "external_gain": 3,
         "bypass_gain": 0,
         "node": "",
         "default": "",
@@ -199,6 +201,11 @@ def parse_status(text):
             state["bass_curve"] = curve if curve in (0, 1, 2) else 0
         except (TypeError, ValueError):
             state["bass_curve"] = 0
+    if "external_gain" in seen:
+        try:
+            state["external_gain"] = max(0, min(6, int(state["external_gain"])))
+        except (TypeError, ValueError):
+            state["external_gain"] = 0
     if "bypass_gain" in seen:
         try:
             state["bypass_gain"] = max(0, min(6, int(state["bypass_gain"])))
@@ -499,6 +506,13 @@ def main():
             )
             self.volmax_row.connect("notify::active", self.on_volmax)
             enhance.add(self.volmax_row)
+            self.external_row = Adw.ComboRow(
+                title="External volume boost",
+                subtitle="Used with Dolby and Volume boost on when leveling is off.",
+                model=Gtk.StringList.new(["No boost", *[f"+{db} dB" for db in range(1, 7)]]),
+            )
+            self.external_row.connect("notify::selected", self.on_external_gain)
+            enhance.add(self.external_row)
             self.bypass_row = Adw.ComboRow(
                 title="Volume with Dolby off",
                 subtitle="Gain for this output. The peak limiter stays active.",
@@ -624,6 +638,13 @@ def main():
                 return
             self.status_row.set_subtitle("Updating…")
             self.submit("volmax", ["volmax", "on" if row.get_active() else "off"])
+
+        def on_external_gain(self, row, _param):
+            if self._suppress or not self._ready:
+                return
+            db = row.get_selected()
+            if 0 <= db <= 6:
+                self.submit("external-gain", ["external-gain", str(db)])
 
         def on_bypass_gain(self, row, _param):
             if self._suppress or not self._ready:
@@ -843,6 +864,8 @@ def main():
                 volmax_on = bool(state.get("volmax_on", True))
                 if self.volmax_row.get_active() != volmax_on:
                     self.volmax_row.set_active(volmax_on)
+                self.external_row.set_visible(state.get("endpoint") == "other" and "external_gain" in state["_seen"])
+                self.external_row.set_selected(state["external_gain"])
                 self.bypass_row.set_visible("bypass_gain" in state["_seen"])
                 self.bypass_row.set_selected(state["bypass_gain"])
                 if not self._editing and not self._tone_want:

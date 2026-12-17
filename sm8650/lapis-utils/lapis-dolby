@@ -331,8 +331,8 @@ ORDER = ["dynamic", "movie", "music", "game", "voice", "spatial"]
 SPEAKER_VOLMAX_UNITS = 128.0
 SPEAKER_VOLMAX_MAX_DB = 8.0
 SPEAKER_LIMIT_RELEASE = 0.15
-DEFAULT_BYPASS_GAIN_DB = 3
-MAX_BYPASS_GAIN_DB = 6
+DEFAULT_FIXED_GAIN_DB = 3
+MAX_FIXED_GAIN_DB = 6
 ENDPOINTS = {
     "speaker": {
         "bass_db": 44 / 16,
@@ -426,6 +426,7 @@ ENDPOINT_KEYS = (
     "leveler",
     "volmax_on",
     "bypass_gain",
+    "external_gain",
 )
 
 
@@ -443,7 +444,8 @@ def default_endpoint_settings():
         "surround_level": None,
         "leveler": None,
         "volmax_on": True,
-        "bypass_gain": DEFAULT_BYPASS_GAIN_DB,
+        "bypass_gain": DEFAULT_FIXED_GAIN_DB,
+        "external_gain": DEFAULT_FIXED_GAIN_DB,
     }
 
 
@@ -501,10 +503,11 @@ def sanitize_endpoint_settings(raw):
         cfg["leveler"] = leveler
     if "volmax_on" in raw:
         cfg["volmax_on"] = bool(raw["volmax_on"])
-    try:
-        cfg["bypass_gain"] = max(0, min(MAX_BYPASS_GAIN_DB, int(raw.get("bypass_gain", DEFAULT_BYPASS_GAIN_DB))))
-    except (TypeError, ValueError, OverflowError):
-        pass
+    for key in ("bypass_gain", "external_gain"):
+        try:
+            cfg[key] = max(0, min(MAX_FIXED_GAIN_DB, int(raw.get(key, cfg[key]))))
+        except (TypeError, ValueError, OverflowError):
+            pass
     return cfg
 
 
@@ -602,6 +605,8 @@ def effective_dialog_steps(state):
     override = state.get("dialog_level")
     if override is not None:
         return override
+    if state["endpoint"] == "other":
+        return 0
     spec = PROFILES[state["profile"]][state["endpoint"]]
     return spec["dialog"] if spec["dialog_on"] else 0
 
@@ -630,7 +635,19 @@ def effective_leveler(state):
     override = state.get("leveler")
     if override is not None:
         return override
+    if state["endpoint"] == "other":
+        return "off"
     return PROFILES[state["profile"]][state["endpoint"]]["leveler"]
+
+
+def output_gain(state):
+    if not state["enabled"]:
+        return float(state["bypass_gain"])
+    # With leveling disabled DAP also drops Volmax. Use a fixed gain
+    # before the limiter, never stacked with the adaptive boost.
+    if state["endpoint"] == "other" and effective_leveler(state) == "off" and state["volmax_on"]:
+        return float(state["external_gain"])
+    return 0.0
 
 
 def effective_ieq(state):
@@ -680,6 +697,9 @@ def chain_targets(state):
     loud_on = enabled and bool(state.get("volmax_on", True))
     lvl_mode = effective_leveler(state) if enabled else "off"
     lvl = LEVELER_TUNING[lvl_mode]
+    loud = output_gain(state)
+    if enabled and (ep != "other" or lvl_mode != "off"):
+        loud = volmax_db(ep, spec["volmax"], loud_on)
     makeup_scale = 1.0 if ep == "speaker" else 0.7
     # Keep speaker protection active on the dry path.
     guard = ep == "speaker"
@@ -711,7 +731,7 @@ def chain_targets(state):
         "dyn_hi_release": lvl["hi"]["release"],
         "dyn_hi_knee": lvl["hi"]["knee"],
         "dyn_hi_makeup": lvl["hi"]["makeup"] * makeup_scale,
-        "loud": volmax_db(ep, spec["volmax"], loud_on) if enabled else state["bypass_gain"],
+        "loud": loud,
         "limit": tune["limit"] if enabled or guard else 0.0,
         "release": SPEAKER_LIMIT_RELEASE if guard else 0.05,
         "mix": 1.0 if enabled else 0.0,
@@ -827,8 +847,10 @@ def stock_control_params(state):
     vb_ov = state.get("vbass_level")
     dlg_ov = state.get("dialog_level")
     sur_ov = state.get("surround_level")
-    if ep == "other" and sur_ov is None:
-        sur_ov = 0
+    if ep == "other":
+        sur_ov = effective_surround_units(state)
+        dlg_ov = effective_dialog_steps(state)
+        lvl_ov = effective_leveler(state)
     is_spk = ep == "speaker"
     # Stock has no extra high-pass here: the AW_AFE crossover in the ADSP
     # routes sub-bass to the woofers. Keep only a 20 Hz rumble guard, same
@@ -845,8 +867,8 @@ def stock_control_params(state):
         "dap:Surround Boost": -1.0 if sur_ov is None else float(sur_ov),
         "dap:Volume Leveler": -1.0 if lvl_ov is None else float(STOCK_LEVELER_AMOUNT.get(lvl_ov, 0)),
         "dap:Volume Max": 1.0 if state.get("volmax_on", True) else 0.0,
-        # Smooth the dry gain inside DAP, ahead of the existing limiter.
-        "dap:Output Gain (dB)": 0.0 if state["enabled"] else float(state["bypass_gain"]),
+        # Smooth the fixed gain inside DAP, ahead of the existing limiter.
+        "dap:Output Gain (dB)": output_gain(state),
         "hp1L:Freq": hp_freq,
         "hp1R:Freq": hp_freq,
         "hp2L:Freq": hp_freq,
@@ -1692,9 +1714,10 @@ def status_dict(state):
         "surround_level": state["surround_level"],
         "surround_effective": effective_surround_units(state),
         "leveler": state["leveler"],
-        "leveler_effective": (state.get("leveler") or "auto") if stock else effective_leveler(state),
+        "leveler_effective": (state.get("leveler") or "auto") if stock and state["endpoint"] != "other" else effective_leveler(state),
         "volmax_on": bool(state.get("volmax_on", True)),
         "bypass_gain": state["bypass_gain"],
+        "external_gain": state["external_gain"],
         "node": node,
         "default": default_sink_name(),
         "playback": playback_target(),
@@ -1711,8 +1734,8 @@ def status_dict(state):
             info["vbass"] = read_param(node, "dap:Virtual Bass")
             # Stock plugin behavior: full XML volmax-boost inside DAP whenever
             # the leveler is not explicitly off (auto = stock amount 0).
-            info["volmax"] = 0.0
-            if state["enabled"] and state.get("volmax_on", True) and state.get("leveler") != "off":
+            info["volmax"] = output_gain(state) if state["enabled"] else 0.0
+            if state["enabled"] and state.get("volmax_on", True) and info["leveler_effective"] != "off":
                 info["volmax"] = spec["volmax"] / 16.0
         else:
             info["mix"] = read_param(node, "mixL:Gain 1")
@@ -1748,6 +1771,7 @@ def print_status(state, as_json=False):
     print(f"leveler_effective={info['leveler_effective']}")
     print(f"volmax_on={'on' if info['volmax_on'] else 'off'}")
     print(f"bypass_gain={info['bypass_gain']}")
+    print(f"external_gain={info['external_gain']}")
     print(f"node={info['node'] if info['node'] is not None else ''}")
     print(f"default={info['default']}")
     print(f"playback={info['playback']}")
@@ -1874,8 +1898,10 @@ def main():
     leveler_p.add_argument("value", choices=["auto", *LEVELER_MODES])
     volmax_p = sub.add_parser("volmax")
     volmax_p.add_argument("value", choices=["on", "off"])
+    external = sub.add_parser("external-gain", help="fixed external boost with leveling off")
+    external.add_argument("db", type=int, choices=range(MAX_FIXED_GAIN_DB + 1))
     bypass = sub.add_parser("bypass-gain", help="set the gain in dB when Dolby is off for this output")
-    bypass.add_argument("db", type=int, choices=range(MAX_BYPASS_GAIN_DB + 1))
+    bypass.add_argument("db", type=int, choices=range(MAX_FIXED_GAIN_DB + 1))
     args = parser.parse_args()
     cmd = args.cmd or "status"
 
@@ -1955,6 +1981,8 @@ def main():
             state["volmax_on"] = args.value == "on"
         elif cmd == "bypass-gain":
             state["bypass_gain"] = args.db
+        elif cmd == "external-gain":
+            state["external_gain"] = args.db
         elif cmd == "reset":
             defaults = default_endpoint_settings()
             for key in ENDPOINT_KEYS:
