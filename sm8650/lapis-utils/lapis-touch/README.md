@@ -56,7 +56,8 @@ may interpret these differently. The strip never reads the clipboard.
 
 Keyboard opens or closes GNOME’s on-screen keyboard. If needed, the button
 temporarily enables the screen keyboard until you dismiss it. The button
-hides in Overview, full-screen apps and Game mode. Turn it off or reset its
+stays above apps, Overview and All Apps, even when Game mode hides the
+dock. It stays off the lock and login screens. Turn it off or reset its
 position under Customize → Tablet tools.
 
 ## Tablet tools

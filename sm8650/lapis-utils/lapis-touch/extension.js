@@ -115,6 +115,7 @@ export default class LapisTouch extends Extension {
             this._watch(Main.overview, signal, () => {
                 if (this._stroke?.tracker && signal === 'showing') {
                     this._syncDash(true);
+                    this._syncText();
                     return;
                 }
                 this._position();
@@ -499,8 +500,8 @@ export default class LapisTouch extends Extension {
     }
 
     _syncText() {
-        this._text?.sync(this._available && !this._blocked && !this._hideApp,
-            this._edge?.height ?? 0, this._scale.scale_factor);
+        const reserved = this._available ? this._edge?.height ?? 0 : 0;
+        this._text?.sync(reserved, this._scale.scale_factor);
     }
 
     _onKeyboard() {

@@ -51,18 +51,35 @@ export class TextActions {
         this.bar.connect('destroy', () => { this.bar = null; });
         Main.layoutManager.addTopChrome(this.button);
         Main.layoutManager.addTopChrome(this.bar);
+        // Keep later Shell panels from covering either control. Do not grab
+        // input or change the relative order of any other Shell actors.
+        Main.layoutManager.uiGroup.connectObject('child-added', (_group, child) => {
+            if (child !== this.button && child !== this.bar)
+                this.raise();
+        }, this.button);
     }
 
-    sync(allowed, reserved, scale) {
+    raise() {
+        if (!this.allowed || !this.button || !this.bar)
+            return;
+        const group = Main.layoutManager.uiGroup;
+        if (group.get_last_child() === this.bar && this.bar.get_previous_sibling() === this.button)
+            return;
+        group.set_child_above_sibling(this.button, null);
+        group.set_child_above_sibling(this.bar, null);
+    }
+
+    sync(reserved, scale) {
         if (!this.button || !this.bar)
             return;
         const monitor = Main.layoutManager.primaryMonitor;
-        this.allowed = !!monitor && allowed && this.settings.get_boolean('text-actions') &&
-            !Main.sessionMode.isLocked && !Main.overview.visible && !monitor.inFullscreen;
+        this.allowed = !!monitor && this.settings.get_boolean('text-actions') &&
+            !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter;
         this.drag = null;
         this.dismiss();
         if (!this.allowed)
             return;
+        this.raise();
         const size = 40 * scale;
         this.gap = 8 * scale;
         const margin = 10 * scale;
@@ -129,6 +146,7 @@ export class TextActions {
         if (!this.allowed || this.bar.visible)
             return;
         this.target = global.display.focus_window;
+        this.raise();
         this.bar.show();
         const b = this.bounds;
         const {x, y, width, height} = this.button;

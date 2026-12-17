@@ -96,6 +96,8 @@ export default class Test extends LapisTouch {
                 // Simulate entering fullscreen with Always visible selected.
                 Object.defineProperty(monitor, 'inFullscreen', {value: true, configurable: true});
                 this._position();
+                if (!this._text.button.mapped)
+                    throw new Error('Floating button missing in fullscreen');
             }
             await wait(350);
             const tab = this._tab;
@@ -146,6 +148,32 @@ export default class Test extends LapisTouch {
             await wait(180);
         };
         await wait(250);
+        for (const apps of [false, true]) {
+            if (apps)
+                Main.overview.showApps();
+            else
+                Main.overview.show();
+            await wait(850);
+            if (!Main.overview.visible || !tool.button.mapped ||
+                (apps && !Main.overview.dash.showAppsButton.checked))
+                throw new Error('Floating button missing in Overview or All Apps');
+            const cover = new Clutter.Actor({reactive: true, width: 1280, height: 800});
+            Main.layoutManager.addTopChrome(cover);
+            await wait(120);
+            await tap(tool.button);
+            if (!tool.bar.mapped || !tool.button.mapped)
+                throw new Error('New Shell layer covered the floating controls');
+            await tap(tool.button);
+            cover.destroy();
+            Main.overview.hide();
+            await wait(750);
+        }
+        this._settings.set_boolean('game-mode', true);
+        await wait(200);
+        if (this._frame.visible || !tool.button.mapped)
+            throw new Error('Button visibility depends on dock visibility');
+        this._settings.set_boolean('game-mode', false);
+        await wait(300);
         const b = tool.bounds;
         for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]]) {
             tool.move(b.x + b.width * dx, b.y + b.height * dy);
