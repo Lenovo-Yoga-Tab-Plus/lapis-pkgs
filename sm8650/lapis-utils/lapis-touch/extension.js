@@ -8,7 +8,7 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Dock} from './dock.js';
-import {actions, gesture, HOLD_MS, placement} from './gestures.js';
+import {actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
 
 const center = Clutter.ActorAlign.CENTER;
 const column = Clutter.Orientation.VERTICAL;
@@ -48,13 +48,18 @@ export default class LapisTouch extends Extension {
             [Main.sessionMode, 'updated'],
         ])
             this._watch(source, signal, () => this._position());
-        for (const [source, signal] of [[global.display, 'notify::focus-window'],
-            [global.window_manager, 'size-changed']]) {
-            this._watch(source, signal, () => {
-                if (this._settings.get_int('hide-mode') === 2)
-                    this._scheduleHide();
-            });
-        }
+        this._trackedWindows = new Map();
+        this._watch(global.display, 'window-created', (_display, win) => this._trackWindow(win));
+        this._watch(global.workspace_manager, 'active-workspace-changed', () => this._queueWindows());
+        this._watch(global.display, 'grab-op-begin', (_display, win) => {
+            this._dragged = win;
+        });
+        this._watch(global.display, 'grab-op-end', () => {
+            this._dragged = null;
+            this._queueWindows();
+        });
+        for (const win of this._windows())
+            this._trackWindow(win);
         for (const signal of ['showing', 'hidden']) {
             this._watch(Main.overview, signal, () => {
                 if (this._settings.get_boolean('compact'))
@@ -103,6 +108,9 @@ export default class LapisTouch extends Extension {
         this._stopHide();
         this._tab?.destroy();
         this._tab = null;
+        this._strut?.destroy();
+        this._strut = null;
+        this._pressed = false;
         const frame = this._frame;
         this._frame = this._tint = null;
         this._bar = this._handle = this._overview = null;
@@ -186,7 +194,8 @@ export default class LapisTouch extends Extension {
         bar.add_child(handle);
         this._handle = handle;
         side('trailing');
-        const auto = !compact && this._settings.get_int('hide-mode') !== 0;
+        this._mode = this._settings.get_int('hide-mode');
+        const auto = !compact && this._mode !== 0;
         if (auto) {
             this._tab = button('Show dock', new St.Widget({style_class: 'lt-line',
                 x_align: center, y_align: center}), () => this._scheduleHide(), 'lt-tab');
@@ -197,20 +206,25 @@ export default class LapisTouch extends Extension {
                 switch (event.type()) {
                 case Clutter.EventType.TOUCH_BEGIN:
                 case Clutter.EventType.BUTTON_PRESS:
+                    this._pressed = true;
                     this._stopHide();
                     break;
                 case Clutter.EventType.TOUCH_END:
                 case Clutter.EventType.TOUCH_CANCEL:
                 case Clutter.EventType.BUTTON_RELEASE:
                 case Clutter.EventType.KEY_RELEASE:
+                    this._pressed = false;
                     this._scheduleHide();
                     break;
                 }
                 return Clutter.EVENT_PROPAGATE;
             });
         }
-        Main.layoutManager.addChrome(frame, {affectsStruts: !this._settings.get_boolean('compact') && !auto &&
-            this._settings.get_boolean('reserve')});
+        // Hidden chrome can still reserve its last allocation. Use one
+        // non-interactive spacer that follows the visible dock or reveal tab.
+        this._strut = new St.Widget({reactive: false});
+        Main.layoutManager.addChrome(this._strut, {affectsStruts: true});
+        Main.layoutManager.addChrome(frame);
         this._position();
     }
 
@@ -220,24 +234,101 @@ export default class LapisTouch extends Extension {
         this._hideId = 0;
     }
 
+    _trackWindow(win) {
+        if (win.is_override_redirect() || this._trackedWindows.has(win) ||
+            win.get_window_type() !== Meta.WindowType.NORMAL)
+            return;
+        const ids = ['position-changed', 'size-changed', 'workspace-changed', 'notify::minimized']
+            .map(signal => win.connect(signal, () => this._queueWindows()));
+        ids.push(win.connect('unmanaged', () => {
+            this._untrackWindow(win);
+            this._queueWindows();
+        }));
+        this._trackedWindows.set(win, ids);
+        this._queueWindows();
+    }
+
+    _untrackWindow(win) {
+        for (const id of this._trackedWindows.get(win))
+            win.disconnect(id);
+        this._trackedWindows.delete(win);
+    }
+
+    _queueWindows() {
+        if (this._windowIdle)
+            return;
+        this._windowIdle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._windowIdle = 0;
+            this._syncWindows();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _syncWindows() {
+        const monitor = Main.layoutManager.primaryMonitor;
+        if (!this._available || !monitor || Main.overview.visible || !this._strut)
+            return;
+        const workspace = global.workspace_manager.get_active_workspace();
+        const top = Main.layoutManager.getWorkAreaForMonitor(monitor.index).y;
+        let occupied = false;
+        for (const win of this._trackedWindows.keys()) {
+            if (win.skip_taskbar || win.minimized || win.is_fullscreen() ||
+                !win.located_on_workspace(workspace) || !win.showing_on_its_workspace())
+                continue;
+            const rect = win.get_frame_rect();
+            if (!meetsDock(rect, this._edge))
+                continue;
+            occupied = true;
+            // Mutter handles maximized and tiled windows via the work area.
+            // Floating windows can still be dragged past it. Fit on drop.
+            if (win === this._dragged || win.get_monitor() !== monitor.index ||
+                maximized(win) || win.maximized_vertically || !win.allows_move())
+                continue;
+            const fit = fitAboveDock(rect, top, this._strut.y, win.allows_resize());
+            if (fit && fit.height !== rect.height)
+                win.move_resize_frame(false, rect.x, fit.y, rect.width, fit.height);
+            else if (fit)
+                win.move_frame(false, rect.x, fit.y);
+        }
+        if (this._mode !== 2 || !this._tab || this._pressed)
+            return;
+        if (!occupied) {
+            this._stopHide();
+            if (this._tab.visible)
+                this._setCollapsed(false);
+        } else if (!this._tab.visible && !this._hideId) {
+            this._startHide();
+        }
+    }
+
+    _setCollapsed(collapsed) {
+        const {x, y, width, height} = this._edge;
+        const bottom = y + height;
+        const reserved = collapsed ? this._tab.height : height;
+        this._strut.set_position(x, bottom - reserved);
+        this._strut.set_size(width, reserved);
+        this._frame.visible = this._available && !collapsed;
+        if (this._tab)
+            this._tab.visible = this._available && collapsed;
+        this._queueWindows();
+    }
+
     _scheduleHide() {
         this._stopHide();
         if (!this._tab || !this._available)
             return;
-        const win = global.display.focus_window;
-        const eligible = this._settings.get_int('hide-mode') === 1 ||
-            (win && win.get_monitor() === Main.layoutManager.primaryIndex && maximized(win));
-        this._tab.hide();
-        this._frame.show();
-        if (Main.overview.visible || !eligible)
-            return;
+        this._setCollapsed(false);
+        if (!Main.overview.visible && this._mode === 1)
+            this._startHide();
+    }
+
+    _startHide() {
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             this._settings.get_int('hide-delay') * 1000, () => {
-                if (this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen)
+                if (this._pressed || this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen)
                     return GLib.SOURCE_CONTINUE;
                 this._hideId = 0;
-                this._frame.hide();
-                this._tab.show();
+                this._setCollapsed(true);
                 if (this._animateHandle()) {
                     const line = this._tab.child;
                     line.scale_x = 0.5;
@@ -272,6 +363,7 @@ export default class LapisTouch extends Extension {
         const monitor = Main.layoutManager.primaryMonitor;
         this._stopHide();
         this._tab?.hide();
+        this._pressed = false;
         const overview = Main.overview.visible;
         this._available = !!monitor && !Main.sessionMode.isLocked && !Main.keyboard.visible &&
             (overview || !monitor.inFullscreen || !this._settings.get_boolean('hide-fullscreen'));
@@ -291,12 +383,17 @@ export default class LapisTouch extends Extension {
         this._frame.set_size(width, height);
         this._frame.set_position(...placement(monitor, width, height,
             this._settings.get_int('placement'), this._dock ? 0 : 16 * scale));
+        const reserved = height + (this._dock ? 0 : 16 * scale);
+        this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
+            width: monitor.width, height: reserved};
         if (this._tab) {
             this._tab.set_size(2 * size, 28 * scale);
             this._tab.set_position(...placement(monitor, 2 * size, 28 * scale,
                 this._settings.get_int('placement'), 0));
-            this._scheduleHide();
         }
+        this._setCollapsed(false);
+        if (this._tab && this._available && !overview && this._mode === 1)
+            this._startHide();
         this._dock?.resize(width - handleWidth - size - (narrow ? 0 : this._keys.length * size));
     }
 
@@ -712,6 +809,12 @@ export default class LapisTouch extends Extension {
         for (const [source, id] of this._signals)
             source.disconnect(id);
         this._signals = [];
+        for (const win of this._trackedWindows.keys())
+            this._untrackWindow(win);
+        this._dragged = null;
+        if (this._windowIdle)
+            GLib.Source.remove(this._windowIdle);
+        this._windowIdle = 0;
         this._close();
         this._cancel();
         this._destroyBar();

@@ -16,12 +16,11 @@
     <key name="trailing" type="s"><default>'apps'</default></key>
     <key name="pinned" type="b"><default>true</default></key>
     <key name="running" type="b"><default>true</default></key>
-    <key name="reserve" type="b"><default>true</default></key>
     <key name="local-windows" type="b"><default>false</default></key>
     <key name="tap-minimize" type="b"><default>true</default></key>
     <key name="blur-radius" type="i"><range min="0" max="48"/><default>28</default></key>
     <key name="tint-opacity" type="i"><range min="0" max="85"/><default>32</default></key>
-    <key name="hide-mode" type="i"><range min="0" max="2"/><default>0</default></key>
+    <key name="hide-mode" type="i"><range min="0" max="2"/><default>2</default></key>
     <key name="hide-delay" type="i"><range min="1" max="15"/><default>3</default></key>
     <key name="animate-handle" type="b"><default>true</default></key>
   </schema>

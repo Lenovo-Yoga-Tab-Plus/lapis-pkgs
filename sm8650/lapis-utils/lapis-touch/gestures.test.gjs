@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import System from 'system';
-import {actions, dockPage, gesture, placement} from './gestures.js';
+import {actions, dockPage, gesture, placement, meetsDock, fitAboveDock} from './gestures.js';
 
 let failed = 0;
 function check(condition, message) {
@@ -37,6 +37,20 @@ check(many.last === 1 && many.visible.join('') === 'def', 'arrows leave space fo
 check(dockPage([], ['a'], [], 3, 4).page === 0, 'clamp page after closing tasks');
 check(!dockPage([], [], [], 3, 0).visible.length, 'empty dock');
 check(dockPage([], ['a', 'b', 'c', 'd'], [], 3, 3).visible[0] === 'd', 'narrow dock');
+
+const dock = {x: 100, y: 744, width: 1280, height: 56};
+const floating = {x: 180, y: 450, width: 520, height: 320};
+check(meetsDock(floating, dock), 'floating window intersects dock');
+check(meetsDock({...floating, y: 424}, dock), 'touching reserved edge triggers Intellihide');
+check(!meetsDock({...floating, y: 423}, dock), 'gap above dock');
+check(!meetsDock({...floating, x: 1380}, dock), 'neighbor monitor');
+check(!meetsDock({...floating, y: 800}, dock), 'monitor below');
+check(fitAboveDock(floating, 32, 744, true).y === 424, 'move floating window up');
+check(!fitAboveDock(floating, 32, 772, true), 'window fits above reveal tab');
+const tall = {...floating, height: 760};
+check(fitAboveDock(tall, 32, 744, true).height === 712, 'fit between panel and dock');
+check(fitAboveDock(tall, 32, 744, false).height === 760, 'respect fixed size');
+check(!fitAboveDock({...tall, y: 32}, 32, 744, false), 'no repeated repositioning');
 
 if (failed) {
     printerr(`${failed} failed`);

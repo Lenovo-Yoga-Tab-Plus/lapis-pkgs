@@ -33,7 +33,6 @@ export default class TouchPreferences extends ExtensionPreferences {
             ['running', 'Show other running apps'],
             ['local-windows', 'Limit running indicators and tasks to this workspace'],
             ['tap-minimize', 'Tap a focused single window to minimize'],
-            ['reserve', 'Keep maximized windows above the dock'],
             ['compact', 'Show only the handle'],
             ['hide-fullscreen', 'Hide in full-screen apps'],
             ['recent', 'Show recent apps in tablet tools'],
@@ -81,8 +80,8 @@ export default class TouchPreferences extends ExtensionPreferences {
             settings.disconnect(blurHandler);
             return false;
         });
-        const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Overview and All Apps always show the full dock.');
-        choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
+        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Windows stay above the dock or its reveal tab. Tap the tab to show the dock.');
+        choices(visibility, 'hide-mode', 'Visibility', ['Always visible', 'Auto-hide', 'Intellihide']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
         const animate = new Adw.SwitchRow({title: 'Animate gesture handle',
@@ -132,7 +131,6 @@ export default class TouchPreferences extends ExtensionPreferences {
             for (const key of ['leading', 'trailing', 'pinned', 'running', 'hide-mode'])
                 rows[key].visible = full;
             rows['local-windows'].visible = rows['tap-minimize'].visible = full && apps;
-            rows.reserve.visible = full && !automatic;
             delay.visible = full && automatic;
         };
         syncLayout();

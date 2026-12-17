@@ -54,3 +54,18 @@ export function dockPage(pins, tasks, previous, slots, requested) {
     const page = Math.min(last, Math.max(0, requested));
     return {order, last, page, paged, visible: all.slice(page * capacity, (page + 1) * capacity)};
 }
+
+// Compare against the expanded edge even when the dock is collapsed. Otherwise
+// resizing a maximized window can repeatedly trigger hide and reveal.
+export function meetsDock(rect, dock) {
+    return rect.x < dock.x + dock.width && rect.x + rect.width > dock.x &&
+        rect.y < dock.y + dock.height && rect.y + rect.height >= dock.y;
+}
+
+export function fitAboveDock(rect, top, bottom, resizable) {
+    if (rect.y + rect.height <= bottom || bottom <= top)
+        return null;
+    const height = resizable ? Math.min(rect.height, bottom - top) : rect.height;
+    const y = Math.max(top, bottom - height);
+    return y === rect.y && height === rect.height ? null : {y, height};
+}
