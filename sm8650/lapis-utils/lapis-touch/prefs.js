@@ -18,10 +18,12 @@ export default class TouchPreferences extends ExtensionPreferences {
         };
         const bind = (row, key, prop) =>
             settings.bind(key, row, prop, Gio.SettingsBindFlags.DEFAULT);
+        const rows = {};
         const choices = (section, key, title, labels) => {
             const row = new Adw.ComboRow({title, model: Gtk.StringList.new(labels)});
             section.add(row);
             bind(row, key, 'selected');
+            rows[key] = row;
         };
         const bar = group('Tablet dock', 'Tap an app to launch or switch windows. Hold for window selection, pinning and reordering. Swipe the handle or tap it for tools.');
         choices(bar, 'placement', 'Tools and compact handle position', ['Left hand', 'Center', 'Right hand']);
@@ -38,6 +40,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         ]) {
             const row = new Adw.SwitchRow({title});
             bar.add(row);
+            rows[key] = row;
             bind(row, key, 'active');
         }
         const appearance = group('Dock background', 'Blur softens detail behind the dock. A lower tint lets more of the background show through.');
@@ -80,7 +83,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         });
         const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Compact mode keeps its handle visible.');
         choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
-        spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
+        const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
         choices(motion, 'speed', 'Animation duration', ['System default', 'Quick · 80%', 'Fast · 60%']);
         const distance = Adw.SpinRow.new_with_range(20, 100, 2);
@@ -114,7 +117,26 @@ export default class TouchPreferences extends ExtensionPreferences {
                     settings.set_string(key, ids[row.selected]);
             });
             gestures.add(row);
+            rows[key] = row;
         }
+        // Preserve the user's choices when switching modes, but only show
+        // controls that can affect the current layout.
+        const syncLayout = () => {
+            const full = !settings.get_boolean('compact');
+            const automatic = settings.get_int('hide-mode') !== 0;
+            const apps = settings.get_boolean('pinned') || settings.get_boolean('running');
+            for (const key of ['leading', 'trailing', 'pinned', 'running', 'hide-mode'])
+                rows[key].visible = full;
+            rows['local-windows'].visible = rows['tap-minimize'].visible = full && apps;
+            rows.reserve.visible = full && !automatic;
+            delay.visible = full && automatic;
+        };
+        syncLayout();
+        const layoutHandler = settings.connect('changed', syncLayout);
+        window.connect('close-request', () => {
+            settings.disconnect(layoutHandler);
+            return false;
+        });
         const reset = new Gtk.Button({label: 'Restore Lapis Touch defaults', css_classes: ['pill'], halign: Gtk.Align.CENTER});
         reset.connect('clicked', () => {
             for (const key of settings.settings_schema.list_keys())
@@ -147,26 +169,17 @@ function addCompanions(window) {
     const page = new Adw.PreferencesPage({title: 'Touch gestures', icon_name: 'input-touchscreen-symbolic'});
     const providers = [
         ['Screen edges and windows', 'touchshell@touchshell.com', 'touchshell', [
-            ['bottom-edge-swipe', 'Bottom edge swipe'],
-            ['action-bar', 'Bottom action bar'],
             ['left-edge-swipe', 'Switch apps from the left edge'],
-            ['top-center-swipe', 'Pull down calendar'],
-            ['top-right-swipe', 'Pull down quick settings'],
             ['panel-auto-hide', 'Auto-hide top panel'],
             ['desktop-workspace-switch', 'Desktop workspace swipes'],
             ['desktop-vertical-swipe', 'Desktop vertical swipes'],
             ['overview-workspace-switch', 'Overview workspace swipes'],
             ['overview-vertical-swipe', 'Overview vertical swipes'],
-            ['flick-to-close', 'Flick windows closed'],
-            ['swipe-to-dismiss-notifications', 'Dismiss notifications'],
             ['auto-maximize-windows', 'Maximize new windows'],
             ['window-tiling-flick', 'Flick to tile'],
             ['text-action-fab', 'Floating text actions'],
         ]],
         ['Navigation and typing', 'touchup@mityax', 'touchup', [
-            ['navigation-bar', 'Additional navigation bar'],
-            ['desktop-background-gestures', 'Desktop gestures'],
-            ['overview-background-gestures', 'Overview gestures'],
             ['window-preview-gestures', 'Drag and dismiss window previews'],
             ['panel-menus-swipe-to-open', 'Swipe panel menus open and closed'],
             ['notification-gestures', 'Notification gestures'],
@@ -177,15 +190,13 @@ function addCompanions(window) {
             ['osk-gestures-extend-keys', 'Larger key hit areas'],
             ['osk-quick-paste-action', 'Keyboard paste button (reads clipboard)'],
             ['osk-space-bar-ime-switching', 'Swipe space to switch languages'],
-            ['dash-to-dock-integration', 'External dock gestures'],
         ]],
     ];
     for (const [name, uuid, suffix, features] of providers) {
         const settings = companionSettings(uuid, 'org.gnome.shell.extensions.' + suffix);
         if (!settings)
             continue;
-        const group = new Adw.PreferencesGroup({title: name,
-            description: 'Choose one action per gesture to avoid conflicts.'});
+        const group = new Adw.PreferencesGroup({title: name});
         if (!page.get_parent())
             window.add(page);
         page.add(group);
