@@ -46,11 +46,16 @@ export class TextActions {
         }
         this.button.connect('clicked', () => this.toggle());
         this.button.connect('touch-event', (_, event) => this.touch(event));
+        // Shell can destroy chrome before the last captured stage events.
+        this.button.connect('destroy', () => { this.button = null; });
+        this.bar.connect('destroy', () => { this.bar = null; });
         Main.layoutManager.addTopChrome(this.button);
         Main.layoutManager.addTopChrome(this.bar);
     }
 
     sync(allowed, reserved, scale) {
+        if (!this.button || !this.bar)
+            return;
         const monitor = Main.layoutManager.primaryMonitor;
         this.allowed = !!monitor && allowed && this.settings.get_boolean('text-actions') &&
             !Main.sessionMode.isLocked && !Main.overview.visible && !monitor.inFullscreen;
@@ -150,7 +155,7 @@ export class TextActions {
     }
 
     outside(event) {
-        if (!this.bar.visible)
+        if (!this.bar?.visible || !this.button)
             return;
         if (event.type() === Clutter.EventType.TOUCH_BEGIN || event.type() === Clutter.EventType.BUTTON_PRESS) {
             const actor = global.stage.get_event_actor(event);
@@ -161,8 +166,9 @@ export class TextActions {
 
     dismiss() {
         this.target = null;
-        this.bar.hide();
-        this.button.visible = this.allowed;
+        this.bar?.hide();
+        if (this.button)
+            this.button.visible = this.allowed;
     }
 
     toggleKeyboard() {
@@ -209,7 +215,7 @@ export class TextActions {
         if (this.timer)
             GLib.Source.remove(this.timer);
         this.restore();
-        this.bar.destroy();
-        this.button.destroy();
+        this.bar?.destroy();
+        this.button?.destroy();
     }
 }
