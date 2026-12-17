@@ -1,0 +1,11 @@
+post_install() {
+  /usr/bin/lapis-patch-alsa-monitor || true
+}
+
+post_upgrade() {
+  post_install
+}
+
+pre_remove() {
+  /usr/bin/lapis-patch-alsa-monitor --remove || true
+}
