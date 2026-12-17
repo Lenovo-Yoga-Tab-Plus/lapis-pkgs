@@ -6,36 +6,29 @@
 }
 .lt-frame { background-color: transparent; }
 .lt-tab { background-color: transparent; padding: 0; }
-.lt-tab .lt-line { box-shadow: 0 1px 3px rgba(0,0,0,0.45); }
 .lt-bar {
     padding: 4px 0;
     spacing: 0;
     border: 0;
     border-radius: 0;
 }
-.lt-key, .lt-handle, .lt-app, .lt-tile {
+.lt-key, .lt-app, .lt-tile {
     padding: 0;
     margin: 0;
     border: 0;
     border-radius: 16px;
 }
 .lt-key { min-width: 48px; min-height: 48px; }
-.lt-key, .lt-app, .lt-handle, .lt-tile {
+.lt-key, .lt-app, .lt-tile {
     background-color: transparent;
     box-shadow: none;
 }
 .lt-key:hover, .lt-key:active, .lt-tile:hover, .lt-tile:checked, .lt-tile:active {
     color: -st-accent-color;
 }
-.lt-app:active, .lt-handle:tracking { opacity: 0.65; }
-.lt-key:focus, .lt-app:focus, .lt-handle:focus, .lt-tile:focus {
+.lt-app:active { opacity: 0.65; }
+.lt-key:focus, .lt-app:focus, .lt-tile:focus {
     box-shadow: inset 0 0 0 2px -st-accent-color;
-}
-.lt-line {
-    width: 42px;
-    background-color: -st-accent-color;
-    height: 5px;
-    border-radius: 5px;
 }
 .lt-frost {
     border-radius: 14px;

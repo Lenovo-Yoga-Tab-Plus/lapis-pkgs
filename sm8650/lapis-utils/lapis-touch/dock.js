@@ -12,7 +12,8 @@ import {PopupMenuManager, PopupMenu, PopupSubMenuMenuItem, PopupBaseMenuItem} fr
 const center = Clutter.ActorAlign.CENTER;
 
 export class Dock {
-    constructor(bar, settings, size, tile, protectedApp) {
+    constructor(bar, settings, size, tile, protectedApp, onHold) {
+        this.onHold = onHold;
         this.protectedApp = protectedApp;
         this.tile = tile;
         this.scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -141,6 +142,7 @@ export class Dock {
                 return Clutter.EVENT_STOP;
             this.hold = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 480, () => {
                 this.hold = 0;
+                this.onHold();
                 this.cancelDrag();
                 this.popup(button, app);
                 return GLib.SOURCE_REMOVE;
@@ -155,7 +157,7 @@ export class Dock {
         const dx = x - d.x;
         const dy = y - d.y;
         if (this.protectedApp) {
-            if (Math.hypot(dx, dy) > 10 * this.scale)
+            if (Math.max(Math.abs(dx), Math.abs(dy)) > 12 * this.scale)
                 this.cancelDrag();
             else if (type === Clutter.EventType.TOUCH_END) {
                 this.cancelDrag();
@@ -163,7 +165,7 @@ export class Dock {
             }
             return Clutter.EVENT_STOP;
         }
-        if (Math.hypot(dx, dy) > 10 * this.scale && !d.moved) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) > 12 * this.scale && !d.moved) {
             d.moved = true;
             if (this.hold)
                 GLib.Source.remove(this.hold);
@@ -375,7 +377,6 @@ export class Dock {
             this.popup(button, app);
             return true;
         });
-        button.connect('touch-event', (_, event) => this.touch(button, app, event));
         this.row.add_child(button);
         return {app, button, frost, face, badge, divider};
     }

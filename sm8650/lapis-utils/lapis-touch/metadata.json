@@ -1,10 +1,10 @@
 {
   "uuid": "touch@lapis",
   "name": "Lapis Touch",
-  "description": "Full-width tablet dock with GNOME favorites, running apps, recent apps, window actions and one-handed quick controls. Tap the handle for tools or swipe it to navigate.",
+  "description": "Full-width tablet dock with GNOME favorites, running apps, recent apps, window actions and one-handed quick controls. Swipe anywhere on the taskbar to navigate. Tap empty space for tools.",
   "shell-version": ["48", "49", "50", "51"],
   "session-modes": ["user"],
   "settings-schema": "org.gnome.shell.extensions.lapis-touch",
   "url": "https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs",
-  "version": 10
+  "version": 11
 }

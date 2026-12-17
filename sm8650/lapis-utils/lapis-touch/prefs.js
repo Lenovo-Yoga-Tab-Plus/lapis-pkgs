@@ -25,7 +25,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             bind(row, key, 'selected');
             rows[key] = row;
         };
-        const bar = group('Tablet dock', 'Tap an app to launch or switch windows. Hold for window selection, pinning and reordering. Swipe the handle or tap it for tools.');
+        const bar = group('Tablet dock', 'Swipe anywhere on the taskbar to navigate. Tap empty space for tools. Hold an app for its menu or pause briefly before dragging it.');
         choices(bar, 'placement', 'Floating dock and tools position', ['Left hand', 'Center', 'Right hand']);
         choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px']);
         for (const [key, title] of [
@@ -33,7 +33,6 @@ export default class TouchPreferences extends ExtensionPreferences {
             ['running', 'Show other running apps'],
             ['local-windows', 'Limit running indicators and tasks to this workspace'],
             ['tap-minimize', 'Tap a focused single window to minimize'],
-            ['compact', 'Show only the handle'],
             ['hide-fullscreen', 'Hide in full-screen apps'],
             ['recent', 'Show recent apps in tablet tools'],
         ]) {
@@ -80,14 +79,10 @@ export default class TouchPreferences extends ExtensionPreferences {
             settings.disconnect(blurHandler);
             return false;
         });
-        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Windows stay above the dock or its reveal tab. Tap the tab to show the dock.');
+        const visibility = group('Dock visibility', 'Auto-hide waits for inactivity. Intellihide hides the dock when a window reaches it. Tap or swipe up from the bottom edge to reveal the dock.');
         choices(visibility, 'hide-mode', 'Visibility', ['Always visible', 'Auto-hide', 'Intellihide']);
         const delay = spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
-        const animate = new Adw.SwitchRow({title: 'Animate gesture handle',
-            subtitle: 'Follow swipes and signal when a gesture is ready.'});
-        motion.add(animate);
-        bind(animate, 'animate-handle', 'active');
         choices(motion, 'speed', 'Animation duration', ['System default', 'Quick · 80%', 'Fast · 60%']);
         const distance = Adw.SpinRow.new_with_range(20, 100, 2);
         distance.title = 'Swipe distance in logical pixels';
@@ -96,7 +91,7 @@ export default class TouchPreferences extends ExtensionPreferences {
         const gestures = group('Shortcuts', 'Hold for 450 ms and release. A long upward swipe travels at least 2½ times the swipe distance.');
         for (const [key, title] of [
             ['leading', 'Left button'], ['trailing', 'Right button'],
-            ['double-tap', 'Double tap handle'], ['hold', 'Hold and release'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
+            ['double-tap', 'Double tap empty space'], ['hold', 'Hold empty space'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
             ['left', 'Swipe left'], ['right', 'Swipe right'],
         ]) {
             const ids = Object.keys(actions).filter(id => id !== 'overview' ||
@@ -125,13 +120,10 @@ export default class TouchPreferences extends ExtensionPreferences {
         // Preserve the user's choices when switching modes, but only show
         // controls that can affect the current layout.
         const syncLayout = () => {
-            const full = !settings.get_boolean('compact');
             const automatic = settings.get_int('hide-mode') !== 0;
             const apps = settings.get_boolean('pinned') || settings.get_boolean('running');
-            for (const key of ['leading', 'trailing', 'pinned', 'running', 'hide-mode'])
-                rows[key].visible = full;
-            rows['local-windows'].visible = rows['tap-minimize'].visible = full && apps;
-            delay.visible = full && automatic;
+            rows['local-windows'].visible = rows['tap-minimize'].visible = apps;
+            delay.visible = automatic;
         };
         syncLayout();
         const layoutHandler = settings.connect('changed', syncLayout);
@@ -280,8 +272,7 @@ function addOptions(window, settings) {
     design.add(preview);
     preview.set_draw_func((_widget, cr, width, height) => {
         const val = key => settings.get_int(key);
-        const compact = settings.get_boolean('compact');
-        const w = compact ? 100 : width * [1, 0.85, 0.66][val('layout')];
+        const w = width * [1, 0.85, 0.66][val('layout')];
         const h = ([48, 56, 64][val('size')] + 2 * val('padding')) * 0.8;
         const x = (width - w) / 2;
         const y = (height - h) / 2;
@@ -295,17 +286,21 @@ function addOptions(window, settings) {
         cr.setSourceRGBA(0.35,0.38,0.42,val('blur-radius') ? 0.22+val('tint-opacity')/140 : 1);
         rounded(x,y,w,h,val('corners'));
         const size = Math.min(h-10, val('icon-size') * 0.8);
-        if (!compact) {
-            for (let i=0, a=x+12; a+size<x+w-84; a+=size+val('gap')+6, i++) {
-                cr.setSourceRGBA(0.25 + (i%3)*0.25,0.5,0.92-(i%3)*0.24,0.95);
-                rounded(a,(height-size)/2,size,size,size/4);
-            }
-        }
         const accent = Adw.StyleManager.get_default().accent_color_rgba;
-        const color = [[accent.red,accent.green,accent.blue],[1,1,1],[0.05,0.05,0.05],[0.2,0.5,1],[1,0.4,0.45]][val('handle-color')];
-        cr.setSourceRGB(...color);
-        const line = val('handle-width')*0.8;
-        rounded(x+w-45-line/2,(height-val('handle-height'))/2,line,val('handle-height'),6);
+        cr.setSourceRGB(accent.red, accent.green, accent.blue);
+        for (let i = 0; i < 3; i++)
+            rounded(x+10+i*8, height/2-3, 6, 6, 3);
+        const step = size + val('gap') + 6;
+        const count = Math.min(6, Math.max(0, Math.floor((w-132)/step)));
+        for (let i = 0; i < count; i++) {
+            cr.setSourceRGBA(0.25 + (i%3)*0.25, 0.5, 0.92-(i%3)*0.24, 0.95);
+            rounded(x+(w-56-count*step)/2+i*step, (height-size)/2, size, size, size/4);
+        }
+        cr.setSourceRGB(accent.red, accent.green, accent.blue);
+        cr.moveTo(x+w-81, height/2+4);
+        cr.showText('10:49');
+        for (let i = 0; i < 3; i++)
+            rounded(x+w-38+i*9, height/2-4, 7, 8, 2);
     });
     const changed = settings.connect('changed', () => preview.queue_draw());
     window.connect('close-request', () => { settings.disconnect(changed); return false; });
@@ -314,18 +309,16 @@ function addOptions(window, settings) {
     combo(design, 'portrait-layout', 'Portrait layout', ['Same as landscape', ...layouts]);
     combo(design, 'portrait-size', 'Portrait touch targets', ['Same as landscape', '48 px', '56 px', '64 px']);
     for (const [key, title] of [['icon-size','Icon size'],['gap','Icon spacing'],['padding','Vertical padding'],
-        ['corners','Corner radius'],['handle-width','Handle width'],['handle-height','Handle thickness']])
+        ['corners','Corner radius']])
         number(design, key, title + ' (px)');
-    combo(design, 'handle-color', 'Handle color', ['System accent','White','Black','Blue','Coral']);
     number(design,'saturation','Tint saturation (%)',5);
     const apps = group('Apps and gestures');
     for (const [key,title] of [
         ['labels','App labels'],['badges','Unread notification counts'],['workspace-dots','Workspace buttons'],
         ['separator','Separate pinned and running apps'],['magnify','Enlarge icons as you slide'],
-        ['previews','Window previews on hold'],['drag-icons','Drag pins to reorder or drag a window to a screen edge to tile'],
-        ['interactive','Follow upward swipes into Overview'],['hints','Preview handle actions'],
-        ['quick-levels','Swipe vertically on the left button for brightness or right for volume'],
-        ['auto-animate','Animate app launches and dock transitions'],['battery-indicator','Battery and charging status'],
+        ['previews','Window previews on hold'],['drag-icons','Pause on a pin, then drag to reorder or tile'],
+        ['interactive','Follow upward swipes into Overview'],['hints','Preview taskbar swipes'],
+        ['auto-animate','Animate app launches and dock transitions'],
         ['wallpaper-color','Tint from wallpaper'],['adaptive-blur','Reduce blur on low battery or high GPU frequency'],
         ['stylus-guard','Ignore dock touches while the pen is in use']])
         toggle(apps,key,title);

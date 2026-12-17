@@ -8,6 +8,7 @@ import St from 'gi://St';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import {Tablet} from './tablet.js';
+import {PanelStrip} from './panel.js';
 import {Dock} from './dock.js';
 import {swipeTarget, actions, gesture, HOLD_MS, placement, meetsDock, fitAboveDock} from './gestures.js';
 
@@ -93,19 +94,9 @@ export default class LapisTouch extends Extension {
                     this._syncDash(true);
                     return;
                 }
-                if (this._settings.get_boolean('compact'))
-                    this._build();
-                else
-                    this._position();
+                this._position();
             });
         }
-        this._watch(this._motion, 'notify::enable-animations', () => {
-            if (!this._motion.enable_animations) {
-                if (this._stroke)
-                    this._stroke.animate = false;
-                this._resetLine(false);
-            }
-        });
         this._watch(this._scale, 'notify::scale-factor', () => this._build());
         this._speed();
         this._build();
@@ -137,7 +128,8 @@ export default class LapisTouch extends Extension {
         if (this._tapId)
             GLib.Source.remove(this._tapId);
         this._tapId = 0;
-        this._trailing = this._battery = this._spaces = null;
+        this._panelStrip?.destroy();
+        this._panelStrip = this._spaces = null;
         this._dock?.destroy();
         this._dock = null;
         this._stopHide();
@@ -148,7 +140,7 @@ export default class LapisTouch extends Extension {
         this._pressed = false;
         const frame = this._frame;
         this._frame = this._tint = null;
-        this._bar = this._handle = this._overview = null;
+        this._bar = this._overview = null;
         frame?.destroy();
     }
 
@@ -158,14 +150,6 @@ export default class LapisTouch extends Extension {
         const battery = this._tablet.battery;
         const charge = battery?.get_cached_property('Percentage')?.unpack();
         const charging = battery?.get_cached_property('State')?.unpack() === 1;
-        if (this._battery) {
-            this._battery.text = charge === undefined ? '' : (charging ? '⚡' : '') + Math.round(charge) + '%';
-            if (charging && !this._charging && this._motion.enable_animations && this._settings.get_boolean('auto-animate')) {
-                this._battery.opacity = 60;
-                this._battery.ease({opacity: 255, duration: 650});
-            }
-            this._charging = charging;
-        }
         const adaptive = this._settings.get_boolean('adaptive-blur');
         const low = adaptive && (this._tablet.busy || (!charging && charge <= 20));
         const radius = Math.round(this._settings.get_int('blur-radius') *
@@ -214,7 +198,6 @@ export default class LapisTouch extends Extension {
         this._close();
         this._cancel();
         this._destroyBar();
-        const compact = this._settings.get_boolean('compact') && !Main.overview.visible;
         const frame = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: true,
             style_class: 'popup-menu-content lt-frame', style: 'background-color: transparent;'});
         this._frame = frame;
@@ -236,81 +219,42 @@ export default class LapisTouch extends Extension {
         this._size = size;
         this._keys = [];
         this._spaces = new St.BoxLayout({y_align: center});
+        this._panelStrip = new PanelStrip(bar, () => this._position());
         const side = key => {
             const id = this._settings.get_string(key);
-            if (compact || id === 'overview' || id === 'none' || !Object.hasOwn(actions, id))
+            if (id === 'overview' || id === 'none' || !Object.hasOwn(actions, id))
                 return;
             const [title, symbol] = actions[id];
             const keycap = button(title, icon(symbol), () => this._run(id));
             keycap.set_size(size, size);
-            if (key === 'trailing')
-                this._trailing = keycap;
-            if (this._settings.get_boolean('quick-levels')) {
-                let start;
-                keycap.connect('touch-event', (_, event) => {
-                    const [, y] = event.get_coords();
-                    if (event.type() === Clutter.EventType.TOUCH_BEGIN)
-                        start = y;
-                    if (event.type() === Clutter.EventType.TOUCH_END && start !== undefined) {
-                        const dy = (start-y)/this._scale.scale_factor;
-                        start = undefined;
-                        if (Math.abs(dy) < 16)
-                            this._run(id);
-                        else if (!this._blocked)
-                            this._tablet.adjust(key === 'trailing', Math.sign(dy)*Math.min(25, Math.ceil(Math.abs(dy)/40)*5));
-                    }
-                    return Clutter.EVENT_STOP;
-                });
-            }
             this._keys.push(keycap);
             bar.add_child(keycap);
         };
         side('leading');
-        if (!compact)
-            this._dock = new Dock(bar, this._settings, size, (win, left) => this._tile(win, left), this._blocked);
         bar.add_child(this._spaces);
-        if (!compact) {
-            const [title, symbol] = actions.overview;
-            this._overview = button(title, icon(symbol), () => this._run('overview'));
-            this._overview.set_size(size, size);
-            bar.add_child(this._overview);
-        }
-        const handle = new St.Button({style_class: 'lt-handle', can_focus: true,
-            accessible_name: 'Tablet tools', child: new St.Widget({style_class: 'lt-line',
-                x_align: center, y_align: center})});
-        handle.child.set_pivot_point(0.5, 0.5);
-        handle.connect('notify::pressed', () => {
-            if (this._stroke || !this._animateHandle())
-                return;
-            if (handle.pressed)
-                this._shapeLine('press');
-            else
-                this._resetLine(true);
-        });
-        handle.connect('touch-event', (_actor, event) => this._touch(event));
-        handle.connect('clicked', () => this._open());
-        bar.add_child(handle);
-        this._handle = handle;
-        if (this._settings.get_boolean('battery-indicator')) {
-            this._battery = new St.Label({style_class: 'lt-caption', x_align: center,
-                y_align: center, translation_y: 14 * this._scale.scale_factor});
-            const stack = new St.Widget({layout_manager: new Clutter.BinLayout(), x_align: center, y_align: center});
-            frame.add_child(stack);
-            stack.add_child(this._battery);
-        }
+        bar.add_child(this._panelStrip.meters);
+        this._dock = new Dock(bar, this._settings, size, (win, left) => this._tile(win, left),
+            this._blocked, () => {
+                // The popup grabs the release. Finish tracking before it opens.
+                this._stroke = null;
+                this._pressed = false;
+                this._scheduleHide();
+            });
+        this._panelStrip.attach(bar);
+        const [title, symbol] = actions.overview;
+        this._overview = button(title, icon(symbol), () => this._run('overview'));
+        this._overview.set_size(size, size);
+        bar.add_child(this._overview);
         side('trailing');
-        this._mode = this._reading ? 1 : this._settings.get_int('hide-mode');
-        frame.connect('captured-event', (_, event) => {
-            if (event.type() === Clutter.EventType.TOUCH_BEGIN && this._settings.get_boolean('stylus-guard') &&
-                GLib.get_monotonic_time() - (this._pen ?? 0) < 500000)
-                return Clutter.EVENT_STOP;
+        bar.connect('button-release-event', (_, event) => {
+            if (event.get_button() === 1 && global.stage.get_event_actor(event) === bar)
+                this._open();
             return Clutter.EVENT_PROPAGATE;
         });
-        const auto = !compact && this._mode !== 0;
-        if (auto) {
-            this._tab = button('Show dock', new St.Widget({style_class: 'lt-line',
-                x_align: center, y_align: center}), () => this._scheduleHide(), 'lt-tab');
-            this._tab.child.set_pivot_point(0.5, 0.5);
+        this._mode = this._reading ? 1 : this._settings.get_int('hide-mode');
+        if (this._mode !== 0) {
+            this._tab = new St.Button({accessible_name: 'Show dock', style_class: 'lt-tab', can_focus: true});
+            this._tab.connect('clicked', () => this._scheduleHide());
             this._tab.connect('touch-event', (_, event) => {
                 if (event.type() === Clutter.EventType.TOUCH_END)
                     this._scheduleHide();
@@ -318,24 +262,22 @@ export default class LapisTouch extends Extension {
             });
             this._tab.hide();
             Main.layoutManager.addChrome(this._tab);
-            frame.connect('captured-event', (_, event) => {
-                switch (event.type()) {
-                case Clutter.EventType.TOUCH_BEGIN:
-                case Clutter.EventType.BUTTON_PRESS:
-                    this._pressed = true;
-                    this._stopHide();
-                    break;
-                case Clutter.EventType.TOUCH_END:
-                case Clutter.EventType.TOUCH_CANCEL:
-                case Clutter.EventType.BUTTON_RELEASE:
-                case Clutter.EventType.KEY_RELEASE:
-                    this._pressed = false;
-                    this._scheduleHide();
-                    break;
-                }
-                return Clutter.EVENT_PROPAGATE;
-            });
         }
+        frame.connect('captured-event', (_, event) => {
+            const type = event.type();
+            if (type === Clutter.EventType.TOUCH_BEGIN || type === Clutter.EventType.BUTTON_PRESS) {
+                this._pressed = true;
+                this._stopHide();
+            } else if ([Clutter.EventType.TOUCH_END, Clutter.EventType.TOUCH_CANCEL,
+                Clutter.EventType.BUTTON_RELEASE, Clutter.EventType.KEY_RELEASE].includes(type)) {
+                this._pressed = false;
+                this._scheduleHide();
+            }
+            if ([Clutter.EventType.TOUCH_BEGIN, Clutter.EventType.TOUCH_UPDATE,
+                Clutter.EventType.TOUCH_END, Clutter.EventType.TOUCH_CANCEL].includes(type))
+                return this._touch(event);
+            return Clutter.EVENT_PROPAGATE;
+        });
         // Hidden chrome can still reserve its last allocation. Use one
         // non-interactive spacer that follows the visible dock or reveal tab.
         this._strut = new St.Widget({reactive: false});
@@ -465,17 +407,10 @@ export default class LapisTouch extends Extension {
     _startHide() {
         this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
             this._settings.get_int('hide-delay') * 1000, () => {
-                if (this._pressed || this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen)
+                if (this._pressed || this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen || this._panelStrip?.open)
                     return GLib.SOURCE_CONTINUE;
                 this._hideId = 0;
                 this._setCollapsed(true);
-                if (this._animateHandle()) {
-                    const line = this._tab.child;
-                    line.scale_x = 0.5;
-                    line.translation_y = 6 * this._scale.scale_factor;
-                    line.ease({scale_x: 1, translation_y: 0, duration: 180,
-                        mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
-                }
                 return GLib.SOURCE_REMOVE;
             });
     }
@@ -558,17 +493,11 @@ export default class LapisTouch extends Extension {
         const narrow = width < 8 * size;
         for (const key of this._keys)
             key.visible = !narrow;
-        const handleWidth = narrow && this._dock ? size : 2 * size;
-        this._handle.set_size(handleWidth, size);
-        const color = ['-st-accent-color', 'white', 'black', '#3584e4', '#ff6868'][this._settings.get_int('handle-color')];
-        const length = Math.min(handleWidth / scale - 6, this._settings.get_int('handle-width'));
-        this._handle.child.style = 'width: ' + length + 'px; height: ' +
-            this._settings.get_int('handle-height') + 'px; background-color: ' + color + ';';
-        if (this._tab)
-            this._tab.child.style = this._handle.child.style;
         this._spaces.destroy_all_children();
         const manager = global.workspace_manager;
-        let room = width - handleWidth - size - (narrow ? 0 : this._keys.length * size);
+        let room = width - size - (narrow ? 0 : this._keys.length * size);
+        const minimum = 3 * (size + this._settings.get_int('gap') * scale);
+        room = minimum + this._panelStrip.fit(room - minimum);
         const spaceWidth = 36 * scale;
         if (this._dock && this._settings.get_boolean('workspace-dots') &&
             room - manager.n_workspaces * spaceWidth >= 4 * size) {
@@ -581,56 +510,20 @@ export default class LapisTouch extends Extension {
             }
             this._markSpaces();
         }
-        if (this._battery)
-            this._battery.get_parent().translation_x = (width - handleWidth) / 2 -
-                (narrow || !this._trailing ? 0 : size);
         this._frame.set_size(width, height);
         this._frame.set_position(...placement(monitor, width, height,
             this._settings.get_int('placement'), gap));
-        const reserved = height + (gap);
+        const reserved = height + gap;
         this._edge = {x: monitor.x, y: monitor.y + monitor.height - reserved,
             width: monitor.width, height: reserved};
         if (this._tab) {
-            this._tab.set_size(2 * size, 28 * scale);
-            this._tab.set_position(...placement(monitor, 2 * size, 28 * scale,
-                this._settings.get_int('placement'), 0));
+            this._tab.set_size(width, 12 * scale);
+            this._tab.set_position(this._frame.x, monitor.y + monitor.height - this._tab.height);
         }
         this._setCollapsed(false);
         if (this._tab && this._available && !overview && this._mode === 1)
             this._startHide();
         this._dock?.resize(room);
-    }
-
-    _animateHandle() {
-        return this._motion.enable_animations && this._settings.get_boolean('animate-handle');
-    }
-
-    _shapeLine(state) {
-        const line = this._handle.child;
-        const wide = this._handle.width > this._size;
-        const stretch = state === 'far-up' ? 1.52 : state === 'press' ? 1.13 : 1.32;
-        line.ease({
-            scale_x: wide ? stretch : 1,
-            scale_y: state === 'press' ? 1.28 : state === 'far-up' ? 2 : 1.65,
-            duration: 105,
-            mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
-        });
-    }
-
-    _resetLine(animate) {
-        if (this._holdId) {
-            GLib.Source.remove(this._holdId);
-            this._holdId = 0;
-        }
-        const line = this._handle?.child;
-        if (!line)
-            return;
-        line.remove_all_transitions();
-        const rest = {scale_x: 1, scale_y: 1, translation_x: 0, translation_y: 0};
-        if (animate && this._animateHandle())
-            line.ease({...rest, duration: 230, mode: Clutter.AnimationMode.EASE_OUT_BACK});
-        else
-            line.set(rest);
     }
 
     _cancel() {
@@ -640,27 +533,18 @@ export default class LapisTouch extends Extension {
             Main.overview._gestureEnd(tracker, 150, 0);
         }
         this._hint?.hide();
-        const tracking = !!this._stroke;
         this._stroke = null;
-        this._handle?.remove_style_pseudo_class('tracking');
-        if (tracking)
-            this._resetLine(true);
+        if (this._dock?.drag)
+            this._dock.cancelDrag();
     }
 
-    _trackLine(dx, dy, elapsed) {
+    _preview(dx, dy, elapsed) {
         const s = this._stroke;
-        const scale = this._scale.scale_factor;
-        const line = this._handle.child;
-        // Move only the painted line. The touch target stays fixed.
-        const room = Math.max(0, (this._handle.width - 60 * scale) / 2);
-        line.translation_x = Math.min(13 * scale, room) * Math.tanh(dx / s.threshold);
-        line.translation_y = 12 * scale * Math.tanh(dy / s.threshold);
         const key = gesture(dx, dy, elapsed, s.threshold, s.excursion);
         const state = key && key !== 'tap' && this._settings.get_string(key) !== 'none'
             ? key : 'press';
         if (s.state !== state) {
             s.state = state;
-            this._shapeLine(state);
             if (this._settings.get_boolean('hints') && !s.tracker) {
                 this._hint?.hide();
                 if (state !== 'press') {
@@ -698,26 +582,26 @@ export default class LapisTouch extends Extension {
                 this._cancel();
                 return Clutter.EVENT_STOP;
             }
+            if (this._settings.get_boolean('stylus-guard') &&
+                GLib.get_monotonic_time() - (this._pen ?? 0) < 500000)
+                return Clutter.EVENT_STOP;
+            const target = global.stage.get_event_actor(event);
+            const entry = this._panelStrip.hit(target);
+            let key = target;
+            while (key && key !== this._frame && !(key instanceof St.Button))
+                key = key.get_parent();
+            if (key === this._frame)
+                key = null;
+            const item = this._dock.items.find(i => i.button === key);
+            const second = !!this._tapId && !entry && !key;
             if (this._tapId) {
                 GLib.Source.remove(this._tapId);
                 this._tapId = 0;
-                this._secondTap = true;
-            } else {
-                this._secondTap = false;
             }
-            this._stroke = {x, y, slot, start: event.get_time(), excursion: 0,
-                threshold: this._settings.get_int('threshold'), animate: this._animateHandle()};
-            this._handle.add_style_pseudo_class('tracking');
-            if (this._stroke.animate) {
-                this._handle.child.remove_all_transitions();
-                this._trackLine(0, 0, 0);
-                this._holdId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, HOLD_MS, () => {
-                    this._holdId = 0;
-                    if (this._stroke?.excursion <= 12)
-                        this._trackLine(0, 0, HOLD_MS);
-                    return GLib.SOURCE_REMOVE;
-                });
-            }
+            this._stroke = {x, y, slot, start: event.get_time(), excursion: 0, key, entry, item, second,
+                threshold: this._settings.get_int('threshold'), animate: this._motion.enable_animations};
+            if (item)
+                this._dock.touch(key, item.app, event);
             return Clutter.EVENT_STOP;
         }
         const s = this._stroke;
@@ -727,13 +611,34 @@ export default class LapisTouch extends Extension {
         const dy = (y - s.y) / this._scale.scale_factor;
         s.excursion = Math.max(s.excursion, Math.abs(dx), Math.abs(dy));
         const elapsed = (event.get_time() - s.start) >>> 0;
+        if (s.item) {
+            // A quick movement always navigates. Pause before dragging a pin.
+            if (!this._dock.drag) {
+                this._cancel();
+                return Clutter.EVENT_STOP;
+            }
+            if (s.excursion > 12 && !s.dragging) {
+                s.dragging = elapsed >= 220 && this._settings.get_boolean('drag-icons') && !this._blocked;
+                if (!s.dragging) {
+                    this._dock.cancelDrag();
+                    s.item = null;
+                }
+            }
+            if (s.item) {
+                if (s.dragging || type === Clutter.EventType.TOUCH_END)
+                    this._dock.touch(s.key, s.item.app, event);
+                if (type === Clutter.EventType.TOUCH_END)
+                    this._cancel();
+                return Clutter.EVENT_STOP;
+            }
+        }
         if (this._blocked && s.excursion > 12) {
             this._cancel();
             return Clutter.EVENT_STOP;
         }
         const overview = Main.overview;
         if (type === Clutter.EventType.TOUCH_UPDATE && s.animate) {
-            if (!s.tracker && !overview.visible && !this._settings.get_boolean('compact') &&
+            if (!s.tracker && !overview.visible &&
                 -dy >= 16 && -dy > Math.abs(dx)*1.25 && this._settings.get_boolean('interactive') &&
                 this._settings.get_string('up') === 'overview' && this._settings.get_string('far-up') === 'apps' &&
                 ['_gestureBegin', '_gestureUpdate', '_gestureEnd'].every(k => typeof overview[k] === 'function')) {
@@ -747,7 +652,7 @@ export default class LapisTouch extends Extension {
                 s.progress = progress;
                 overview._gestureUpdate(s.tracker, progress);
             }
-            this._trackLine(dx, dy, elapsed);
+            this._preview(dx, dy, elapsed);
         }
         if (type === Clutter.EventType.TOUCH_END) {
             const tracker = s.tracker;
@@ -758,7 +663,12 @@ export default class LapisTouch extends Extension {
                 const goal = swipeTarget(key, s.progress, s.velocity, elapsed - s.time);
                 overview._gestureEnd(tracker, 170, goal);
             } else if (key === 'tap') {
-                if (this._secondTap) {
+                if (s.entry) {
+                    this._panelStrip.activate(s.entry);
+                } else if (s.key) {
+                    if (this._bar.contains(s.key) && s.key.reactive)
+                        s.key.emit('clicked', 1);
+                } else if (s.second) {
                     this._run(this._settings.get_string('double-tap'));
                 } else if (!this._blocked && this._settings.get_string('double-tap') !== 'none') {
                     this._tapId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 280, () => {
@@ -769,6 +679,8 @@ export default class LapisTouch extends Extension {
                 } else {
                     this._open();
                 }
+            } else if (key === 'hold' && s.key === this._overview && !this._blocked) {
+                this._open();
             } else if (this._blocked) {
                 return Clutter.EVENT_STOP;
             } else if (dy > s.threshold/2 && dy > Math.abs(dx) && this._tab && !overview.visible) {
