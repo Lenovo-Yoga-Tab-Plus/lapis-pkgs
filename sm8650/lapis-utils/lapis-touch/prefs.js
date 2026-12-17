@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {actions} from './gestures.js';
@@ -76,6 +77,104 @@ export default class TouchPreferences extends ExtensionPreferences {
         });
         const footer = new Adw.PreferencesGroup();
         footer.add(reset);
+        addCompanions(window);
         page.add(footer);
+    }
+}
+
+// Use the installed extensions' schemas, including per-user installs. Never
+// copy settings or silently turn on clipboard access and other opt-in features.
+function companionSettings(uuid, id) {
+    const base = Gio.SettingsSchemaSource.get_default();
+    for (const dir of [GLib.get_user_data_dir(), ...GLib.get_system_data_dirs()]) {
+        const path = GLib.build_filenamev([dir, 'gnome-shell', 'extensions', uuid, 'schemas']);
+        if (!GLib.file_test(path + '/gschemas.compiled', GLib.FileTest.EXISTS))
+            continue;
+        const schema = Gio.SettingsSchemaSource.new_from_directory(path, base, false).lookup(id, false);
+        if (schema)
+            return new Gio.Settings({settings_schema: schema});
+    }
+    const schema = base.lookup(id, true);
+    return schema ? new Gio.Settings({settings_schema: schema}) : null;
+}
+
+function addCompanions(window) {
+    const page = new Adw.PreferencesPage({title: 'Touch gestures', icon_name: 'input-touchscreen-symbolic'});
+    window.add(page);
+    const providers = [
+        ['Touchshell', 'touchshell@touchshell.com', 'touchshell', [
+            ['bottom-edge-swipe', 'Bottom edge swipe'],
+            ['action-bar', 'Bottom action bar'],
+            ['left-edge-swipe', 'Switch apps from the left edge'],
+            ['top-center-swipe', 'Pull down calendar'],
+            ['top-right-swipe', 'Pull down quick settings'],
+            ['panel-auto-hide', 'Auto-hide top panel'],
+            ['desktop-workspace-switch', 'Desktop workspace swipes'],
+            ['desktop-vertical-swipe', 'Desktop vertical swipes'],
+            ['overview-workspace-switch', 'Overview workspace swipes'],
+            ['overview-vertical-swipe', 'Overview vertical swipes'],
+            ['flick-to-close', 'Flick windows closed'],
+            ['swipe-to-dismiss-notifications', 'Dismiss notifications'],
+            ['auto-maximize-windows', 'Maximize new windows'],
+            ['window-tiling-flick', 'Flick to tile'],
+            ['text-action-fab', 'Floating text actions'],
+        ]],
+        ['TouchUp', 'touchup@mityax', 'touchup', [
+            ['navigation-bar', 'TouchUp navigation bar'],
+            ['desktop-background-gestures', 'Desktop gestures'],
+            ['overview-background-gestures', 'Overview gestures'],
+            ['window-preview-gestures', 'Drag and dismiss window previews'],
+            ['panel-menus-swipe-to-open', 'Swipe panel menus open and closed'],
+            ['notification-gestures', 'Notification gestures'],
+            ['double-tap-to-sleep', 'Double tap to sleep'],
+            ['screen-rotate-utils-floating-screen-rotate-button', 'Floating rotation button'],
+            ['osk-key-popups', 'Keyboard popups'],
+            ['osk-gestures-swipe-to-close', 'Swipe keyboard closed'],
+            ['osk-gestures-extend-keys', 'Larger key hit areas'],
+            ['osk-quick-paste-action', 'Keyboard paste button (reads clipboard)'],
+            ['osk-space-bar-ime-switching', 'Swipe space to switch languages'],
+            ['dash-to-dock-integration', 'Dash to Dock integration'],
+        ]],
+    ];
+    for (const [name, uuid, suffix, features] of providers) {
+        const settings = companionSettings(uuid, 'org.gnome.shell.extensions.' + suffix);
+        const group = new Adw.PreferencesGroup({title: name, description: settings
+            ? 'Uses ' + name + ' directly. Keep it enabled and assign each gesture to only one extension.'
+            : 'Install ' + name + ' to manage its gestures here.'});
+        page.add(group);
+        if (!settings)
+            continue;
+        const advanced = new Adw.ActionRow({title: 'All ' + name + ' settings', activatable: true,
+            subtitle: 'Fine-tune gestures, appearance and exceptions'});
+        advanced.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
+        advanced.connect('activated', () => {
+            Gio.Subprocess.new(['gnome-extensions', 'prefs', uuid], Gio.SubprocessFlags.NONE);
+        });
+        group.add(advanced);
+        for (const [prefix, title] of features) {
+            const key = prefix + (suffix === 'touchup' ? '-enabled' : '-activation');
+            if (!settings.settings_schema.has_key(key))
+                continue;
+            if (suffix === 'touchup') {
+                const row = new Adw.SwitchRow({title});
+                group.add(row);
+                settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
+            } else {
+                const values = ['off', 'auto', 'always'];
+                const row = new Adw.ComboRow({title, model: Gtk.StringList.new(['Off', 'Tablet mode', 'Always'])});
+                const sync = () => { row.selected = values.indexOf(settings.get_string(key)); };
+                sync();
+                const handler = settings.connect('changed::' + key, sync);
+                window.connect('close-request', () => {
+                    settings.disconnect(handler);
+                    return false;
+                });
+                row.connect('notify::selected', () => {
+                    if (values[row.selected])
+                        settings.set_string(key, values[row.selected]);
+                });
+                group.add(row);
+            }
+        }
     }
 }
