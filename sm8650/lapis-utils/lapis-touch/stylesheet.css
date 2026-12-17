@@ -11,10 +11,16 @@
     border-radius: 16px;
 }
 .lt-key { min-width: 48px; min-height: 48px; }
-.lt-app, .lt-handle { background-color: transparent; box-shadow: none; }
-.lt-app:hover, .lt-handle:hover { background-color: st-transparentize(-st-accent-color, 0.86); }
-.lt-app:checked, .lt-app:active, .lt-handle:tracking {
-    background-color: st-transparentize(-st-accent-color, 0.74);
+.lt-key, .lt-app, .lt-handle, .lt-tile {
+    background-color: transparent;
+    box-shadow: none;
+}
+.lt-key:hover, .lt-key:active, .lt-tile:hover, .lt-tile:checked, .lt-tile:active {
+    color: -st-accent-color;
+}
+.lt-app:active, .lt-handle:tracking { opacity: 0.65; }
+.lt-key:focus, .lt-app:focus, .lt-handle:focus, .lt-tile:focus {
+    box-shadow: inset 0 0 0 2px -st-accent-color;
 }
 .lt-line, .lt-dot {
     background-color: -st-accent-color;

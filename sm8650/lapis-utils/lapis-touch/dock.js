@@ -102,7 +102,7 @@ export class Dock {
     }
 
     arrow(delta, enabled) {
-        const button = new St.Button({style_class: 'icon-button lt-key', reactive: enabled,
+        const button = new St.Button({style_class: 'lt-key', reactive: enabled,
             can_focus: enabled, opacity: enabled ? 255 : 75, width: this.size, height: this.size,
             accessible_name: delta < 0 ? 'Previous apps' : 'More apps',
             child: new St.Icon({icon_name: delta < 0 ? 'go-previous-symbolic' : 'go-next-symbolic'})});
@@ -122,7 +122,7 @@ export class Dock {
         for (let i = 0; i < 3; i++)
             dots.add_child(new St.Widget({style_class: 'lt-dot'}));
         stack.add_child(dots);
-        const button = new St.Button({child: stack, can_focus: true, style_class: 'button flat lt-app',
+        const button = new St.Button({child: stack, can_focus: true, style_class: 'lt-app',
             width: this.size, height: this.size, button_mask: (St.ButtonMask.PRIMARY ?? St.ButtonMask.ONE) |
                 (St.ButtonMask.MIDDLE ?? St.ButtonMask.TWO) | (St.ButtonMask.SECONDARY ?? St.ButtonMask.THREE)});
         button.connect('clicked', (_actor, which) => {

@@ -24,7 +24,7 @@ export default class TouchPreferences extends ExtensionPreferences {
             bind(row, key, 'selected');
         };
         const bar = group('Tablet dock', 'Tap an app to launch or switch windows. Hold for window selection, pinning and reordering. Swipe the handle or tap it for tools.');
-        choices(bar, 'placement', 'Reach', ['Left hand', 'Center', 'Right hand']);
+        choices(bar, 'placement', 'Tools and compact handle position', ['Left hand', 'Center', 'Right hand']);
         choices(bar, 'size', 'Touch targets', ['48 px', '56 px', '64 px']);
         for (const [key, title] of [
             ['pinned', 'Show GNOME favorites'],
@@ -100,9 +100,8 @@ function companionSettings(uuid, id) {
 
 function addCompanions(window) {
     const page = new Adw.PreferencesPage({title: 'Touch gestures', icon_name: 'input-touchscreen-symbolic'});
-    window.add(page);
     const providers = [
-        ['Touchshell', 'touchshell@touchshell.com', 'touchshell', [
+        ['Screen edges and windows', 'touchshell@touchshell.com', 'touchshell', [
             ['bottom-edge-swipe', 'Bottom edge swipe'],
             ['action-bar', 'Bottom action bar'],
             ['left-edge-swipe', 'Switch apps from the left edge'],
@@ -119,8 +118,8 @@ function addCompanions(window) {
             ['window-tiling-flick', 'Flick to tile'],
             ['text-action-fab', 'Floating text actions'],
         ]],
-        ['TouchUp', 'touchup@mityax', 'touchup', [
-            ['navigation-bar', 'TouchUp navigation bar'],
+        ['Navigation and typing', 'touchup@mityax', 'touchup', [
+            ['navigation-bar', 'Additional navigation bar'],
             ['desktop-background-gestures', 'Desktop gestures'],
             ['overview-background-gestures', 'Overview gestures'],
             ['window-preview-gestures', 'Drag and dismiss window previews'],
@@ -133,24 +132,18 @@ function addCompanions(window) {
             ['osk-gestures-extend-keys', 'Larger key hit areas'],
             ['osk-quick-paste-action', 'Keyboard paste button (reads clipboard)'],
             ['osk-space-bar-ime-switching', 'Swipe space to switch languages'],
-            ['dash-to-dock-integration', 'Dash to Dock integration'],
+            ['dash-to-dock-integration', 'External dock gestures'],
         ]],
     ];
     for (const [name, uuid, suffix, features] of providers) {
         const settings = companionSettings(uuid, 'org.gnome.shell.extensions.' + suffix);
-        const group = new Adw.PreferencesGroup({title: name, description: settings
-            ? 'Uses ' + name + ' directly. Keep it enabled and assign each gesture to only one extension.'
-            : 'Install ' + name + ' to manage its gestures here.'});
-        page.add(group);
         if (!settings)
             continue;
-        const advanced = new Adw.ActionRow({title: 'All ' + name + ' settings', activatable: true,
-            subtitle: 'Fine-tune gestures, appearance and exceptions'});
-        advanced.add_suffix(new Gtk.Image({icon_name: 'go-next-symbolic'}));
-        advanced.connect('activated', () => {
-            Gio.Subprocess.new(['gnome-extensions', 'prefs', uuid], Gio.SubprocessFlags.NONE);
-        });
-        group.add(advanced);
+        const group = new Adw.PreferencesGroup({title: name,
+            description: 'Choose one action per gesture to avoid conflicts.'});
+        if (!page.get_parent())
+            window.add(page);
+        page.add(group);
         for (const [prefix, title] of features) {
             const key = prefix + (suffix === 'touchup' ? '-enabled' : '-activation');
             if (!settings.settings_schema.has_key(key))

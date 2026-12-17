@@ -17,7 +17,7 @@ function icon(name, size = 22) {
 }
 
 function button(label, child, callback, style = 'lt-key') {
-    const actor = new St.Button({accessible_name: label, child, style_class: 'button ' + style,
+    const actor = new St.Button({accessible_name: label, child, style_class: style,
         can_focus: true, x_align: center, y_align: center});
     actor.connect('clicked', callback);
     return actor;
@@ -77,7 +77,7 @@ export default class LapisTouch extends Extension {
         this._dock?.destroy();
         this._dock = null;
         const bar = this._bar;
-        this._bar = this._handle = null;
+        this._bar = this._handle = this._overview = null;
         bar?.destroy();
     }
 
@@ -93,7 +93,7 @@ export default class LapisTouch extends Extension {
         this._keys = [];
         const side = key => {
             const id = this._settings.get_string(key);
-            if (compact || id === 'none' || !Object.hasOwn(actions, id))
+            if (compact || id === 'overview' || id === 'none' || !Object.hasOwn(actions, id))
                 return;
             const [title, symbol] = actions[id];
             const keycap = button(title, icon(symbol), () => this._run(id));
@@ -104,7 +104,12 @@ export default class LapisTouch extends Extension {
         side('leading');
         if (!compact)
             this._dock = new Dock(bar, this._settings, size);
-        const handle = new St.Button({style_class: 'icon-button lt-handle', can_focus: true,
+        if (!compact) {
+            this._overview = button('Overview', icon('view-grid'), () => this._run('overview'));
+            this._overview.set_size(size, size);
+            bar.add_child(this._overview);
+        }
+        const handle = new St.Button({style_class: 'lt-handle', can_focus: true,
             accessible_name: 'Tablet tools', child: new St.Widget({style_class: 'lt-line',
                 x_align: center, y_align: center})});
         handle.connect('touch-event', (_actor, event) => this._touch(event));
@@ -112,8 +117,6 @@ export default class LapisTouch extends Extension {
         bar.add_child(handle);
         this._handle = handle;
         side('trailing');
-        if (this._settings.get_int('placement') === 0)
-            bar.set_child_at_index(handle, 0);
         Main.layoutManager.addChrome(bar, {affectsStruts: !compact && this._settings.get_boolean('reserve')});
         this._position();
     }
@@ -135,7 +138,7 @@ export default class LapisTouch extends Extension {
         const scale = this._scale.scale_factor;
         const width = this._dock ? monitor.width : 2 * size;
         const height = size + 8 * scale;
-        const narrow = width < 7 * size;
+        const narrow = width < 8 * size;
         for (const key of this._keys)
             key.visible = !narrow;
         const handleWidth = narrow && this._dock ? size : 2 * size;
@@ -143,7 +146,7 @@ export default class LapisTouch extends Extension {
         this._bar.set_size(width, height);
         this._bar.set_position(...placement(monitor, width, height,
             this._settings.get_int('placement'), this._dock ? 0 : 16 * scale));
-        this._dock?.resize(width - handleWidth - (narrow ? 0 : this._keys.length * size));
+        this._dock?.resize(width - handleWidth - size - (narrow ? 0 : this._keys.length * size));
     }
 
     _cancel() {
