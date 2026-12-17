@@ -40,6 +40,18 @@ export default class TouchPreferences extends ExtensionPreferences {
             bar.add(row);
             bind(row, key, 'active');
         }
+        const appearance = group('Background blur', 'Set the radius to zero for a solid dock. Higher radii use more GPU time.');
+        const spin = (section, key, title, min, max, step) => {
+            const row = Adw.SpinRow.new_with_range(min, max, step);
+            row.title = title;
+            bind(row, key, 'value');
+            section.add(row);
+        };
+        spin(appearance, 'blur-radius', 'Blur radius (px)', 0, 48, 2);
+        spin(appearance, 'tint-opacity', 'Theme tint over blur (%)', 0, 100, 5);
+        const visibility = group('Dock visibility', 'Automatic modes overlay windows. Tap the bottom tab to reveal the dock. Compact mode keeps its handle visible.');
+        choices(visibility, 'hide-mode', 'Hide dock', ['Never automatically', 'After inactivity', 'When the focused window is maximized']);
+        spin(visibility, 'hide-delay', 'Hide delay (seconds)', 1, 15, 1);
         const motion = group('Motion', 'Shorter Shell transitions reduce waiting time. GNOME’s reduced motion setting still takes priority.');
         choices(motion, 'speed', 'Animation duration', ['System default', 'Quick · 80%', 'Fast · 60%']);
         const distance = Adw.SpinRow.new_with_range(20, 100, 2);
@@ -47,17 +59,21 @@ export default class TouchPreferences extends ExtensionPreferences {
         bind(distance, 'threshold', 'value');
         motion.add(distance);
         const gestures = group('Shortcuts', 'Hold for 450 ms and release. A long upward swipe travels at least 2½ times the swipe distance.');
-        const ids = Object.keys(actions);
         for (const [key, title] of [
             ['leading', 'Left button'], ['trailing', 'Right button'],
             ['hold', 'Hold and release'], ['up', 'Swipe up'], ['far-up', 'Long swipe up'],
             ['left', 'Swipe left'], ['right', 'Swipe right'],
         ]) {
+            const ids = Object.keys(actions).filter(id => id !== 'overview' ||
+                !['leading', 'trailing'].includes(key));
             const row = new Adw.ComboRow({
                 title,
                 model: Gtk.StringList.new(ids.map(id => actions[id][0])),
             });
-            const sync = () => { row.selected = ids.indexOf(settings.get_string(key)); };
+            const sync = () => {
+                const index = ids.indexOf(settings.get_string(key));
+                row.selected = index < 0 ? ids.indexOf('none') : index;
+            };
             sync();
             const id = settings.connect('changed::' + key, sync);
             window.connect('close-request', () => {

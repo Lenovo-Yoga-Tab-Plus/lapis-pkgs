@@ -1,3 +1,12 @@
+.lt-frame, .lt-tint {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+.lt-frame { background-color: transparent; }
+.lt-tab { background-color: transparent; padding: 0; }
+.lt-tab .lt-line { box-shadow: 0 1px 3px rgba(0,0,0,0.45); }
 .lt-bar {
     padding: 4px 0;
     spacing: 0;

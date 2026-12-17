@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -46,6 +47,13 @@ export default class LapisTouch extends Extension {
             [Main.sessionMode, 'updated'],
         ])
             this._watch(source, signal, () => this._position());
+        for (const [source, signal] of [[global.display, 'notify::focus-window'],
+            [global.window_manager, 'size-changed']]) {
+            this._watch(source, signal, () => {
+                if (this._settings.get_int('hide-mode') === 2)
+                    this._scheduleHide();
+            });
+        }
         this._watch(this._scale, 'notify::scale-factor', () => this._build());
         this._speed();
         this._build();
@@ -76,9 +84,13 @@ export default class LapisTouch extends Extension {
             this._togglePad();
         this._dock?.destroy();
         this._dock = null;
-        const bar = this._bar;
+        this._stopHide();
+        this._tab?.destroy();
+        this._tab = null;
+        const frame = this._frame;
+        this._frame = null;
         this._bar = this._handle = this._overview = null;
-        bar?.destroy();
+        frame?.destroy();
     }
 
     _build() {
@@ -86,7 +98,23 @@ export default class LapisTouch extends Extension {
         this._cancel();
         this._destroyBar();
         const compact = this._settings.get_boolean('compact');
-        const bar = new St.BoxLayout({style_class: 'popup-menu-content lt-bar', reactive: true});
+        const frame = new St.Widget({layout_manager: new Clutter.BinLayout(), reactive: true,
+            style_class: 'popup-menu-content lt-frame'});
+        this._frame = frame;
+        const radius = this._settings.get_int('blur-radius');
+        const tint = new St.Widget({style_class: 'popup-menu-content lt-tint',
+            x_expand: true, y_expand: true});
+        if (radius > 0) {
+            frame.add_effect_with_name('lt-blur', new Shell.BlurEffect({
+                mode: Shell.BlurMode.BACKGROUND, brightness: 1,
+                radius: radius * this._scale.scale_factor,
+            }));
+            tint.opacity = Math.round(255 * this._settings.get_int('tint-opacity') / 100);
+        }
+        frame.add_child(tint);
+        const bar = new St.BoxLayout({style_class: 'lt-bar', reactive: true,
+            x_expand: true, y_expand: true});
+        frame.add_child(bar);
         this._bar = bar;
         const size = [48, 56, 64][this._settings.get_int('size')] * this._scale.scale_factor;
         this._size = size;
@@ -117,8 +145,59 @@ export default class LapisTouch extends Extension {
         bar.add_child(handle);
         this._handle = handle;
         side('trailing');
-        Main.layoutManager.addChrome(bar, {affectsStruts: !compact && this._settings.get_boolean('reserve')});
+        const auto = !compact && this._settings.get_int('hide-mode') !== 0;
+        if (auto) {
+            this._tab = button('Show dock', new St.Widget({style_class: 'lt-line',
+                x_align: center, y_align: center}), () => this._scheduleHide(), 'lt-tab');
+            this._tab.hide();
+            Main.layoutManager.addChrome(this._tab);
+            frame.connect('captured-event', (_, event) => {
+                switch (event.type()) {
+                case Clutter.EventType.TOUCH_BEGIN:
+                case Clutter.EventType.BUTTON_PRESS:
+                    this._stopHide();
+                    break;
+                case Clutter.EventType.TOUCH_END:
+                case Clutter.EventType.TOUCH_CANCEL:
+                case Clutter.EventType.BUTTON_RELEASE:
+                case Clutter.EventType.KEY_RELEASE:
+                    this._scheduleHide();
+                    break;
+                }
+                return Clutter.EVENT_PROPAGATE;
+            });
+        }
+        Main.layoutManager.addChrome(frame, {affectsStruts: !compact && !auto &&
+            this._settings.get_boolean('reserve')});
         this._position();
+    }
+
+    _stopHide() {
+        if (this._hideId)
+            GLib.Source.remove(this._hideId);
+        this._hideId = 0;
+    }
+
+    _scheduleHide() {
+        this._stopHide();
+        if (!this._tab || !this._available)
+            return;
+        const win = global.display.focus_window;
+        const eligible = this._settings.get_int('hide-mode') === 1 ||
+            (win && win.get_monitor() === Main.layoutManager.primaryIndex && maximized(win));
+        this._tab.hide();
+        this._frame.show();
+        if (!eligible)
+            return;
+        this._hideId = GLib.timeout_add(GLib.PRIORITY_DEFAULT,
+            this._settings.get_int('hide-delay') * 1000, () => {
+                if (this._stroke || this._overlay || this._pad || this._dock?.menu?.isOpen)
+                    return GLib.SOURCE_CONTINUE;
+                this._hideId = 0;
+                this._frame.hide();
+                this._tab.show();
+                return GLib.SOURCE_REMOVE;
+            });
     }
 
     _position() {
@@ -130,8 +209,11 @@ export default class LapisTouch extends Extension {
         if (this._pad)
             this._togglePad();
         const monitor = Main.layoutManager.primaryMonitor;
-        this._bar.visible = !!monitor && !Main.sessionMode.isLocked && !Main.overview.visible &&
+        this._stopHide();
+        this._tab?.hide();
+        this._available = !!monitor && !Main.sessionMode.isLocked && !Main.overview.visible &&
             !Main.keyboard.visible && !(monitor.inFullscreen && this._settings.get_boolean('hide-fullscreen'));
+        this._frame.visible = this._available;
         if (!monitor)
             return;
         const size = this._size;
@@ -143,9 +225,15 @@ export default class LapisTouch extends Extension {
             key.visible = !narrow;
         const handleWidth = narrow && this._dock ? size : 2 * size;
         this._handle.set_size(handleWidth, size);
-        this._bar.set_size(width, height);
-        this._bar.set_position(...placement(monitor, width, height,
+        this._frame.set_size(width, height);
+        this._frame.set_position(...placement(monitor, width, height,
             this._settings.get_int('placement'), this._dock ? 0 : 16 * scale));
+        if (this._tab) {
+            this._tab.set_size(2 * size, 28 * scale);
+            this._tab.set_position(...placement(monitor, 2 * size, 28 * scale,
+                this._settings.get_int('placement'), 0));
+            this._scheduleHide();
+        }
         this._dock?.resize(width - handleWidth - size - (narrow ? 0 : this._keys.length * size));
     }
 
@@ -252,10 +340,11 @@ export default class LapisTouch extends Extension {
             break;
         case 'maximize':
             if (win?.can_maximize?.()) {
-                if (maximized(win))
-                    win.unmaximize(Meta.MaximizeFlags.BOTH);
+                const method = maximized(win) ? 'unmaximize' : 'maximize';
+                if (win[method].length === 0)
+                    win[method]();
                 else
-                    win.maximize(Meta.MaximizeFlags.BOTH);
+                    win[method](Meta.MaximizeFlags.BOTH);
             }
             break;
         case 'calendar': Main.panel.toggleCalendar(); break;
@@ -349,7 +438,7 @@ export default class LapisTouch extends Extension {
     }
 
     _open() {
-        if (this._overlay || !this._bar.visible || Main.sessionMode.isLocked)
+        if (this._overlay || !this._frame.visible || Main.sessionMode.isLocked)
             return;
         const win = global.display.focus_window;
         const overlay = new St.Widget({reactive: true, can_focus: true});
