@@ -1,0 +1,104 @@
+--- a/plugins/power/gsd-power-manager.c
++++ b/plugins/power/gsd-power-manager.c
+@@ -2530,10 +2530,6 @@
+                 goto out;
+         }
+ 
+-        g_signal_connect (manager->upower_kbd_proxy, "g-signal",
+-                          G_CALLBACK (upower_kbd_proxy_signal_cb),
+-                          manager);
+-
+         k_now = g_dbus_proxy_call_sync (manager->upower_kbd_proxy,
+                                         "GetBrightness",
+                                         NULL,
+@@ -2546,10 +2542,8 @@
+                     error->code != G_DBUS_ERROR_UNKNOWN_METHOD) {
+                         g_warning ("Failed to get brightness: %s",
+                                    error->message);
+-                } else {
+-                        /* Keyboard brightness is not available */
+-                        g_clear_object (&manager->upower_kbd_proxy);
+                 }
++                g_clear_object (&manager->upower_kbd_proxy);
+                 g_error_free (error);
+                 goto out;
+         }
+@@ -2562,6 +2556,7 @@
+                                         manager->cancellable,
+                                         &error);
+         if (k_max == NULL) {
++                g_clear_object (&manager->upower_kbd_proxy);
+                 g_warning ("Failed to get max brightness: %s", error->message);
+                 g_error_free (error);
+                 goto out;
+@@ -2570,6 +2565,16 @@
+         g_variant_get (k_now, "(i)", &manager->kbd_brightness_now);
+         g_variant_get (k_max, "(i)", &manager->kbd_brightness_max);
+ 
++        /* UPower may export KbdBacklight with no adjustable range. */
++        if (manager->kbd_brightness_max <= 0) {
++                g_clear_object (&manager->upower_kbd_proxy);
++                goto out;
++        }
++
++        g_signal_connect (manager->upower_kbd_proxy, "g-signal",
++                          G_CALLBACK (upower_kbd_proxy_signal_cb),
++                          manager);
++
+         /* set brightness to max if not currently set so is something
+          * sensible */
+         if (manager->kbd_brightness_now < 0) {
+@@ -3374,6 +3379,14 @@
+         guint percentage;
+         GError *error = NULL;
+ 
++        if (manager->upower_kbd_proxy == NULL) {
++                g_dbus_method_invocation_return_error_literal (invocation,
++                                                               G_DBUS_ERROR,
++                                                               G_DBUS_ERROR_NOT_SUPPORTED,
++                                                               "No keyboard backlight");
++                return;
++        }
++
+         if (g_strcmp0 (method_name, "StepUp") == 0) {
+                 g_debug ("keyboard step up");
+                 step = BRIGHTNESS_STEP_AMOUNT (manager->kbd_brightness_max);
+@@ -3516,6 +3529,11 @@
+         }
+ 
+         if (g_strcmp0 (interface_name, GSD_POWER_DBUS_INTERFACE_KEYBOARD) == 0) {
++                if (manager->upower_kbd_proxy == NULL) {
++                        g_set_error_literal (error, G_DBUS_ERROR, G_DBUS_ERROR_NOT_SUPPORTED,
++                                             "No keyboard backlight");
++                        return FALSE;
++                }
+                 g_variant_get (value, "i", &brightness_value);
+                 brightness_value = PERCENTAGE_TO_ABS (0, manager->kbd_brightness_max,
+                                                       brightness_value);
+--- a/plugins/power/test.py
++++ b/plugins/power/test.py
+@@ -80,6 +80,14 @@
+             'upower', {'DaemonVersion': '0.99', 'OnBattery': True})
+         self.addCleanup(self.stop_process, self.upowerd)
+ 
++        if self._testMethodName == 'test_zero_kbd_range':
++            self.obj_upower.AddObject(
++                '/org/freedesktop/UPower/KbdBacklight',
++                'org.freedesktop.UPower.KbdBacklight', {},
++                [('GetBrightness', '', 'i', 'ret = 0'),
++                 ('GetMaxBrightness', '', 'i', 'ret = 0')],
++                dbus_interface='org.freedesktop.DBus.Mock')
++
+         # start mock gnome-shell screensaver
+         (self.screensaver, self.obj_screensaver) = self.spawn_server_template(
+             'gnome_screensaver')
+@@ -940,6 +948,9 @@
+                 dbus_interface='org.gnome.SessionManager')
+ 
+ class PowerPluginTestBrightness(PowerPluginBase):
++    def test_zero_kbd_range(self):
++        self.test_check_missing_kbd_brightness()
++
+     def test_check_missing_kbd_brightness(self):
+         ''' https://bugzilla.gnome.org/show_bug.cgi?id=793512 '''
+ 
