@@ -90,7 +90,6 @@ export default class LapisTouch extends Extension {
         this._watch(global.workspace_manager, 'notify::n-workspaces', () => this._position());
         this._trackedWindows = new Map();
         this._icons = new Map();
-        this._clips = new Map();
         this._watch(global.display, 'workareas-changed', () => this._queueWindows());
         this._watch(Main.layoutManager.keyboardBox, 'notify::height', () => {
             if (this._strut && !this._placingKeyboard)
@@ -402,7 +401,6 @@ export default class LapisTouch extends Extension {
 
     _untrackWindow(win) {
         this._restoreIcon(win);
-        this._clearClip(win);
         for (const id of this._trackedWindows.get(win))
             win.disconnect(id);
         this._trackedWindows.delete(win);
@@ -471,33 +469,9 @@ export default class LapisTouch extends Extension {
         });
     }
 
-    _clearClip(win) {
-        const actor = this._clips.get(win);
-        if (!actor)
-            return;
-        this._clips.delete(win);
-        if (actor === win.get_compositor_private())
-            actor.remove_clip();
-    }
-
-    _clipOverflow(win, bottom) {
-        // While Mutter owns a drag or a client is still resizing, mask the
-        // overflow before paint. Never replace a clip set by another owner.
-        const actor = win.get_compositor_private();
-        if (!actor || (actor.has_clip && !this._clips.has(win)))
-            return;
-        const buffer = win.get_buffer_rect();
-        const local = this._side.local(buffer);
-        const clip = this._side.screen({...local, height: Math.max(0, bottom - local.y)});
-        actor.set_clip(clip.x - buffer.x, clip.y - buffer.y, clip.width, clip.height);
-        this._clips.set(win, actor);
-    }
-
     _syncWindows() {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!this._available || !monitor || Main.overview.visible || !this._strut) {
-            for (const win of this._clips.keys())
-                this._clearClip(win);
             return;
         }
         const workspace = global.workspace_manager.get_active_workspace();
@@ -509,12 +483,10 @@ export default class LapisTouch extends Extension {
             if (win.minimized || win.is_fullscreen() || win.get_monitor() !== monitor.index ||
                 !win.located_on_workspace(workspace) || !win.showing_on_its_workspace() ||
                 !meetsDock(rect, this._edge)) {
-                this._clearClip(win);
                 continue;
             }
             occupied = true;
             if (rect.y + rect.height <= bottom) {
-                this._clearClip(win);
                 continue;
             }
             // Move normal frames away from the dock during a drag. Leave interactive resize
@@ -530,11 +502,6 @@ export default class LapisTouch extends Extension {
                         win.move_frame(false, next.x, next.y);
                 }
             }
-            const current = this._side.local(win.get_frame_rect());
-            if (current.y + current.height > bottom)
-                this._clipOverflow(win, bottom);
-            else
-                this._clearClip(win);
         }
         if (this._mode !== 2 || !this._tab || this._pressed || this._keyboardOpen())
             return;
