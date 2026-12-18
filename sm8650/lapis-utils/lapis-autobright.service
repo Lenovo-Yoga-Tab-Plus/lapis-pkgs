@@ -1,12 +1,12 @@
 [Unit]
-Description=TB520FU auto-brightness from the Android lux curve
-After=iio-sensor-proxy.service
-Wants=iio-sensor-proxy.service
+Description=Optional Android brightness curve for GNOME
+PartOf=graphical-session.target
+After=org.gnome.SettingsDaemon.Power.service
 
 [Service]
 ExecStart=/usr/bin/lapis-autobright
 Restart=on-failure
-RestartSec=2
+RestartSec=5
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=graphical-session.target

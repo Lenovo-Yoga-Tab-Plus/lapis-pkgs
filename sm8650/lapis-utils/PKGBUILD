@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=90
+pkgrel=91
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -49,8 +49,6 @@ source=(
   'lapis-clock'
   'lapis-clock-restore.service'
   'lapis-clock-save.service'
-  'lapis-gsd-brightness.c'
-  'lapis-gsd-brightness.conf'
   'org.lapis.flashlight.policy'
   'org.lapis.charge.policy'
   'torch-extension.js'
@@ -101,7 +99,7 @@ source=(
   'lapis-touch-wake'
   'lapis-touch-wake.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '8e6b29d86b43f134c27b68594db1ec666a35bccc5e666194da5836238879a79d'
             'SKIP'
             '9d3e2cbbd84c21dbf858df986243907ef26fe4dfc7ef3c78a39cd0702b1381b3'
@@ -117,16 +115,11 @@ sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP
 )
 
 build() {
-  # Built on the x86 workstation for the aarch64 tablet. A native gcc
-  # produces an x86 .so that LD_PRELOAD silently ignores on the device,
-  # so gsd-power keeps fighting lapis-autobright.
   local cc=gcc
   case "$(uname -m)" in
     aarch64|arm64) ;;
     *) cc=aarch64-linux-gnu-gcc ;;
   esac
-  "$cc" -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
-    lapis-gsd-brightness.c -ldl
   "$cc" -shared -fPIC -O2 -Wall -Wextra -o lapis_swdap.so \
     lapis-swdap-ladspa.c -lm -lpthread
 }
@@ -160,17 +153,13 @@ package() {
   install -Dm644 lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/lapis-charge.service"
   install -Dm644 lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/system/lapis-autobright.service"
+    "$pkgdir/usr/lib/systemd/user/lapis-autobright.service"
   install -Dm644 lapis-clock-restore.service \
     "$pkgdir/usr/lib/systemd/system/lapis-clock-restore.service"
   install -Dm644 lapis-clock-save.service \
     "$pkgdir/usr/lib/systemd/system/lapis-clock-save.service"
   install -Dm644 mark-boot-successful.service \
     "$pkgdir/usr/lib/systemd/system/mark-boot-successful.service"
-  install -Dm755 liblapis-gsd-brightness.so \
-    "$pkgdir/usr/lib/lapis/liblapis-gsd-brightness.so"
-  install -Dm644 lapis-gsd-brightness.conf \
-    "$pkgdir/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf"
   install -Dm644 org.lapis.flashlight.policy \
     "$pkgdir/usr/share/polkit-1/actions/org.lapis.flashlight.policy"
   install -Dm644 org.lapis.charge.policy \
@@ -282,8 +271,6 @@ package() {
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service"
   ln -s ../lapis-charge.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service"
-  ln -s ../lapis-autobright.service \
-    "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service"
   ln -s ../mark-boot-successful.service \
     "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service"
   ln -s ../lapis-clock-restore.service \

@@ -12,32 +12,21 @@ lux for a few seconds, and a 2 second hold on that swing turned the panel on
 by itself, so a move inside that swing has to hold for 6 seconds. The move
 is the vendor ramp (0.04 per second, never longer than 3 seconds).
 
-The Settings switch is the on/off control. GNOME's own brightness target
-is ignored (LD_PRELOAD drops SetAutoBrightnessTarget), so this curve is
-the one that runs while the switch is on. While a Plasma session owns
-PowerDevil, KWin's automatic brightness owns the sensor (see
-lapis-kwin-autobright) and this daemon releases it. When that session
-ends, the Android curve resumes. On GNOME, a sysfs slider move is kept
-as an offset from the Android curve.
+Optional GNOME controller. Enable the user unit and turn off GNOME's
+automatic brightness to use this curve. Re-enabling it releases the sensor.
 """
 
 import math
 import os
-import pwd
 import signal
-import stat
-import subprocess
 import time
 
 from gi.repository import Gio, GLib
 
-BACKLIGHT = "/sys/class/backlight/ktz8866-backlight"
-OFFSET_PATH = "/var/lib/lapis/autobright-offset"
+DISPLAY = "org.gnome.Mutter.DisplayConfig"
+OFFSET_PATH = os.path.join(GLib.get_user_state_dir(), "lapis", "autobright-offset")
 SENSOR = "net.hadess.SensorProxy"
 SENSOR_PATH = "/net/hadess/SensorProxy"
-PD_DEST = "org.kde.Solid.PowerManagement"
-PD_DISPLAY = "/org/kde/ScreenBrightness/display0"
-PD_IFACE = "org.kde.ScreenBrightness.Display"
 
 
 # Lux points are 0 plus config_autoBrightnessLevels. Nits are
@@ -74,7 +63,6 @@ RAMP_MAX_S = 3.0
 TICK_MS = 50
 IDLE_TICK_MS = 500
 BLANK_TICK_MS = 2000
-PD_CHECK_S = 15.0
 FILTER_S = 0.8
 
 
@@ -151,50 +139,32 @@ def clamp(value):
 
 class AutoBright:
     def __init__(self):
-        with open(f"{BACKLIGHT}/max_brightness") as handle:
-            self.max_brightness = max(1, int(handle.read().strip()))
-        self.offset = self.load_offset()
-        self.filtered = None
-        self.anchor = None
-        self.pending_since = None
-        self.current = self.read_fraction()
-        self.target = self.current
-        self.rate = SLOW_PER_S
-        self.last_written = self.read_pwm()
-        self.pd_uid = None
-        self._plasma = False
-        self._light_claimed = False
-        self.last_tick = time.monotonic()
-        self.armed_at = self.last_tick + 1.0
-        self.slider_ready = False
-        self.ambient = True
-        self.next_setting_check = 0.0
-        self.next_pd_check = 0.0
-        self._pd_sessions = None
-        self._dconf_cache = {}
-        self.live_lux = None
-        self.live_lux_at = 0.0
-        self.sessions = None
-        self.slider_quiet_until = 0.0
-        self.proxy = None
-        self._sensor_owner = None
-        self.refresh_powerdevil()
-        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-        self.proxy = Gio.DBusProxy.new_sync(
-            bus, Gio.DBusProxyFlags.NONE, None,
+        self.settings = Gio.Settings.new("org.gnome.settings-daemon.plugins.power")
+        self.display = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SESSION, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
+            DISPLAY, "/org/gnome/Mutter/DisplayConfig", DISPLAY, None)
+        self.proxy = Gio.DBusProxy.new_for_bus_sync(
+            Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None,
             SENSOR, SENSOR_PATH, SENSOR, None)
-        self._sensor_owner = self.proxy.get_name_owner()
-        self.proxy.connect("notify::g-name-owner", self._on_sensor_owner)
-        # Plasma: KWin's LightSensor owns the ALS. Do not claim it.
-        if self.pd_uid is not None:
-            self._plasma = True
-            print(
-                "Plasma session: standing down; KWin automatic brightness owns the curve "
-                "(lapis-kwin-autobright)",
-                flush=True,
-            )
-        else:
-            self._claim_light()
+        self._light_claimed = False
+        self.offset = self.load_offset()
+        self.reset_tracking()
+        self.proxy.connect("notify::g-name-owner", self.sensor_changed)
+        self.settings.connect("changed::ambient-enabled", self.pause)
+
+    def reset_tracking(self):
+        self.anchor = self.filtered = self.pending_since = None
+        self.last_written = None
+        self.last_tick = time.monotonic()
+        self.rate = SLOW_PER_S
+
+    def pause(self, *_args):
+        self.release_light()
+        self.reset_tracking()
+
+    def sensor_changed(self, *_args):
+        self._light_claimed = False
+        self.reset_tracking()
 
     def load_offset(self):
         try:
@@ -222,15 +192,8 @@ class AutoBright:
             pass
         print("slider offset reset to 0.000", flush=True)
 
-    def read_pwm(self):
-        with open(f"{BACKLIGHT}/brightness") as handle:
-            return int(handle.read().strip())
-
-    def read_fraction(self):
-        return self.read_pwm() / self.max_brightness
-
     def _claim_light(self):
-        if self.proxy is None or self._light_claimed or self._plasma:
+        if self.proxy is None or self._light_claimed:
             return
         try:
             self.proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 5000, None)
@@ -248,238 +211,8 @@ class AutoBright:
             pass
         self._light_claimed = False
 
-    def _on_sensor_owner(self, proxy, _pspec):
-        owner = proxy.get_name_owner()
-        restarted = bool(owner) and owner != self._sensor_owner
-        self._sensor_owner = owner
-        self.live_lux = None
-        if restarted and not self._plasma:
-            self._light_claimed = False
-            self._claim_light()
-
-    def panel_blanked(self):
-        """DPMS blank is not a slider parked at 0.
-
-        bl_power is 0 while the panel is on. A brightness of 0 is a
-        slider at the floor, and ambient mode has to be able to raise it.
-        """
-        try:
-            with open(f"{BACKLIGHT}/bl_power") as handle:
-                return int(handle.read().strip()) != 0
-        except (OSError, ValueError):
-            return False
-
-    def write_pwm(self, pwm):
-        pwm = min(self.max_brightness, max(0, int(pwm)))
-        if self._plasma:
-            return
-        if pwm == self.last_written:
-            return
-        with open(f"{BACKLIGHT}/brightness", "w") as handle:
-            handle.write(f"{pwm}\n")
-        self.last_written = pwm
-
     def curve_fraction(self, lux):
         return nits_to_fraction(lux_to_nits(lux))
-
-    def session_uids(self):
-        """Real login sessions. The greeter's dynamic uid is not in passwd."""
-        try:
-            names = os.listdir("/run/user")
-        except OSError:
-            return []
-        uids = []
-        for name in names:
-            if not name.isdigit():
-                continue
-            uid = int(name)
-            if uid < 1000 or not os.path.exists(f"/run/user/{uid}/bus"):
-                continue
-            try:
-                pwd.getpwuid(uid)
-            except KeyError:
-                continue
-            uids.append(uid)
-        return uids
-
-    def as_user(self, uid, argv, timeout=2):
-        bus = f"/run/user/{uid}/bus"
-        entry = pwd.getpwuid(int(uid))
-        return subprocess.run(
-            ["setpriv", "--reuid", str(uid), "--regid", str(entry.pw_gid), "--init-groups",
-             "env", f"HOME={entry.pw_dir}", f"USER={entry.pw_name}", f"LOGNAME={entry.pw_name}",
-             f"XDG_RUNTIME_DIR=/run/user/{uid}",
-             f"DBUS_SESSION_BUS_ADDRESS=unix:path={bus}",
-             *argv],
-            capture_output=True, text=True, timeout=timeout)
-
-    def gsettings(self, uid, *args):
-        return self.as_user(uid, ["gsettings", *args])
-
-    def refresh_powerdevil(self):
-        """True while a Plasma session owns ScreenBrightness."""
-        for uid in self.session_uids():
-            try:
-                result = self.as_user(uid, [
-                    "busctl", "--user", "get-property",
-                    PD_DEST, PD_DISPLAY, PD_IFACE, "MaxBrightness",
-                ])
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if result.returncode != 0:
-                continue
-            self.pd_uid = uid
-            return
-        self.pd_uid = None
-
-    def lapis_ambient(self, uid):
-        """Optional ~/.config/lapis/autobright (0/1). None if unset."""
-        uid_int = int(uid)
-        try:
-            entry = pwd.getpwuid(uid_int)
-        except KeyError:
-            return None
-        dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-        home_fd = config_fd = lapis_fd = file_fd = None
-        try:
-            home_fd = os.open(entry.pw_dir, os.O_RDONLY | os.O_DIRECTORY)
-            config_fd = os.open(".config", dir_flags, dir_fd=home_fd)
-            lapis_fd = os.open("lapis", dir_flags, dir_fd=config_fd)
-            file_fd = os.open(
-                "autobright",
-                os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
-                dir_fd=lapis_fd,
-            )
-            info = os.fstat(file_fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != uid_int or info.st_size > 65536:
-                return None
-            raw = os.read(file_fd, 65536).decode("ascii", errors="strict").strip().lower()
-        except (OSError, UnicodeDecodeError):
-            return None
-        finally:
-            for fd in (file_fd, lapis_fd, config_fd, home_fd):
-                if fd is not None:
-                    os.close(fd)
-        if raw in ("1", "true", "on", "yes"):
-            return True
-        if raw in ("0", "false", "off", "no"):
-            return False
-        return None
-
-    def sync_desktop(self):
-        """Release the sensor on Plasma and take it back when Plasma leaves."""
-        self.refresh_powerdevil()
-        plasma = self.pd_uid is not None
-        if plasma:
-            if not self._plasma:
-                self.release_light()
-                self._plasma = True
-                self.anchor = None
-                self.pending_since = None
-                self.slider_ready = False
-                print(
-                    "Plasma session: standing down; KWin automatic brightness owns the curve "
-                    "(lapis-kwin-autobright)",
-                    flush=True,
-                )
-            return True
-        if self._plasma:
-            self._plasma = False
-            self.slider_ready = False
-            self.anchor = None
-            self.pending_since = None
-            self._claim_light()
-            print(
-                "Plasma session ended: resuming the Android curve",
-                flush=True,
-            )
-        return False
-
-    def ambient_on(self):
-        """Follow the desktop auto-brightness switch. Do not change it."""
-        now = time.monotonic()
-        if now < self.next_setting_check:
-            return self.ambient
-        self.next_setting_check = now + 1.0
-        users = tuple(self.session_uids())
-        if users != self._pd_sessions or now >= self.next_pd_check:
-            self._pd_sessions = users
-            self.next_pd_check = now + PD_CHECK_S
-            if self.sync_desktop():
-                self.ambient = False
-                return False
-        elif self._plasma:
-            self.ambient = False
-            return False
-        saw = False
-        enabled = False
-        for uid in users:
-            lapis = self.lapis_ambient(uid)
-            if lapis is not None:
-                saw = True
-                if lapis:
-                    enabled = True
-                continue
-            if not os.path.exists(f"/run/user/{uid}/bus"):
-                continue
-            try:
-                dconf_path = os.path.join(pwd.getpwuid(int(uid)).pw_dir, ".config", "dconf", "user")
-                mtime_ns = os.stat(dconf_path).st_mtime_ns
-            except (KeyError, OSError):
-                mtime_ns = None
-            cached = self._dconf_cache.get(uid)
-            if mtime_ns is not None and cached is not None and cached[0] == mtime_ns:
-                saw = True
-                if cached[1]:
-                    enabled = True
-                continue
-            try:
-                current = self.gsettings(
-                    uid, "get",
-                    "org.gnome.settings-daemon.plugins.power",
-                    "ambient-enabled")
-            except (OSError, subprocess.TimeoutExpired):
-                continue
-            if current.returncode != 0:
-                continue
-            val = current.stdout.strip() == "true"
-            if mtime_ns is not None:
-                self._dconf_cache[uid] = (mtime_ns, val)
-            saw = True
-            if val:
-                enabled = True
-        if saw:
-            self.ambient = enabled
-        return self.ambient
-
-    def note_user_slider(self, lux):
-        users = tuple(self.session_uids())
-        now = time.monotonic()
-        if self.sessions is None:
-            self.sessions = users
-        elif users != self.sessions:
-            # Logout and the greeter both write the backlight. That is not a finger on the slider.
-            self.sessions = users
-            self.slider_quiet_until = now + 3.0
-
-        if self._plasma:
-            return
-
-        actual = self.read_pwm()
-        if abs(actual - self.last_written) <= 1:
-            return
-        if not users or now < self.slider_quiet_until:
-            self.current = actual / self.max_brightness
-            self.last_written = actual
-            return
-        fraction = actual / self.max_brightness
-        self.offset = fraction - self.curve_fraction(lux)
-        self.current = fraction
-        self.target = clamp(self.curve_fraction(lux) + self.offset)
-        self.last_written = actual
-        self.rate = FAST_PER_S
-        self.save_offset()
-        print(f"slider offset {self.offset:+.3f}", flush=True)
 
     def update_anchor(self, lux, now):
         if self.filtered is None:
@@ -510,77 +243,56 @@ class AutoBright:
         return True
 
     def step(self):
-        now = time.monotonic()
-        if self.panel_blanked():
-            # Leave the Settings switch alone while the panel is off.
-            self.anchor = None
-            self.pending_since = None
-            self.last_tick = now
+        backlight = self.display.get_cached_property("Backlight")
+        power = self.display.get_cached_property("PowerSaveMode")
+        if (self.settings.get_boolean("ambient-enabled") or backlight is None
+                or power is None or power.unpack() != 0 or not self.proxy.get_name_owner()):
+            self.pause()
             return BLANK_TICK_MS
-        if not self.ambient_on():
-            self.anchor = None
-            self.pending_since = None
-            self.slider_ready = False
-            self.last_tick = now
+        serial, monitors = backlight.unpack()
+        panel = next((m for m in monitors if m.get("active")
+                      and m["connector"].startswith("DSI-")), None)
+        if not panel or panel["max"] <= panel["min"]:
+            self.pause()
+            return BLANK_TICK_MS
+        self._claim_light()
+        light = self.proxy.get_cached_property("LightLevel")
+        available = self.proxy.get_cached_property("HasAmbientLight")
+        if not self._light_claimed or light is None or available is None or not available.unpack():
             return IDLE_TICK_MS
-        # The cached property can sit at the startup reading. Refresh the
-        # live lux a few times a second.
-        if self.live_lux is None or now - self.live_lux_at >= 0.5:
-            try:
-                reply = self.proxy.get_connection().call_sync(
-                    SENSOR, SENSOR_PATH, "org.freedesktop.DBus.Properties",
-                    "Get",
-                    GLib.Variant("(ss)", (SENSOR, "LightLevel")),
-                    GLib.VariantType.new("(v)"),
-                    Gio.DBusCallFlags.NONE, 1000, None)
-                self.live_lux = float(reply.unpack()[0])
-                self.live_lux_at = now
-            except (GLib.Error, TypeError, ValueError):
-                self.live_lux = None
-                self.last_tick = now
-                return IDLE_TICK_MS
-        lux = self.live_lux
+        lux = light.unpack()
+        if not math.isfinite(lux) or lux < 0:
+            return IDLE_TICK_MS
+        now = time.monotonic()
         changed = self.update_anchor(lux, now)
-        if now < self.armed_at:
-            self.anchor = None
-            self.pending_since = None
-            self.last_tick = now
-            return IDLE_TICK_MS
-        if not self.slider_ready:
-            self.last_written = self.read_pwm()
-            self.current = self.last_written / self.max_brightness
-            self.slider_ready = True
-        anchor = self.anchor if self.anchor is not None else lux
-        self.note_user_slider(anchor)
-
-        if changed or self.target is None:
-            fraction = clamp(self.curve_fraction(anchor) + self.offset)
-            if abs(fraction - self.target) > 0.002:
-                span = abs(fraction - self.current)
-                self.rate = max(SLOW_PER_S, span / RAMP_MAX_S)
-                self.target = fraction
-                nits = lux_to_nits(anchor)
-                print(
-                    f"lux {anchor:.1f} -> {nits:.1f} nits, "
-                    f"backlight {self.target:.3f}",
-                    flush=True)
-
+        actual, maximum = panel["value"], panel["max"]
+        if self.last_written is None:
+            self.current = self.target = actual / maximum
+            self.last_written = actual
+        elif abs(actual - self.last_written) > 1:
+            self.current = self.target = actual / maximum
+            self.last_written = actual
+            self.offset = self.current - self.curve_fraction(self.anchor)
+            self.save_offset()
+        if changed:
+            self.target = clamp(self.curve_fraction(self.anchor) + self.offset)
+            self.rate = max(SLOW_PER_S, abs(self.target - self.current) / RAMP_MAX_S)
         dt = min(1.0, max(0.0, now - self.last_tick))
         self.last_tick = now
-        if self.current < self.target:
-            self.current = min(self.target, self.current + self.rate * dt)
-        elif self.current > self.target:
-            self.current = max(self.target, self.current - self.rate * dt)
-        self.write_pwm(round(self.current * self.max_brightness))
-        if abs(self.current - self.target) > 0.0005:
-            return TICK_MS
-        return IDLE_TICK_MS
-
-    def close(self):
-        self.release_light()
+        distance = self.target - self.current
+        self.current += math.copysign(min(abs(distance), self.rate * dt), distance)
+        value = max(panel["min"], min(maximum, round(self.current * maximum)))
+        if value != actual:
+            self.display.call_sync("SetBacklight", GLib.Variant(
+                "(usi)", (serial, panel["connector"], value)),
+                Gio.DBusCallFlags.NONE, 1000, None)
+            self.last_written = value
+        return TICK_MS if abs(self.current - self.target) > 0.0005 else IDLE_TICK_MS
 
 
 def main():
+    if "GNOME" not in os.getenv("XDG_CURRENT_DESKTOP", "").upper().split(":"):
+        return
     bright = AutoBright()
     loop = GLib.MainLoop()
 
@@ -594,7 +306,7 @@ def main():
         return GLib.SOURCE_REMOVE
 
     def stop():
-        bright.close()
+        bright.pause()
         loop.quit()
         return GLib.SOURCE_REMOVE
 
@@ -609,7 +321,7 @@ def main():
     try:
         loop.run()
     finally:
-        bright.close()
+        bright.pause()
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        90%{?dist}
+Release:        91%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -51,8 +51,6 @@ It does not change the active slot.
 %prep
 
 %build
-gcc -shared -fPIC -O2 -Wall -Wextra -o liblapis-gsd-brightness.so \
-    %{lapis_sourcedir}/lapis-gsd-brightness.c -ldl
 gcc -shared -fPIC -O2 -Wall -Wextra -o lapis_swdap.so \
     %{lapis_sourcedir}/lapis-swdap-ladspa.c -lm -lpthread
 
@@ -85,17 +83,13 @@ install -Dm644 %{lapis_sourcedir}/lapis-hardware-mac.service \
 install -Dm644 %{lapis_sourcedir}/lapis-charge.service \
     %{buildroot}/usr/lib/systemd/system/lapis-charge.service
 install -Dm644 %{lapis_sourcedir}/lapis-autobright.service \
-    %{buildroot}/usr/lib/systemd/system/lapis-autobright.service
+    %{buildroot}/usr/lib/systemd/user/lapis-autobright.service
 install -Dm644 %{lapis_sourcedir}/lapis-clock-restore.service \
     %{buildroot}/usr/lib/systemd/system/lapis-clock-restore.service
 install -Dm644 %{lapis_sourcedir}/lapis-clock-save.service \
     %{buildroot}/usr/lib/systemd/system/lapis-clock-save.service
 install -Dm644 %{lapis_sourcedir}/mark-boot-successful.service \
     %{buildroot}/usr/lib/systemd/system/mark-boot-successful.service
-install -Dm755 liblapis-gsd-brightness.so \
-    %{buildroot}/usr/lib/lapis/liblapis-gsd-brightness.so
-install -Dm644 %{lapis_sourcedir}/lapis-gsd-brightness.conf \
-    %{buildroot}/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
 install -Dm644 %{lapis_sourcedir}/org.lapis.flashlight.policy \
     %{buildroot}/usr/share/polkit-1/actions/org.lapis.flashlight.policy
 install -Dm644 %{lapis_sourcedir}/org.lapis.charge.policy \
@@ -225,8 +219,6 @@ ln -s ../lapis-hardware-mac.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service
 ln -s ../lapis-charge.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service
-ln -s ../lapis-autobright.service \
-    %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service
 ln -s ../mark-boot-successful.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service
 ln -s ../lapis-clock-restore.service \
@@ -272,11 +264,10 @@ if [ "$1" -ge 2 ]; then
         /usr/lib/systemd/system-sleep/lapis-wakeup \
         /usr/lib/systemd/system/lapis-wakeup.service \
         /usr/lib/systemd/system/multi-user.target.wants/lapis-wakeup.service \
-        /etc/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service \
-        /usr/lib/systemd/user/lapis-autobright.service \
-        /usr/lib/systemd/user/graphical-session.target.wants/lapis-autobright.service
+        /etc/systemd/system/multi-user.target.wants/lapis-waydroid-gpu.service
+    systemctl stop lapis-autobright.service >/dev/null 2>&1 || :
+    rm -f /etc/systemd/system/multi-user.target.wants/lapis-autobright.service
 fi
-systemctl enable --now lapis-autobright.service >/dev/null 2>&1 || :
 systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-charge-thermal.service >/dev/null 2>&1 || :
@@ -323,14 +314,12 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/system/rmtfs.service.d/no-modem.conf
 /usr/lib/systemd/system/lapis-hardware-mac.service
 /usr/lib/systemd/system/lapis-charge.service
-/usr/lib/systemd/system/lapis-autobright.service
+/usr/lib/systemd/user/lapis-autobright.service
 /usr/lib/systemd/system/lapis-clock-restore.service
 /usr/lib/systemd/system/lapis-clock-save.service
 /usr/lib/systemd/system/mark-boot-successful.service
 /usr/lib/systemd/system/lapis-pen-button.service
 /usr/lib/udev/rules.d/99-lapis-pen-touch.rules
-/usr/lib/lapis/liblapis-gsd-brightness.so
-/usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
 /usr/lib/systemd/user/lapis-dolby-filter.service
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service
@@ -356,7 +345,6 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/system/local-fs.target.wants/mnt-persist.mount
 /usr/lib/systemd/system/multi-user.target.wants/lapis-hardware-mac.service
 /usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service
-/usr/lib/systemd/system/multi-user.target.wants/lapis-autobright.service
 /usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service
 /usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service
 /usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service
