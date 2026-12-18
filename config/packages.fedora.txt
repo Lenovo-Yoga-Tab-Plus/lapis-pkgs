@@ -3,6 +3,7 @@
 # libssc and replaces the daemon Fedora's iio-sensor-proxy runs.
 lenovo-lapis-firmware
 alsa-ucm-conf-sm8650
+lapis-pipewire
 lapis-sound-conf
 lapis-configs
 lapis-hotspot

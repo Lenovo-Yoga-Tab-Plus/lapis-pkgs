@@ -1,0 +1,98 @@
+--- a/src/modules/module-protocol-pulse/manager.c
++++ b/src/modules/module-protocol-pulse/manager.c
+@@ -3,6 +3,7 @@
+ /* SPDX-License-Identifier: MIT */
+ 
+ #include "manager.h"
++#include "collect.h"
+ 
+ #include <spa/pod/iter.h>
+ #include <spa/pod/parser.h>
+@@ -684,6 +685,36 @@
+ 	m->this.info = pw_core_info_merge(m->this.info, info, true);
+ }
+ 
++/* ACP/UCM devices can advertise routes before profile enumeration
++ * completes. Publish NEW only once the selected profile is present. */
++static bool card_ready(struct pw_manager_object *o)
++{
++	struct pw_device_info *info = o->info;
++	struct card_info card = CARD_INFO_INIT;
++	struct pw_manager_param *p;
++
++	if (!pw_manager_object_is_card(o))
++		return true;
++	if (info == NULL || info->props == NULL)
++		return false;
++	if (!spa_streq(spa_dict_lookup(info->props, PW_KEY_DEVICE_API), "alsa"))
++		return true;
++	collect_card_info(o, &card);
++	if (card.active_profile == SPA_ID_INVALID)
++		return false;
++	spa_list_for_each(p, &o->param_list, link) {
++		uint32_t index;
++		const char *name;
++		if (p->id == SPA_PARAM_EnumProfile &&
++		    spa_pod_parse_object(p->param, SPA_TYPE_OBJECT_ParamProfile, NULL,
++			    SPA_PARAM_PROFILE_index, SPA_POD_Int(&index),
++			    SPA_PARAM_PROFILE_name, SPA_POD_String(&name)) >= 0 &&
++		    index == card.active_profile)
++			return true;
++	}
++	return false;
++}
++
+ static void on_core_done(void *data, uint32_t id, int seq)
+ {
+ 	struct manager *m = data;
+@@ -702,6 +733,11 @@
+ 
+ 		spa_list_for_each(o, &m->this.object_list, this.link) {
+ 			if (o->this.creating) {
++				if (!card_ready(&o->this)) {
++					object_reset_params(o);
++					o->changed = 0;
++					continue;
++				}
+ 				o->this.creating = false;
+ 				manager_emit_added(m, &o->this);
+ 				o->changed = 0;
+--- a/src/modules/module-protocol-pulse/pulse-server.c
++++ b/src/modules/module-protocol-pulse/pulse-server.c
+@@ -3597,24 +3597,25 @@
+ 		card_name = name;
+ 	}
+ 
++	collect_card_info(o, &card_info);
++	if (card_info.n_profiles > MAX_ALLOCA_SIZE / sizeof(*profile_info))
++		return -ENOMEM;
++	profile_info = alloca(card_info.n_profiles * sizeof(*profile_info));
++	n_profiles = collect_profile_info(o, &card_info, profile_info);
++
++	/* A profile can also disappear during a live device update.
++	 * Never start a card record that we cannot finish. */
++	if (card_info.active_profile_name == NULL)
++		return -ENOENT;
++
+ 	message_put(m,
+ 		TAG_U32, o->index,			/* card index */
+ 		TAG_STRING, card_name,
+ 		TAG_U32, id_to_index(manager, module_id),
+ 		TAG_STRING, drv_name,
++		TAG_U32, n_profiles,
+ 		TAG_INVALID);
+ 
+-	collect_card_info(o, &card_info);
+-
+-	message_put(m,
+-		TAG_U32, card_info.n_profiles,			/* n_profiles */
+-		TAG_INVALID);
+-
+-	if (card_info.n_profiles > MAX_ALLOCA_SIZE / sizeof(*profile_info))
+-		return -ENOMEM;
+-	profile_info = alloca(card_info.n_profiles * sizeof(*profile_info));
+-	n_profiles = collect_profile_info(o, &card_info, profile_info);
+-
+ 	for (n = 0; n < n_profiles; n++) {
+ 		struct profile_info *pi = &profile_info[n];
+ 

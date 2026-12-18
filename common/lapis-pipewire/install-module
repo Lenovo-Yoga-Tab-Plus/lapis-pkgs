@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+root=$1
+lib=$2
+module=libpipewire-module-protocol-pulse.so
+dest=$lib/lapis/pipewire-0.3
+install -Dm755 "build/src/modules/$module" "$root$dest/$module"
+patchelf --remove-rpath "$root$dest/$module"
+unit=$root/usr/lib/systemd/user/pipewire-pulse.service.d
+install -d "$unit"
+printf '[Service]\nEnvironment=PIPEWIRE_MODULE_DIR=%s:%s/pipewire-0.3\n' "$dest" "$lib" > "$unit/60-lapis.conf"

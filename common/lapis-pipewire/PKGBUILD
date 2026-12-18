@@ -1,0 +1,32 @@
+pkgname=lapis-pipewire
+pkgver=1.6.12
+pkgrel=1
+pkgdesc='Lapis PulseAudio protocol module for PipeWire'
+arch=('aarch64')
+license=('MIT')
+url=https://gitlab.freedesktop.org/pipewire/pipewire
+depends=("pipewire-pulse>=1.6.9" 'avahi' 'glib2' 'dbus')
+makedepends=('meson' 'ninja' 'patchelf' 'patch')
+source=("$url/-/archive/$pkgver/pipewire-$pkgver.tar.gz"
+        0001-pulse-drain-cached-samples.patch 0002-publish-ready-cards.patch install-module)
+sha256sums=(73dd5d5c7e67993d33de0930df5189bd5cb8883d8e3c81ab7866b1370f029eb3 897e95e598223c155702d5d0b065139031e29ab02941cc7939e76cce843f06bf c9f2af8c22a8cdf70dfac077b954cac18212c1d926a7bcdfbcc6ebe7daf86e13 309583f21ee5f6f08b41fb84c5a21f2858fc5f79eb426ed70d88453e9fbe5ca3)
+
+prepare() {
+  cd "pipewire-$pkgver"
+  patch -p1 < ../0001-pulse-drain-cached-samples.patch
+  patch -p1 < ../0002-publish-ready-cards.patch
+}
+
+build() {
+  cd "pipewire-$pkgver"
+  meson setup build --prefix=/usr --libdir=lib --buildtype=release \
+    -Dauto_features=disabled -Ddbus=enabled -Dgsettings=enabled \
+    -Davahi=enabled -Dflatpak=enabled -Dsession-managers=[]
+  ninja -C build src/modules/libpipewire-module-protocol-pulse.so
+}
+
+package() {
+  cd "pipewire-$pkgver"
+  sh ../install-module "$pkgdir" /usr/lib
+  install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

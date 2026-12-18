@@ -1,7 +1,0 @@
-#!/bin/sh
-# Use the distro module after a PipeWire update until the patch is rebased.
-base="$HOME/.local/lib/lapis-pulse"
-if sha256sum --check --status "$base/vendor.sha256" 2>/dev/null; then
-    export PIPEWIRE_MODULE_DIR="$base/modules:${PIPEWIRE_MODULE_DIR:-/usr/lib64/pipewire-0.3}"
-fi
-exec /usr/bin/pipewire-pulse "$@"
