@@ -1,195 +1,77 @@
 #!/usr/bin/env python3
-"""Hide Plasma's virtual keyboard while the folio keyboard is attached.
-
-KWin modes (org.kde.kwin.VirtualKeyboard mode):
-  0 Never          — never auto-show the OSK
-  1 NonMouseInput  — show on touch/pen focus (default without folio)
-  2 AnyInput       — show for any focus (old Lapis default; wrong with folio)
-
-The folio exposes itself as "Lenovo TB520FU Keyboard" on the pogo UART.
-While that device is present, mode is forced to Never. When it goes away,
-mode returns to NonMouseInput so touch typing still gets an OSK.
-"""
-
-from __future__ import annotations
+"""Suspend Plasma's automatic keyboard while the pogo folio is attached."""
 
 import os
 import signal
-import subprocess
-import sys
-import time
 
-FOLIO_NAME = "Lenovo TB520FU Keyboard"
+from gi.repository import Gio, GLib
+
+INTERFACE = "org.kde.kwin.VirtualKeyboard"
 MODE_NEVER = 0
-MODE_TOUCH = 1
-POLL_S = 1.0
 
 
-def desktop_blob() -> str:
-    return ":".join(
-        os.environ.get(key, "")
-        for key in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION")
-    ).upper()
+class Folio:
+    def __init__(self, devices):
+        self.devices = devices
+        self.owner = None
+        self.previous = None
 
+    def appeared(self, bus, name, owner):
+        self.bus = bus
+        self.owner = owner
+        self.sync()
 
-def session_has(name: str) -> bool:
-    try:
-        result = subprocess.run(
-            [
-                "busctl", "--user", "call",
-                "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                "org.freedesktop.DBus", "NameHasOwner", "s", name,
-            ],
-            capture_output=True, text=True, timeout=2,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and result.stdout.strip().endswith("true")
+    def vanished(self, bus, name):
+        self.owner = None
 
+    def property_call(self, method, args):
+        return self.bus.call_sync(
+            self.owner, "/VirtualKeyboard", "org.freedesktop.DBus.Properties",
+            method, args, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None)
 
-def plasma_session() -> bool:
-    """True only when this user session is Plasma.
+    def set_property(self, name, signature, value):
+        self.property_call("Set", GLib.Variant(
+            "(ssv)", (INTERFACE, name, GLib.Variant(signature, value))))
 
-    User services often start without XDG_CURRENT_DESKTOP. A GNOME session
-    must exit instead of polling KWin for the life of the login.
-    """
-    blob = desktop_blob()
-    if "GNOME" in blob and "KDE" not in blob and "PLASMA" not in blob:
-        return False
-    if "KDE" in blob or "PLASMA" in blob:
-        return True
-    if session_has("org.gnome.Shell") and not session_has("org.kde.KWin"):
-        return False
-    if session_has("org.kde.KWin"):
-        return True
-    for _ in range(10):
-        if session_has("org.gnome.Shell") and not session_has("org.kde.KWin"):
-            return False
-        if get_mode() is not None:
-            return True
-        time.sleep(0.5)
-    return False
-
-
-def folio_attached() -> bool:
-    try:
-        with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as handle:
-            text = handle.read()
-    except OSError:
-        return False
-    needle = f'Name="{FOLIO_NAME}"'
-    return needle in text
-
-
-def set_mode(mode: int) -> bool:
-    bus = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
-    if not bus:
-        runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        bus = f"unix:path={runtime}/bus"
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = bus
-    try:
-        result = subprocess.run(
-            [
-                "busctl", "--user", "set-property",
-                "org.kde.KWin", "/VirtualKeyboard",
-                "org.kde.kwin.VirtualKeyboard", "mode", "i", str(mode),
-            ],
-            capture_output=True, text=True, timeout=3,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0
-
-
-def get_mode() -> int | None:
-    try:
-        result = subprocess.run(
-            [
-                "busctl", "--user", "get-property",
-                "org.kde.KWin", "/VirtualKeyboard",
-                "org.kde.kwin.VirtualKeyboard", "mode",
-            ],
-            capture_output=True, text=True, timeout=3,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if result.returncode != 0:
-        return None
-    parts = result.stdout.split()
-    if len(parts) >= 2 and parts[0] == "i":
+    def sync(self, *_args, stopping=False):
+        if not self.owner:
+            return GLib.SOURCE_CONTINUE
+        self.devices.seek(0)
+        attached = not stopping and 'Name="Lenovo TB520FU Keyboard"' in self.devices.read()
         try:
-            return int(parts[1])
-        except ValueError:
-            return None
-    return None
-
-
-def hide_if_visible() -> None:
-    try:
-        subprocess.run(
-            [
-                "busctl", "--user", "set-property",
-                "org.kde.KWin", "/VirtualKeyboard",
-                "org.kde.kwin.VirtualKeyboard", "active", "b", "false",
-            ],
-            capture_output=True, text=True, timeout=3,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-
-
-def apply(want: int, reason: str) -> None:
-    cur = get_mode()
-    if cur == want:
-        return
-    if set_mode(want):
-        if want == MODE_NEVER:
-            hide_if_visible()
-        print(f"virtual keyboard mode {cur} -> {want} ({reason})", flush=True)
-    else:
-        print(f"failed to set mode {want} ({reason})", flush=True)
-
-
-def main() -> int:
-    stop = False
-
-    def on_stop(*_args):
-        nonlocal stop
-        stop = True
-
-    signal.signal(signal.SIGTERM, on_stop)
-    signal.signal(signal.SIGINT, on_stop)
-
-    if not plasma_session():
-        print("not a Plasma session", flush=True)
-        return 0
-
-    last = None
-    # Wait for KWin's VirtualKeyboard object after login.
-    for _ in range(60):
-        if stop:
-            return 0
-        if get_mode() is not None:
-            break
-        time.sleep(0.5)
-
-    while not stop:
-        attached = folio_attached()
-        if attached != last:
+            mode, = self.property_call("Get", GLib.Variant("(ss)", (INTERFACE, "mode"))).unpack()
             if attached:
-                apply(MODE_NEVER, "folio keyboard attached")
-            else:
-                apply(MODE_TOUCH, "folio keyboard detached")
-            last = attached
-        else:
-            # Re-assert in case Settings or another client flipped the mode.
-            want = MODE_NEVER if attached else MODE_TOUCH
-            cur = get_mode()
-            if cur is not None and cur != want:
-                apply(want, "re-assert")
-        time.sleep(POLL_S)
-    return 0
+                if mode != MODE_NEVER:
+                    self.set_property("mode", "i", MODE_NEVER)
+                    self.previous = mode
+                self.set_property("active", "b", False)
+            elif self.previous is not None:
+                if mode == MODE_NEVER:
+                    self.set_property("mode", "i", self.previous)
+                self.previous = None
+        except GLib.Error as exc:
+            print(f"KWin keyboard update failed: {exc}", flush=True)
+        return GLib.SOURCE_CONTINUE
+
+
+def main():
+    desktop = os.getenv("XDG_CURRENT_DESKTOP", "").upper()
+    if desktop and "KDE" not in desktop and "PLASMA" not in desktop:
+        return
+    loop = GLib.MainLoop()
+    with open("/proc/bus/input/devices", encoding="utf-8", errors="replace") as devices:
+        folio = Folio(devices)
+        # input_proc_devices_poll signals readable on registration/removal.
+        GLib.io_add_watch(devices.fileno(), GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN, folio.sync)
+        Gio.bus_watch_name(Gio.BusType.SESSION, "org.kde.KWin",
+                           Gio.BusNameWatcherFlags.NONE, folio.appeared, folio.vanished)
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, loop.quit)
+        try:
+            loop.run()
+        finally:
+            folio.sync(stopping=True)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
