@@ -74,3 +74,13 @@
        if err then
          log:warning ("Failed to create ALSA device " ..
              tostring (properties["device.name"]) .. ": " .. tostring(err))
+@@ -705,7 +712,8 @@
+   end
+ 
+   -- use device reservation, if available
+-  if rd_plugin and properties["api.alsa.card"] then
++  -- Only the PCM device owns the reservation for this physical card.
++  if rd_plugin and properties["api.alsa.card"] and properties["device.api"] ~= "alsa:compressed" then
+     local rd_name = "Audio" .. properties["api.alsa.card"]
+     local rd = rd_plugin:call("create-reservation",
+         rd_name,

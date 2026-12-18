@@ -1,6 +1,6 @@
 pkgname=lapis-sound-conf
 pkgver=1.0
-pkgrel=13
+pkgrel=14
 pkgdesc='Microphone routing, WirePlumber profile, and audio topology for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT')
@@ -8,9 +8,9 @@ depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber>=0.5.18' 'lapis-pipewi
 makedepends=('patch')
 install=lapis-sound-conf.install
 conflicts=('linux-lapis<7.4rc6-27' 'alsa-ucm-conf-sm8650<1.0-6')
-source=('lapis-audio.conf' 'lapis-hifi.lua' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin' 'alsa-device-ownership.patch'
+source=('lapis-audio.conf' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin' 'alsa-device-ownership.patch'
         'https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/0.5.19/wireplumber-0.5.19.tar.gz')
-sha256sums=(7a430145d51a2497af9623c632d4e8d0691bb1dc075b7287ef834b8fa0abe97f b96f84c7276f46080058272d4cbe1b1ac3a61b022eafe088af08c633bba4d7de b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c 60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3 3382d52842bc2f2d2c5eba485067ff84c257ab9801e228ba1c4ec3e58b4e1f7d f9454eae3a5a6ca903c05ead2a7e47d7d3957fb0ffac3ebb11d92842603ae80f)
+sha256sums=(ac54169cbf8ae1bb6c46368b8c2d530f67ce35e957ec819ba7ecf3a253ba6e40 b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c 60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3 d137f461f34c206f7b8254b9fbf70b4c554b6538f91d7301ba1e3a1fb7d48f5f f9454eae3a5a6ca903c05ead2a7e47d7d3957fb0ffac3ebb11d92842603ae80f)
 
 prepare() {
   patch -d wireplumber-0.5.19 -p1 < alsa-device-ownership.patch
@@ -19,8 +19,6 @@ prepare() {
 package() {
   install -Dm644 lapis-audio.conf \
     "$pkgdir/usr/share/wireplumber/wireplumber.conf.d/lapis-audio.conf"
-  install -Dm644 lapis-hifi.lua \
-    "$pkgdir/usr/share/wireplumber/scripts/device/lapis-hifi.lua"
   install -Dm644 Lenovo-TB520FU-tplg.bin \
     "$pkgdir/usr/lib/firmware/qcom/sm8650/Lenovo-TB520FU-tplg.bin"
   install -Dm644 tb520fu-aw88461-speaker-cal.bin \

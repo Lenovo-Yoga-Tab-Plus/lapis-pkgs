@@ -1,6 +1,6 @@
 Name:           lapis-sound-conf
 Version:        1.0
-Release:        13%{?dist}
+Release:        14%{?dist}
 Summary:        Microphone routing, WirePlumber profile, and audio topology for the Lenovo Yoga Tab Plus
 License:        MIT
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -30,8 +30,6 @@ patch -p1 < %{lapis_sourcedir}/alsa-device-ownership.patch
 %install
 install -Dm644 %{lapis_sourcedir}/lapis-audio.conf \
     %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/lapis-audio.conf
-install -Dm644 %{lapis_sourcedir}/lapis-hifi.lua \
-    %{buildroot}/usr/share/wireplumber/scripts/device/lapis-hifi.lua
 install -Dm644 %{lapis_sourcedir}/Lenovo-TB520FU-tplg.bin \
     %{buildroot}/usr/lib/firmware/qcom/sm8650/Lenovo-TB520FU-tplg.bin
 install -Dm644 %{lapis_sourcedir}/tb520fu-aw88461-speaker-cal.bin \
@@ -52,6 +50,5 @@ fi
 %license LICENSE
 /usr/share/wireplumber/scripts/monitors/lapis-alsa.lua
 /usr/share/wireplumber/wireplumber.conf.d/lapis-audio.conf
-/usr/share/wireplumber/scripts/device/lapis-hifi.lua
 /usr/lib/firmware/qcom/sm8650/Lenovo-TB520FU-tplg.bin
 /usr/lib/firmware/awinic/tb520fu-aw88461-speaker-cal.bin
