@@ -1,0 +1,79 @@
+diff --git a/drivers/net/wireless/ath/ath12k/core.c b/drivers/net/wireless/ath/ath12k/core.c
+index b0107cde9..513adccfa 100644
+--- a/drivers/net/wireless/ath/ath12k/core.c
++++ b/drivers/net/wireless/ath/ath12k/core.c
+@@ -156,6 +156,7 @@ int ath12k_core_suspend(struct ath12k_base *ab)
+ 	 * no error happens thus suspend_late/resume_early get called,
+ 	 * because it will be reinitialized in ath12k_core_resume_early().
+ 	 */
++	ab->resume_power_error = 0;
+ 	complete(&ab->restart_completed);
+ 
+ 	return 0;
+@@ -191,6 +192,7 @@ int ath12k_core_resume_early(struct ath12k_base *ab)
+ 
+ 	reinit_completion(&ab->restart_completed);
+ 	ret = ath12k_hif_power_up(ab);
++	ab->resume_power_error = ret;
+ 	if (ret)
+ 		ath12k_warn(ab, "failed to power up hif during resume: %d\n", ret);
+ 
+@@ -207,6 +209,10 @@ int ath12k_core_resume(struct ath12k_base *ab)
+ 	if (ret <= 0)
+ 		return ret;
+ 
++	/* A failed early power-up cannot schedule a firmware restart. */
++	if (ab->resume_power_error)
++		return ab->resume_power_error;
++
+ 	time_left = wait_for_completion_timeout(&ab->restart_completed,
+ 						ATH12K_RESET_TIMEOUT_HZ);
+ 	if (time_left == 0) {
+diff --git a/drivers/net/wireless/ath/ath12k/core.h b/drivers/net/wireless/ath/ath12k/core.h
+index 93fd227b4..63f6d6441 100644
+--- a/drivers/net/wireless/ath/ath12k/core.h
++++ b/drivers/net/wireless/ath/ath12k/core.h
+@@ -1113,6 +1113,7 @@ struct ath12k_base {
+ 	} fw;
+ 
+ 	struct completion restart_completed;
++	int resume_power_error;
+ 
+ #ifdef CONFIG_ACPI
+ 
+diff --git a/drivers/net/wireless/ath/ath12k/mhi.c b/drivers/net/wireless/ath/ath12k/mhi.c
+index ee87f00bc..4cb6151dc 100644
+--- a/drivers/net/wireless/ath/ath12k/mhi.c
++++ b/drivers/net/wireless/ath/ath12k/mhi.c
+@@ -487,15 +487,12 @@ int ath12k_mhi_start(struct ath12k_pci *ab_pci)
+ 
+ 	ret = ath12k_mhi_set_state(ab_pci, ATH12K_MHI_INIT);
+ 	if (ret)
+-		goto out;
++		return ret;
+ 
+ 	ret = ath12k_mhi_set_state(ab_pci, ATH12K_MHI_POWER_ON);
+ 	if (ret)
+-		goto out;
++		ath12k_mhi_set_state(ab_pci, ATH12K_MHI_DEINIT);
+ 
+-	return 0;
+-
+-out:
+ 	return ret;
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath12k/pci.c b/drivers/net/wireless/ath/ath12k/pci.c
+index 8978edb44..3a93b7d51 100644
+--- a/drivers/net/wireless/ath/ath12k/pci.c
++++ b/drivers/net/wireless/ath/ath12k/pci.c
+@@ -1457,6 +1457,9 @@ int ath12k_pci_power_up(struct ath12k_base *ab)
+ 
+ 	ret = ath12k_mhi_start(ab_pci);
+ 	if (ret) {
++		/* INIT_DONE is still clear, so power_down cannot unwind this. */
++		ath12k_pci_msi_disable(ab_pci);
++		ath12k_pci_aspm_restore(ab_pci);
+ 		ath12k_err(ab, "failed to start mhi: %d\n", ret);
+ 		return ret;
+ 	}
