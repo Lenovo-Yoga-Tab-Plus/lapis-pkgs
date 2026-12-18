@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Stage the exact archive pinned by makepkg and the Fedora source verifier.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/PKGBUILD"
+dir=${1:?destination directory required}
+cache=${2:-}
+name=${source[0]##*/}
+mkdir -p "$dir"
+dest="$dir/$name"
+
+valid() {
+    [[ -s $1 ]] && printf '%s  %s\n' "${sha256sums[0]}" "$1" | sha256sum --check --status
+}
+
+if valid "$dest"; then
+    exit 0
+fi
+tmp=$(mktemp -d "$dir/.download.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+publish() {
+    if valid "$tmp/source.tar.gz"; then
+        mv -f "$tmp/source.tar.gz" "$dest"
+        exit 0
+    fi
+    echo "Rejected empty or incorrect Linux $_tag archive" >&2
+    rm -f "$tmp/source.tar.gz"
+}
+
+if [[ -n $cache && -f $cache/$name ]]; then
+    cp "$cache/$name" "$tmp/source.tar.gz"
+    publish
+fi
+
+# Avoid retrying GitHub's archive redirect on the same rate-limited service.
+for url in "https://codeload.github.com/torvalds/linux/tar.gz/refs/tags/v$_tag" \
+           "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/snapshot/linux-$_tag.tar.gz"; do
+    echo "Fetching $url"
+    if curl -fsSL --connect-timeout 15 --max-time 300 -o "$tmp/source.tar.gz" "$url"; then
+        publish
+    fi
+done
+
+# Git transport is independent of the snapshot endpoints. Resolve the annotated
+# tag to its commit before archiving, and still enforce the exact tar digest.
+git init -q --bare "$tmp/repo"
+for remote in https://github.com/torvalds/linux.git \
+              https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git; do
+    echo "Fetching v$_tag via Git from $remote"
+    if GIT_TERMINAL_PROMPT=0 timeout 600 git -C "$tmp/repo" fetch -q --depth=1 \
+            --no-tags "$remote" "refs/tags/v$_tag" &&
+        [[ $(git -C "$tmp/repo" rev-parse 'FETCH_HEAD^{commit}') == "$_commit" ]] &&
+        git -C "$tmp/repo" -c tar.umask=0002 archive --format=tar \
+            --prefix="linux-$_tag/" "$_commit" | gzip -n -6 > "$tmp/source.tar.gz"; then
+        publish
+    fi
+done
+echo "No verified source available for Linux $_tag" >&2
+exit 1

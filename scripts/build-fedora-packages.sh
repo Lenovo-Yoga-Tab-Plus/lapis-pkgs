@@ -262,7 +262,11 @@ for pkg in "${PKGS[@]}"; do
         source_name="${source_url%%\?*}"
         source_name="${source_name##*/}"
         echo "Fetching $source_url"
-        fetch_url "$source_url" "$topdir/SOURCES/$source_name"
+        if [[ $pkg == kernel-lapis ]]; then
+            bash "$src_dir/fetch-source" "$topdir/SOURCES" "${OUTPUT_ROOT:-$ROOT_DIR/repo}/kernel-source"
+        else
+            fetch_url "$source_url" "$topdir/SOURCES/$source_name"
+        fi
         verify_source_sha256 "$src_dir" "$source_url" "$topdir/SOURCES/$source_name"
     done < <(rpmspec -P "${rpm_defines[@]}" "$spec" | awk '/^Source[0-9]*:/ { print $2 }')
 

@@ -62,6 +62,10 @@ prefetch_pkg_sources() {
                 name=${url%%\?*}
                 name=${name##*/}
             fi
+            if [[ ${pkgbase:-} == linux-lapis && $i == 0 ]]; then
+                bash "$pkg_dir/fetch-source" "$pkg_dir" "$OUTPUT_ROOT/kernel-source"
+                continue
+            fi
             if [[ -s $name ]]; then
                 continue
             fi

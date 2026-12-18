@@ -15,10 +15,8 @@ makedepends=(
 )
 options=('!strip' '!debug')
 install=linux-lapis.install
-# v7.4-rc6 tag archive plus the lapis port. The patch is the tree that was
-# built and installed from that tarball, including the panel and audio fixes.
-# GitHub serves the same bytes as the kernel.org snapshot. The package
-# builder could not reach git.kernel.org.
+# Peeled upstream tag used by fetch-source when archive downloads fail.
+_commit=292ac9b693fa0ccb541abb54c60a8507507ce364
 source=(
   "https://github.com/torvalds/linux/archive/refs/tags/v${_tag}.tar.gz"
   '0001-lenovo-tb520fu-lapis.patch'
