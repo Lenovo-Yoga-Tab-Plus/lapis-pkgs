@@ -1,95 +1,119 @@
-#!/bin/bash
-# Stock battery thermal charge limiting (thermal-engine battery_0):
-# watch the ufs-therm sensor and cap the USB input current limit in
-# steps as it heats up. Stock thresholds/clear points (mC):
-#   40000/37000 -> 6000000 uA, 42000/39000 -> 3000000 uA,
-#   46000/43000 -> 2000000 uA, 52000/49000 -> 500000 uA
-# (levels 9-12 of the stock 12-entry FCC table). Stock enforced this
-# on its battery_charger cooling device; ours writes the battmgr USB
-# input-current-limit instead, which the ADSP applies to the charge
-# path. Restores the contract current when cool or on exit.
-set -u
+#!/usr/bin/python3
+"""Apply Lenovo battery_0 hysteresis to the TB520FU battery current ceiling."""
 
-USB_PSY=/sys/class/power_supply/qcom-battmgr-usb
-ICL=$USB_PSY/input_current_limit
-CMAX=$USB_PSY/current_max
-ONLINE=$USB_PSY/online
+from pathlib import Path
+import time
 
-THR=(40000 42000 46000 52000)
-CLR=(37000 39000 43000 49000)
-LIM=(6000000 3000000 2000000 500000)
+# Lapis QRD thermal-engine trips, clear points (mC) and DT cooling states 9–12 (uA).
+TRIPS = ((40000, 37000, 6000000), (42000, 39000, 3000000),
+         (46000, 43000, 2000000), (52000, 49000, 500000))
+SUPPLIES = Path("/sys/class/power_supply")
+STATE = Path("/run/lapis-charge-thermal/limit")
 
-[ -e "$ICL" ] || exit 0
-[ -e "$CMAX" ] || exit 0
 
-ZONE=""
-find_zone() {
-    local z type
-    for z in /sys/class/thermal/thermal_zone*; do
-        read -r type < "$z/type" 2>/dev/null || continue
-        if [ "$type" = "ufs-therm" ]; then
-            ZONE=$z
-            return 0
-        fi
-    done
-    return 1
-}
+def next_level(level, temp):
+    while level < len(TRIPS) and temp >= TRIPS[level][0]:
+        level += 1
+    while level and temp < TRIPS[level - 1][1]:
+        level -= 1
+    return level
 
-current_level=0
-applied=0
 
-apply_level() {
-    local level=$1 want
-    if [ "$level" -gt 0 ]; then
-        want=${LIM[$((level - 1))]}
-    else
-        read -r want < "$CMAX" 2>/dev/null || return 0
-    fi
-    if [ "$applied" != "$want" ]; then
-        if echo "$want" > "$ICL" 2>/dev/null; then
-            applied=$want
-        fi
-    fi
-}
+def read(path):
+    return int(path.read_text().strip())
 
-restore() {
-    local want
-    read -r want < "$CMAX" 2>/dev/null && echo "$want" > "$ICL" 2>/dev/null
-    applied=0
-}
-trap 'restore; exit 0' TERM INT
 
-while true; do
-    online=0
-    read -r online < "$ONLINE" 2>/dev/null || online=0
-    if [ "$online" != "1" ] && [ "$current_level" -eq 0 ] && [ "$applied" = "0" ] && [ -z "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
-        sleep 5
-        continue
-    fi
-    if [ -n "${LAPIS_CHARGE_THERMAL_FORCE_TEMP:-}" ]; then
-        temp=$LAPIS_CHARGE_THERMAL_FORCE_TEMP
-    else
-        temp=""
-        if [ -z "$ZONE" ] || [ ! -r "$ZONE/temp" ]; then
-            find_zone || true
-        fi
-        [ -n "$ZONE" ] && read -r temp < "$ZONE/temp" 2>/dev/null || temp=""
-    fi
-    if [ -z "${temp:-}" ] || ! [ "$temp" -ge 0 ] 2>/dev/null; then
-        sleep 2
-        continue
-    fi
-    while [ "$current_level" -lt 4 ] && [ "$temp" -ge "${THR[$current_level]}" ]; do
-        current_level=$((current_level + 1))
-    done
-    while [ "$current_level" -gt 0 ] && [ "$temp" -lt "${CLR[$((current_level - 1))]}" ]; do
-        current_level=$((current_level - 1))
-    done
-    if [ "$online" = "1" ]; then
-        apply_level "$current_level"
-    elif [ "$current_level" -gt 0 ] || [ "$applied" != "0" ]; then
-        restore
-        current_level=0
-    fi
-    sleep 2
-done
+class Controller:
+    def __init__(self, supplies, state):
+        self.state = state
+        self.level = self.baseline = self.applied = 0
+        self.usb = supplies / "qcom-battmgr-usb"
+        self.battery = supplies / "qcom-battmgr-bat"
+        self.limit = self.battery / "charge_control_limit"
+        self.maximum = self.battery / "charge_control_limit_max"
+        # Older kernels only have the USB thermal protection path. Never
+        # switch to USB on an FCC transaction error.
+        if not self.limit.exists():
+            self.limit = self.usb / "input_current_limit"
+            self.maximum = self.usb / "current_max"
+        if state.exists():
+            name, level, baseline, applied = state.read_text().split()
+            if name == self.limit.name:
+                self.level, self.baseline, self.applied = map(int, (level, baseline, applied))
+
+    def save(self):
+        tmp = self.state.with_suffix(".tmp")
+        tmp.write_text(f"{self.limit.name} {self.level} {self.baseline} {self.applied}\n")
+        tmp.replace(self.state)
+
+    def update(self, temp):
+        if temp < 0:
+            raise ValueError("Invalid ufs-therm reading")
+        level = next_level(self.level, temp)
+        if not level and not self.applied:
+            self.level = 0
+            return
+        current = read(self.limit)
+        maximum = read(self.maximum)
+        if current == -1 and self.limit.name == "input_current_limit":
+            # The legacy USB interface uses -1 for an unbounded vote.
+            current = maximum
+        if current <= 0 or maximum <= 0:
+            # Never enable charging or infer a contract from an invalid read.
+            return
+        changed = level != self.level
+        if current != self.applied:
+            changed = True
+            # Firmware, a new power contract or another owner changed it.
+            self.baseline = min(current, maximum)
+            self.applied = 0
+        target = min(self.baseline, maximum)
+        if level:
+            target = min(target, TRIPS[level - 1][2])
+        self.level = level
+        if current != target:
+            self.limit.write_text(f"{target}\n")
+            self.applied = target
+            self.save()
+        elif changed and self.applied:
+            self.save()
+        elif not self.applied:
+            self.state.unlink(missing_ok=True)
+        if not level:
+            self.state.unlink(missing_ok=True)
+            self.applied = self.baseline = 0
+
+
+def find_sensor():
+    for zone in Path("/sys/class/thermal").glob("thermal_zone*"):
+        if (zone / "type").read_text().strip() == "ufs-therm":
+            return zone / "temp"
+    return None
+
+
+def main():
+    controller = sensor = None
+    last_error = None
+    while True:
+        try:
+            if read(SUPPLIES / "qcom-battmgr-usb/online") != 1:
+                controller = None
+                time.sleep(5)
+                continue
+            if controller is None:
+                controller = Controller(SUPPLIES, STATE)
+            sensor = sensor or find_sensor()
+            if sensor is None:
+                raise OSError("ufs-therm unavailable")
+            controller.update(read(sensor))
+            last_error = None
+        except (OSError, ValueError) as exc:
+            sensor = None
+            if str(exc) != last_error:
+                print(f"Charge thermal policy: {exc}", flush=True)
+                last_error = str(exc)
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    main()
