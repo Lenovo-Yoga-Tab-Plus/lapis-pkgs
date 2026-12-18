@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Exercise the PC layout and numeric fallback on a private Wayland display.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+export HOME="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data"
+export XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
+export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none
+unset DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS SESSION_MANAGER XAUTHORITY GNOME_SHELL_SESSION_MODE
+ext="$XDG_DATA_HOME/gnome-shell/extensions/osk@lapis"
+mkdir -p "$ext" "$XDG_RUNTIME_DIR"
+cp -r sm8650/lapis-utils/lapis-osk/. "$ext/"
+glib-compile-schemas --strict "$ext/schemas"
+mv "$ext/extension.js" "$ext/subject.js"
+cat >"$ext/extension.js" <<'JS'
+import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import LapisOSK from './subject.js';
+
+export default class Test extends LapisOSK {
+    enable() {
+        super.enable();
+        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+            try {
+                const kb = Main.keyboard._keyboard;
+                const purpose = Clutter.InputContentPurpose;
+                const load = Gio.File.prototype.load_contents;
+                for (const type of [purpose.NORMAL, purpose.DIGITS, purpose.NORMAL]) {
+                    kb._updateLayout('us', type);
+                    if (Boolean(kb._layers.caps) !== (type === purpose.NORMAL))
+                        throw new Error('Unexpected layers ' + Object.keys(kb._layers));
+                    if (Gio.File.prototype.load_contents !== load)
+                        throw new Error('File loader changed');
+                    kb._setActiveLevel('default');
+                }
+                console.log('LIFECYCLE completed');
+            } catch (e) {
+                console.error('LIFECYCLE failed ' + e + ' ' + e.stack);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+}
+JS
+dbus-run-session -- bash -se <<'SESSION'
+gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true
+gsettings set org.gnome.shell disabled-extensions "[]"
+gsettings set org.gnome.shell enabled-extensions "['osk@lapis']"
+gsettings set org.gnome.shell disable-user-extensions false
+gsettings set org.gnome.shell welcome-dialog-last-shown-version '99'
+gnome-shell --wayland --headless --virtual-monitor 1280x800 --no-x11 >"$HOME/shell.log" 2>&1 &
+pid=$!
+for i in {1..60}; do
+    grep -q 'LIFECYCLE' "$HOME/shell.log" && break
+    kill -0 "$pid" || break
+    sleep 1
+done
+# Leave the extension enabled to exercise Shell's actual destruction order.
+kill -TERM "$pid" 2>/dev/null || true
+wait "$pid" || true
+SESSION
+log="$root/shell.log"
+if ! grep -q 'LIFECYCLE completed' "$log" ||
+   ! grep -q 'Shutting down GNOME Shell' "$log" ||
+   grep -Eq 'LIFECYCLE failed|JS ERROR|CRITICAL|already disposed|Spurious clutter_actor_allocate' "$log"; then
+    tail -80 "$log" >&2
+    exit 1
+fi
+echo 'Lapis OSK layout checks passed'
