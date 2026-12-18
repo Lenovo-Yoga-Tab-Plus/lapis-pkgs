@@ -290,17 +290,40 @@ export function installLayoutPatches(injectionManager) {
             if (!model)
                 return original.call(this, groupName, purpose);
 
-            const payload = new TextEncoder().encode(JSON.stringify(model));
-            const load = Gio.File.prototype.load_contents;
-            Gio.File.prototype.load_contents = function (...args) {
-                return this.get_uri().startsWith(LAYOUT_URI)
-                    ? [true, payload] : load.apply(this, args);
-            };
-            try {
+            // Shell keeps KeyContainer private. Reuse its native grid and key
+            // handling without intercepting file reads elsewhere in Shell.
+            if (!this._layers || !Object.keys(this._layers).length)
                 original.call(this, groupName, purpose);
-            } finally {
-                Gio.File.prototype.load_contents = load;
+            const Container = Object.values(this._layers ?? {})[0]?.constructor;
+            const layout = new Clutter.Actor({
+                layout_manager: new Clutter.BinLayout(), x_expand: true, y_expand: true,
+            });
+            const layers = {};
+            try {
+                this._emojiVisible = this._shouldShowEmoji();
+                this._modifierKeys.clear();
+                for (const {level, mode, rows} of model.levels) {
+                    const page = new Container();
+                    layout.add_child(page);
+                    page.shiftKeys = [];
+                    page.mode = mode;
+                    for (const row of rows) {
+                        page.appendRow();
+                        this._addRowKeys(row, page, this._emojiVisible);
+                    }
+                    layers[level] = page;
+                    page.hide();
+                }
+                this._aspectContainer.add_child(layout);
+            } catch (e) {
+                layout.destroy();
+                this._modifierKeys.clear();
+                console.warn(`lapis-osk: using system layout: ${e}`);
+                return original.call(this, groupName, purpose);
             }
+            this._currentLayout?.destroy();
+            this._currentLayout = layout;
+            this._layers = layers;
 
             for (const {level, rows} of model.levels) {
                 const buttons = this._layers[level]?.get_children() ?? [];
