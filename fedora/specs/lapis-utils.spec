@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        89%{?dist}
+Release:        90%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -126,6 +126,8 @@ install -Dm644 %{lapis_sourcedir}/libswdap.so \
     %{buildroot}/usr/lib/lapis-dolby/libswdap.so
 install -Dm644 %{lapis_sourcedir}/dax-default.xml \
     %{buildroot}/usr/lib/lapis-dolby/dax-default.xml
+install -Dm644 %{lapis_sourcedir}/lapis-dolby-filter.service \
+    %{buildroot}/usr/lib/systemd/user/lapis-dolby-filter.service
 install -Dm644 %{lapis_sourcedir}/lapis-dolby.service \
     %{buildroot}/usr/lib/systemd/user/lapis-dolby.service
 install -Dm644 %{lapis_sourcedir}/dolby-extension.js \
@@ -329,6 +331,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/udev/rules.d/99-lapis-pen-touch.rules
 /usr/lib/lapis/liblapis-gsd-brightness.so
 /usr/lib/systemd/user/org.gnome.SettingsDaemon.Power.service.d/lapis-brightness.conf
+/usr/lib/systemd/user/lapis-dolby-filter.service
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service
 /usr/lib/systemd/user/lapis-folio.service

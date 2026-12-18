@@ -1,0 +1,13 @@
+[Unit]
+Description=Lapis Dolby PipeWire filter
+After=pipewire.service
+Requires=pipewire.service
+PartOf=pipewire.service lapis-dolby.service graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/pipewire -c %h/.config/lapis/dolby-filter.conf
+ExecStartPost=/usr/bin/lapis-dolby check-filter
+TimeoutStartSec=12
+Restart=always
+RestartSec=2

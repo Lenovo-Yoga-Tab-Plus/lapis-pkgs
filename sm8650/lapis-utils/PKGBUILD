@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=89
+pkgrel=90
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -68,6 +68,7 @@ source=(
   'libswdap.so'
   'dax-default.xml'
   'lapis-dolby.service'
+  'lapis-dolby-filter.service'
   'dolby-extension.js'
   'dolby-metadata.json'
   'lapis-dolby-settings'
@@ -100,10 +101,14 @@ source=(
   'lapis-touch-wake'
   'lapis-touch-wake.service'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            '8e6b29d86b43f134c27b68594db1ec666a35bccc5e666194da5836238879a79d'
+            'SKIP'
             '9d3e2cbbd84c21dbf858df986243907ef26fe4dfc7ef3c78a39cd0702b1381b3'
             '27b2a53d12bc385f8f1999dcdffbd25c16b6fee9136fed06683b7f7c79c1d1cb'
-            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            '9f6552860dba8b4b0f8ae5f35c91e79979d0c01623d18327f2f7743cc4a0335e'
+            '440b3fdccfcdc68e21d5f115a51439b8363329d2341c21baae737477239a3acc'
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '47e332b8a677cad01c228417fe7af1bc4e437963f56a19f124391c201d9ab49f'
             '49b9babb0bf9a4b16f6338ce0b6097b2451b85cbbf84786aea62bfc1b555ebd6'
             '8e4429a7063ac38d30c86c5d27ebde13010bb319f8ddf21cd5e94d14b4484379'
@@ -190,6 +195,7 @@ package() {
   install -Dm755 lapis_swdap.so "$pkgdir/usr/lib/ladspa/lapis_swdap.so"
   install -Dm644 libswdap.so "$pkgdir/usr/lib/lapis-dolby/libswdap.so"
   install -Dm644 dax-default.xml "$pkgdir/usr/lib/lapis-dolby/dax-default.xml"
+  install -Dm644 lapis-dolby-filter.service "$pkgdir/usr/lib/systemd/user/lapis-dolby-filter.service"
   install -Dm644 lapis-dolby.service \
     "$pkgdir/usr/lib/systemd/user/lapis-dolby.service"
   install -Dm644 dolby-extension.js \
