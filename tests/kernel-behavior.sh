@@ -107,3 +107,80 @@ C
 } > "$tmp/test.c"
 cc -std=gnu11 -Werror=implicit-function-declaration "$tmp/test.c" -o "$tmp/test"
 "$tmp/test"
+
+# Exercise the actual Lenovo driver helpers with a simulated GLINK endpoint.
+{
+cat <<'C'
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <limits.h>
+#include <errno.h>
+typedef uint32_t u32;
+#define U32_MAX UINT32_MAX
+#define lockdep_assert_held(lock) ((void)(lock))
+#define guard(type) (void)
+enum { BATTMGR_BAT_PROPERTY_GET = 0x30, BATTMGR_BAT_PROPERTY_SET = 0x31,
+       BATT_CHG_CTRL_LIM = 10, BATT_CHG_CTRL_LIM_MAX = 11 };
+struct qcom_battmgr {
+    int lock;
+    u32 lenovo_fcc, lenovo_fcc_max;
+};
+static int writes, read_error, write_error;
+static bool missing, ignore;
+static u32 maximum = 9000000, actual = 9000000;
+static int qcom_battmgr_request_property(struct qcom_battmgr *b, int op,
+                                         int prop, u32 value)
+{
+    if (op == BATTMGR_BAT_PROPERTY_SET) {
+        assert(prop == BATT_CHG_CTRL_LIM && value && value <= maximum);
+        ++writes;
+        if (!ignore && !write_error)
+            actual = value;
+        return write_error;
+    }
+    assert(op == BATTMGR_BAT_PROPERTY_GET && value == 0);
+    if (!missing) {
+        if (prop == BATT_CHG_CTRL_LIM_MAX)
+            b->lenovo_fcc_max = maximum;
+        else {
+            assert(prop == BATT_CHG_CTRL_LIM);
+            b->lenovo_fcc = actual;
+        }
+    }
+    return read_error;
+}
+C
+sed -n '/^static int qcom_battmgr_lenovo_read_fcc(/,/^}/p;
+        /^static int qcom_battmgr_lenovo_set_fcc(/,/^}/p' \
+    "$root/drivers/power/supply/qcom_battmgr.c"
+cat <<'C'
+int main(void)
+{
+    struct qcom_battmgr b = {0};
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 0) == -EINVAL);
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 9000001) == -ERANGE);
+    missing = true;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 500000) == -EIO);
+    missing = false;
+    read_error = -ETIMEDOUT;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 500000) == -ETIMEDOUT);
+    assert(writes == 0);
+    read_error = 0;
+    write_error = 1;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 500000) == -EIO);
+    write_error = 0;
+    ignore = true;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 500000) == -EIO);
+    ignore = false;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 500000) == 0);
+    assert(writes == 3 && actual == 500000);
+    maximum = 3000000;
+    assert(qcom_battmgr_lenovo_set_fcc(&b, 6000000) == -ERANGE);
+    assert(writes == 3);
+    return 0;
+}
+C
+} > "$tmp/charge.c"
+cc -Wall -Wextra -Werror "$tmp/charge.c" -o "$tmp/charge"
+"$tmp/charge"

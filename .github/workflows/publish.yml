@@ -19,6 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify lapis-utils source checksums
         run: bash tests/utils-inputs.sh
+      - name: Check battery thermal limits and hysteresis
+        run: python3 tests/charge-thermal.py
       - name: Verify kernel inputs and boot upgrades
         run: |
           bash tests/kernel-inputs.sh
