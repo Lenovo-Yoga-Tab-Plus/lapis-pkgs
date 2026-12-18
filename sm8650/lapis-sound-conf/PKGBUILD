@@ -1,14 +1,20 @@
 pkgname=lapis-sound-conf
 pkgver=1.0
-pkgrel=12
+pkgrel=13
 pkgdesc='Microphone routing, WirePlumber profile, and audio topology for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT')
-depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber' 'python')
+depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber>=0.5.18' 'lapis-pipewire')
+makedepends=('patch')
 install=lapis-sound-conf.install
 conflicts=('linux-lapis<7.4rc6-27' 'alsa-ucm-conf-sm8650<1.0-6')
-source=('lapis-audio.conf' 'lapis-hifi.lua' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin' 'lapis-patch-alsa-monitor' 'lapis-alsa-monitor.hook')
-sha256sums=('b06ce60a6a6271a8b9f09c28dda70230268329f272bde5e5b864110b20f0f1c9' 'b96f84c7276f46080058272d4cbe1b1ac3a61b022eafe088af08c633bba4d7de' 'b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c' '60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3' '7f480877f8fdfdd10e3953bcdea9b0be163772c7e238d46440fa75f932c57140' '29f69d2ea23330d817f5ba109aacbe0aac27d312b005d2a7e2205f95631461bc')
+source=('lapis-audio.conf' 'lapis-hifi.lua' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin' 'alsa-device-ownership.patch'
+        'https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/0.5.19/wireplumber-0.5.19.tar.gz')
+sha256sums=(7a430145d51a2497af9623c632d4e8d0691bb1dc075b7287ef834b8fa0abe97f b96f84c7276f46080058272d4cbe1b1ac3a61b022eafe088af08c633bba4d7de b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c 60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3 3382d52842bc2f2d2c5eba485067ff84c257ab9801e228ba1c4ec3e58b4e1f7d f9454eae3a5a6ca903c05ead2a7e47d7d3957fb0ffac3ebb11d92842603ae80f)
+
+prepare() {
+  patch -d wireplumber-0.5.19 -p1 < alsa-device-ownership.patch
+}
 
 package() {
   install -Dm644 lapis-audio.conf \
@@ -19,7 +25,7 @@ package() {
     "$pkgdir/usr/lib/firmware/qcom/sm8650/Lenovo-TB520FU-tplg.bin"
   install -Dm644 tb520fu-aw88461-speaker-cal.bin \
     "$pkgdir/usr/lib/firmware/awinic/tb520fu-aw88461-speaker-cal.bin"
-  install -Dm755 lapis-patch-alsa-monitor \
-    "$pkgdir/usr/bin/lapis-patch-alsa-monitor"
-  install -Dm644 lapis-alsa-monitor.hook "$pkgdir/usr/share/libalpm/hooks/lapis-alsa-monitor.hook"
+  install -Dm644 wireplumber-0.5.19/src/scripts/monitors/alsa.lua \
+    "$pkgdir/usr/share/wireplumber/scripts/monitors/lapis-alsa.lua"
+  install -Dm644 wireplumber-0.5.19/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
