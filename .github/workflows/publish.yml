@@ -14,6 +14,8 @@ concurrency:
 
 jobs:
   verify:
+    outputs:
+      kernel-key: ${{ steps.kernel.outputs.key }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -24,10 +26,24 @@ jobs:
       - name: Verify kernel inputs and boot upgrades
         run: |
           bash tests/kernel-inputs.sh
+          bash tests/kernel-source.sh
           bash tests/release-inputs.sh
           bash tests/release-files.sh
           bash tests/touch-wake.sh
           bash tests/boot-update.sh
+
+      - name: Identify pinned kernel source
+        id: kernel
+        run: |
+          source sm8650/linux-lapis/PKGBUILD
+          echo "key=linux-source-${sha256sums[0]}" >> "$GITHUB_OUTPUT"
+      - name: Cache the verified kernel archive for both package jobs
+        uses: actions/cache@v4
+        with:
+          path: build-output/kernel-source
+          key: ${{ steps.kernel.outputs.key }}
+      - name: Fetch and verify kernel source
+        run: bash sm8650/linux-lapis/fetch-source build-output/kernel-source
 
   pacman:
     needs: verify
@@ -59,6 +75,12 @@ jobs:
           } | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/cache-inputs.txt"
           sha256sum "$RUNNER_TEMP/cache-inputs.txt" \
             | awk '{print "hash="$1}' >> "$GITHUB_OUTPUT"
+
+      - name: Restore kernel source
+        uses: actions/cache/restore@v4
+        with:
+          path: build-output/kernel-source
+          key: ${{ needs.verify.outputs.kernel-key }}
 
       - name: Restore build cache
         id: cache-restore
@@ -152,6 +174,12 @@ jobs:
           } | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/cache-inputs.txt"
           sha256sum "$RUNNER_TEMP/cache-inputs.txt" \
             | awk '{print "hash="$1}' >> "$GITHUB_OUTPUT"
+
+      - name: Restore kernel source
+        uses: actions/cache/restore@v4
+        with:
+          path: build-output/kernel-source
+          key: ${{ needs.verify.outputs.kernel-key }}
 
       - name: Restore build cache
         id: cache-restore
