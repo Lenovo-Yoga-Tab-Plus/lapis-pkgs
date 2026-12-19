@@ -21,7 +21,7 @@ import os
 import signal
 import time
 
-from gi.repository import Gio, GLib
+from gi.repository import Gio, GLib, GLibUnix
 
 DISPLAY = "org.gnome.Mutter.DisplayConfig"
 OFFSET_PATH = os.path.join(GLib.get_user_state_dir(), "lapis", "autobright-offset")
@@ -135,6 +135,31 @@ def clamp(value):
     return min(1.0, max(0.0, value))
 
 
+def display_session():
+    # A systemd user service has no login session of its own. Resolve the
+    # graphical session, then subscribe on its canonical object path.
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    login = "org.freedesktop.login1"
+    reply = bus.call_sync(login, "/org/freedesktop/login1/user/self",
+                          "org.freedesktop.DBus.Properties", "Get",
+                          GLib.Variant("(ss)", (login + ".User", "Display")),
+                          GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 3000, None)
+    session_id, path = reply.unpack()[0]
+    if not session_id:
+        raise RuntimeError("The graphical login session is not ready")
+    return Gio.DBusProxy.new_sync(bus, Gio.DBusProxyFlags.NONE, None,
+                                  login, path, login + ".Session", None)
+
+
+def panel_level(fallback, minimum, maximum):
+    try:
+        with open("/sys/class/backlight/ktz8866-backlight/actual_brightness") as f:
+            value = int(f.read())
+    except (OSError, ValueError):
+        return fallback
+    return value if minimum <= value <= maximum else fallback
+
+
 class AutoBright:
     def __init__(self):
         self.settings = Gio.Settings.new("org.gnome.settings-daemon.plugins.power")
@@ -145,6 +170,8 @@ class AutoBright:
             Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, None,
             SENSOR, SENSOR_PATH, SENSOR, None)
         self._light_claimed = False
+        self.session = display_session()
+        self.session.connect("g-properties-changed", self.session_changed)
         self.offset = self.load_offset()
         self.reset_tracking()
         self.proxy.connect("notify::g-name-owner", self.sensor_changed)
@@ -159,6 +186,10 @@ class AutoBright:
     def pause(self, *_args):
         self.release_light()
         self.reset_tracking()
+
+    def session_changed(self, _session, changed, invalidated):
+        if "Active" in changed.unpack() or "Active" in invalidated:
+            self.pause()
 
     def sensor_changed(self, *_args):
         self._light_claimed = False
@@ -248,7 +279,9 @@ class AutoBright:
     def step(self):
         backlight = self.display.get_cached_property("Backlight")
         power = self.display.get_cached_property("PowerSaveMode")
-        if (self.settings.get_boolean("ambient-enabled") or backlight is None
+        active = self.session.get_cached_property("Active")
+        if (active is None or not active.unpack() or self.settings.get_boolean("ambient-enabled")
+                or backlight is None
                 or power is None or power.unpack() != 0 or not self.proxy.get_name_owner()):
             self.pause()
             return BLANK_TICK_MS
@@ -270,7 +303,10 @@ class AutoBright:
         changed = self.update_anchor(lux, now)
         actual, maximum = panel["value"], panel["max"]
         if self.last_written is None:
-            self.current = self.target = actual / maximum
+            # Mutter can cache a denied write across a greeter or VT handoff.
+            # Start at the panel's real level without learning a slider offset.
+            level = panel_level(actual, panel["min"], maximum)
+            self.current = self.target = level / maximum
             self.last_written = actual
         elif abs(actual - self.last_written) > 1:
             self.current = self.target = actual / maximum
@@ -318,9 +354,9 @@ def main():
         return GLib.SOURCE_CONTINUE
 
     GLib.timeout_add(TICK_MS, tick)
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_reset)
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, stop)
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, stop)
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_reset)
     try:
         loop.run()
     finally:

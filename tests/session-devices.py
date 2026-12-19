@@ -23,6 +23,8 @@ for initial in range(3):
     assert folio.mode == initial
 
 a = AutoBright.__new__(AutoBright)
+a.session = Mock()
+a.session.get_cached_property.return_value = GLib.Variant("b", True)
 a.settings = Mock()
 a.settings.get_boolean.return_value = False
 a.display = Mock()
@@ -39,6 +41,7 @@ panel = {"connector": GLib.Variant("s", "DSI-1"), "active": GLib.Variant("b", Tr
 props = {"Backlight": GLib.Variant("(uaa{sv})", (2, [panel])),
          "PowerSaveMode": GLib.Variant("i", 0)}
 a.display.get_cached_property.side_effect = props.get
+AutoBright.step.__globals__["panel_level"] = lambda *_: 644
 a.last_tick -= 0.5
 a.step()
 method, args, *_ = a.display.call_sync.call_args.args
@@ -70,3 +73,15 @@ for tick in range(49, 65):
 assert accepted and tick >= 61 and 50 < a.anchor <= 55
 assert not a.update_anchor(5000, a.last_tick + 0.5)
 assert not a.update_anchor(55, a.last_tick + 1)
+
+# A greeter may have changed the panel while Mutter retained the old value.
+a.pause()
+props["PowerSaveMode"] = GLib.Variant("i", 0)
+a.session.get_cached_property.return_value = GLib.Variant("b", False)
+a.step()
+assert not a._light_claimed and a.display.call_sync.call_count == 1
+a.session.get_cached_property.return_value = GLib.Variant("b", True)
+AutoBright.step.__globals__["panel_level"] = lambda *_: 198
+a.step()
+assert 198 <= a.display.call_sync.call_args.args[1].unpack()[2] < 205
+assert a.offset == 0
