@@ -1,4 +1,4 @@
-%global lapis_rel 39
+%global lapis_rel 40
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -18,7 +18,7 @@ Requires:       kernel-lapis-modules = %{version}-%{release}
 Requires:       coreutils
 Requires(pre):  lapis-grub-config >= 1.0-14
 Requires:       lapis-grub-config >= 1.0-14
-Requires:       lapis-dracut >= 1.0-10
+Requires:       lapis-dracut >= 1.0-12
 Requires:       dracut
 Requires:       kmod
 Requires:       lenovo-lapis-firmware
@@ -102,6 +102,9 @@ patch -Np1 -i %{lapis_sourcedir}/0022-ath12k-power-up-errors.patch
 patch -Np1 -i %{lapis_sourcedir}/0023-lapis-battery-current-limit.patch
 patch -Np1 -i %{lapis_sourcedir}/0024-lapis-ufs-reference-supplies.patch
 patch -Np1 -i %{lapis_sourcedir}/0025-lapis-splash-pen-rtc.patch
+patch -Np1 -i %{lapis_sourcedir}/0026-lapis-early-mapping.patch
+patch -Np1 -i %{lapis_sourcedir}/0027-lapis-apm-calibration.patch
+patch -Np1 -i %{lapis_sourcedir}/0028-lapis-soundwire-tx.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO

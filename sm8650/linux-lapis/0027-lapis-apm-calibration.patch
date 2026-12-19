@@ -1,0 +1,24 @@
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -1312,18 +1312,13 @@
+ 		if (hdr->token & APM_MMAP_TOKEN_MAP_TYPE_CALIBRATION) {
+ 			apm->caihong_calibration_mem_map_handle =
+ 				rsp->mem_map_handle;
+-			info = NULL;
+-		} else {
+-			info = idr_find(&apm->graph_info_idr, graph_id);
+-		}
+-		if (info) {
++		} else if ((info = idr_find(&apm->graph_info_idr, graph_id))) {
+ 			if (is_pos_buf)
+ 				info->pos_buf_mem_map_handle = rsp->mem_map_handle;
+ 			else
+ 				info->mem_map_handle = rsp->mem_map_handle;
+ 		} else {
+-			dev_err(dev, "Error (%d) Processing 0x%08x cmd\n", result->status,
+-				result->opcode);
++			dev_err(dev, "No graph %#x for shared memory map\n", graph_id);
+ 		}
+ 
+ 		wake_up(&apm->wait);

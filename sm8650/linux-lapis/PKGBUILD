@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=38
+pkgrel=39
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -44,6 +44,9 @@ source=(
   '0023-lapis-battery-current-limit.patch'
   '0024-lapis-ufs-reference-supplies.patch'
   '0025-lapis-splash-pen-rtc.patch'
+  '0026-lapis-early-mapping.patch'
+  '0027-lapis-apm-calibration.patch'
+  '0028-lapis-soundwire-tx.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -72,6 +75,9 @@ sha256sums=(
   '28dbadb5de1c8a628e0147501272a4a6dddeace21856c1e39ed7e8c152adb630'
   'fc5b9115c60bf8be1380adcffa421e692213d6fbbd8467199708545d5be20340'
   'e410c5f7ad960e5679255520ac15e61119d845642ed6eb2a6692869d34a873e7'
+  '32d2e2afab0d93dcef04cc1e8faf33cc2e9ebd5acd515428696e4eda28021001'
+  'e6ed805e04d304555928e3da5b66911c45b655e6a61f6968f2c5922eec158872'
+  '0719278e9d1de1c2ebe1f03679decf7abcd7d5d3ca9d4008eb88bf77c05fd4b9'
 )
 
 prepare() {
@@ -101,6 +107,9 @@ prepare() {
   patch -Np1 -i "$srcdir/0023-lapis-battery-current-limit.patch"
   patch -Np1 -i "$srcdir/0024-lapis-ufs-reference-supplies.patch"
   patch -Np1 -i "$srcdir/0025-lapis-splash-pen-rtc.patch"
+  patch -Np1 -i "$srcdir/0026-lapis-early-mapping.patch"
+  patch -Np1 -i "$srcdir/0027-lapis-apm-calibration.patch"
+  patch -Np1 -i "$srcdir/0028-lapis-soundwire-tx.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
@@ -174,7 +183,7 @@ build() {
 
 package_linux-lapis() {
   pkgdesc='The Linux kernel and modules for the Lenovo Yoga Tab Plus'
-  depends=('coreutils' 'lapis-dracut>=1.0-9' 'lapis-grub-config>=1.0-13' 'dracut' 'kmod' 'lenovo-lapis-firmware')
+  depends=('coreutils' 'lapis-dracut>=1.0-10' 'lapis-grub-config>=1.0-13' 'dracut' 'kmod' 'lenovo-lapis-firmware')
   provides=('linux')
 
   cd "$srcdir/linux-${_tag}"
