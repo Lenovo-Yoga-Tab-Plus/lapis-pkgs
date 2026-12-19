@@ -1,226 +1,113 @@
 #!/usr/bin/env python3
-"""Keep the TB520FU clock across reboot.
+"""Preserve the relation between the always-on PMIC counter and UTC.
 
-The PMIC counter starts at 1970 and Linux cannot set it without an offset.
-Android stores that offset in the RTCInfo EFI variable. This writes the same
-variable, and also a stamp, so the next boot is not stuck in 1971 before NTP.
+Silicium emulates EFI variables. Let the kernel own RTCInfo, and persist an
+NTP-verified counter sample on disk for boots that lose the EFI offset.
 """
 
 import os
-import struct
+from pathlib import Path
 import subprocess
 import sys
 import time
 
-GUID = "882f8c2b-9646-435f-8de5-f208ff80c1bd"
-EFIVAR = f"/sys/firmware/efi/efivars/RTCInfo-{GUID}"
-GPS_EPOCH = 315964800
-STAMP = "/var/lib/lapis/clock-stamp"
-BOOT_OFFSET_FILE = "/run/lapis/rtcinfo-boot-offset"
-TIMESYNC = "/var/lib/systemd/timesync/clock"
-# 2024-01-01 UTC. Anything older is the unset PMIC counter or an empty stamp.
-PLAUSIBLE = 1704067200
-ATTRS = 0x7  # non-volatile, boot-service, runtime
+RTC = Path("/sys/class/rtc/rtc0")
+STAMP = Path("/var/lib/lapis/clock-stamp")
+SAMPLE = STAMP.with_name("pmic-sample")
+TIMESYNC = Path("/var/lib/systemd/timesync/clock")
+PLAUSIBLE = 1704067200  # 2024-01-01 UTC
 
 
-def system_epoch():
-    return int(time.time())
-
-
-def rtc_epoch():
+def read_number(path):
     try:
-        with open("/sys/class/rtc/rtc0/since_epoch") as handle:
-            return int(handle.read().strip())
+        return int(path.read_text().strip())
     except (OSError, ValueError):
         return None
 
 
 def stamp_epoch(path):
     try:
-        stamp = int(os.stat(path).st_mtime)
-    except OSError:
-        return None
-    if stamp < PLAUSIBLE:
-        return None
-    return stamp
-
-
-def set_system(epoch):
-    subprocess.run(["date", "-u", "-s", f"@{epoch}"], check=True)
-
-
-def restore():
-    # Record the boot-time RTCInfo offset before any save() modifies the EFI var.
-    driver_unix_offset()
-    now = system_epoch()
-    rtc = rtc_epoch()
-    if rtc is not None and rtc >= PLAUSIBLE and rtc > now + 2:
-        subprocess.run(["hwclock", "--hctosys", "--utc"], check=True)
-        print(f"restored system clock from the PMIC RTC ({rtc})")
-        return
-
-    if now >= PLAUSIBLE:
-        return
-
-    best = None
-    for path in (STAMP, TIMESYNC):
-        stamp = stamp_epoch(path)
-        if stamp is not None and (best is None or stamp > best):
-            best = stamp
-    if best is None:
-        print("no saved clock, leaving the system time")
-        return
-    set_system(best)
-    print(f"restored system clock from stamp ({best})")
-
-
-def rtcinfo_unix_offset():
-    """Offset already stored in RTCInfo, or 0 when the variable is absent.
-
-    since_epoch includes this offset after the PMIC driver applies it, so the
-    raw counter is since_epoch minus the stored offset.
-    """
-    try:
-        with open(EFIVAR, "rb") as handle:
-            stored = handle.read()
+        return int(path.stat().st_mtime)
     except OSError:
         return 0
-    if len(stored) < 8:
-        return 0
-    offset_gps = struct.unpack_from("<I", stored, 4)[0]
-    return (offset_gps + GPS_EPOCH) & 0xFFFFFFFF
-
-
-def save_driver_offset(offset):
-    os.makedirs(os.path.dirname(BOOT_OFFSET_FILE), exist_ok=True)
-    tmp = f"{BOOT_OFFSET_FILE}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(f"{offset & 0xFFFFFFFF}\n")
-    os.replace(tmp, BOOT_OFFSET_FILE)
-
-
-def driver_unix_offset():
-    """Offset currently applied by the running PMIC RTC driver.
-
-    Captured once from RTCInfo at boot and updated only when hwclock --systohc
-    succeeds. Avoids double-subtracting a newly written RTCInfo value when the
-    driver rejects --systohc on first boot.
-    """
-    try:
-        with open(BOOT_OFFSET_FILE, encoding="utf-8") as handle:
-            return int(handle.read().strip()) & 0xFFFFFFFF
-    except (OSError, ValueError):
-        pass
-    offset = rtcinfo_unix_offset()
-    try:
-        save_driver_offset(offset)
-    except OSError:
-        pass
-    return offset
 
 
 def ntp_synchronized():
     try:
-        out = subprocess.check_output(
+        return subprocess.check_output(
             ["timedatectl", "show", "-p", "NTPSynchronized", "--value"],
-            text=True,
-        )
-    except (OSError, subprocess.CalledProcessError):
+            text=True, timeout=5).strip() == "yes"
+    except (OSError, subprocess.SubprocessError):
         return False
-    return out.strip() == "yes"
 
 
-def write_rtcinfo(now, since_epoch):
-    raw = (since_epoch - driver_unix_offset()) & 0xFFFFFFFF
-    offset = (now - raw) & 0xFFFFFFFF
-    offset_gps = (offset - GPS_EPOCH) & 0xFFFFFFFF
-    blob = struct.pack("<I", ATTRS) + struct.pack("<I", offset_gps) + bytes(8)
-    if os.path.exists(EFIVAR):
-        subprocess.run(["chattr", "-i", EFIVAR], check=False)
-    flags = os.O_WRONLY | os.O_CREAT
-    if os.path.exists(EFIVAR):
-        flags |= os.O_TRUNC
-    fd = os.open(EFIVAR, flags, 0o644)
+def counter_epoch(raw):
+    if raw is None:
+        return None
     try:
-        written = os.write(fd, blob)
-    finally:
-        os.close(fd)
-    if written != len(blob):
-        raise OSError(f"short EFI write ({written})")
-    with open(EFIVAR, "rb") as handle:
-        stored = handle.read()
-    # efivarfs returns the attribute word followed by the 12-byte record.
-    if stored[-12:] != blob[4:]:
-        raise OSError("RTCInfo readback does not match")
-    print(f"stored PMIC offset {offset} in RTCInfo")
-    return offset
+        epoch, previous = map(int, SAMPLE.read_text().split())
+    except (OSError, ValueError):
+        return None
+    # Never extrapolate across a reset, corrupt sample or implausible jump.
+    if not 0 <= previous <= raw < 2**32 or raw - previous > 366 * 86400:
+        return None
+    estimate = epoch + raw - previous
+    return estimate if PLAUSIBLE <= epoch <= estimate < 2**32 else None
+
+
+def set_rtc():
+    subprocess.run(["hwclock", "--systohc", "--utc", "--noadjfile"], check=True)
+
+
+def restore():
+    now = int(time.time())
+    rtc = read_number(RTC / "since_epoch")
+    if rtc is not None and rtc >= PLAUSIBLE:
+        if rtc > now + 2:
+            subprocess.run(["hwclock", "--hctosys", "--utc", "--noadjfile"], check=True)
+        return
+
+    estimate = counter_epoch(read_number(RTC / "raw_seconds"))
+    floor = max(stamp_epoch(STAMP), stamp_epoch(TIMESYNC))
+    if estimate is not None and estimate >= floor - 2 and estimate >= now - 2:
+        if estimate > now + 2:
+            time.clock_settime(time.CLOCK_REALTIME, estimate)
+        set_rtc()
+    elif now < PLAUSIBLE <= floor:
+        time.clock_settime(time.CLOCK_REALTIME, floor)
 
 
 def save():
-    now = system_epoch()
-    if now < PLAUSIBLE:
-        print("clock is not set, leaving the saved stamp alone")
-        return
-    os.makedirs(os.path.dirname(STAMP), exist_ok=True)
-    with open(STAMP, "a"):
-        os.utime(STAMP, None)
     if not ntp_synchronized():
-        print("clock is not NTP-synchronized, leaving RTCInfo alone")
         return
-    since_epoch = rtc_epoch()
-    new_offset = None
-    if since_epoch is not None:
-        current_offset = driver_unix_offset()
-        raw_hw = (since_epoch - current_offset) & 0xFFFFFFFF
-        new_offset = (now - raw_hw) & 0xFFFFFFFF
-        try:
-            new_offset = write_rtcinfo(now, since_epoch)
-        except OSError as exc:
-            print(f"could not store RTCInfo: {exc}")
-    # The running driver accepts this only after it was booted with the
-    # UEFI offset property. The variable above is what the next boot reads.
-    res = subprocess.run(["hwclock", "--systohc", "--utc"], check=False)
-    if res.returncode == 0 and new_offset is not None:
-        try:
-            save_driver_offset(new_offset)
-        except OSError as exc:
-            print(f"could not update runtime RTC offset: {exc}")
+    raw = read_number(RTC / "raw_seconds")
+    now = int(time.time())
+    if now < PLAUSIBLE:
+        return
+    STAMP.parent.mkdir(parents=True, exist_ok=True)
+    STAMP.touch()
+    if raw is not None:
+        tmp = SAMPLE.with_suffix(".tmp")
+        with tmp.open("w") as f:
+            f.write(f"{now} {raw}\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, SAMPLE)
+    rtc = read_number(RTC / "since_epoch")
+    if rtc is None or abs(now - rtc) > 2:
+        set_rtc()
 
 
 def status():
-    now = system_epoch()
-    rtc = rtc_epoch()
-    efi_offset = rtcinfo_unix_offset()
-    stamp = stamp_epoch(STAMP)
-    boot_offset = None
-    try:
-        with open(BOOT_OFFSET_FILE, encoding="utf-8") as handle:
-            boot_offset = int(handle.read().strip()) & 0xFFFFFFFF
-    except (OSError, ValueError):
-        pass
-    print(f"system_epoch={now} ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(now))})")
-    if rtc is not None:
-        print(f"rtc_epoch={rtc} ({time.strftime('%Y-%m-%d %H:%M:%S UTC', time.gmtime(rtc))})")
-    else:
-        print("rtc_epoch=unavailable")
-    print(f"efi_rtcinfo_offset={efi_offset}")
-    print(f"boot_driver_offset={boot_offset if boot_offset is not None else 'unset'}")
-    print(f"stamp_epoch={stamp if stamp is not None else 'none'}")
+    print(f"system_epoch={int(time.time())}")
+    print(f"rtc_epoch={read_number(RTC / 'since_epoch')}")
+    print(f"counter_epoch={counter_epoch(read_number(RTC / 'raw_seconds'))}")
+    print(f"stamp_epoch={stamp_epoch(STAMP)}")
     print(f"ntp_synchronized={'yes' if ntp_synchronized() else 'no'}")
 
 
-def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("restore", "save", "status"):
-        print("usage: lapis-clock restore|save|status", file=sys.stderr)
-        return 2
-    if sys.argv[1] == "restore":
-        restore()
-    elif sys.argv[1] == "save":
-        save()
-    else:
-        status()
-    return 0
-
-
 if __name__ == "__main__":
-    sys.exit(main())
+    actions = {"save": save, "restore": restore, "status": status}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        sys.exit("usage: lapis-clock restore|save|status")
+    actions[sys.argv[1]]()

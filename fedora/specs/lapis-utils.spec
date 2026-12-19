@@ -88,6 +88,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-clock-restore.service \
     %{buildroot}/usr/lib/systemd/system/lapis-clock-restore.service
 install -Dm644 %{lapis_sourcedir}/lapis-clock-save.service \
     %{buildroot}/usr/lib/systemd/system/lapis-clock-save.service
+install -Dm644 %{lapis_sourcedir}/lapis-clock-save.timer \
+    %{buildroot}/usr/lib/systemd/system/lapis-clock-save.timer
 install -Dm644 %{lapis_sourcedir}/mark-boot-successful.service \
     %{buildroot}/usr/lib/systemd/system/mark-boot-successful.service
 install -Dm644 %{lapis_sourcedir}/org.lapis.flashlight.policy \
@@ -211,7 +213,7 @@ mkdir -p \
     %{buildroot}/usr/lib/systemd/system/local-fs.target.wants \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants \
     %{buildroot}/usr/lib/systemd/system/sysinit.target.wants \
-    %{buildroot}/usr/lib/systemd/system/time-sync.target.wants \
+    %{buildroot}/usr/lib/systemd/system/timers.target.wants \
     %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants
 ln -s ../mnt-persist.mount \
     %{buildroot}/usr/lib/systemd/system/local-fs.target.wants/mnt-persist.mount
@@ -223,8 +225,8 @@ ln -s ../mark-boot-successful.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service
 ln -s ../lapis-clock-restore.service \
     %{buildroot}/usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service
-ln -s ../lapis-clock-save.service \
-    %{buildroot}/usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service
+ln -s ../lapis-clock-save.timer \
+    %{buildroot}/usr/lib/systemd/system/timers.target.wants/lapis-clock-save.timer
 ln -s ../lapis-pen-button.service \
     %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service
 ln -s ../lapis-dolby.service \
@@ -317,6 +319,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-autobright.service
 /usr/lib/systemd/system/lapis-clock-restore.service
 /usr/lib/systemd/system/lapis-clock-save.service
+/usr/lib/systemd/system/lapis-clock-save.timer
 /usr/lib/systemd/system/mark-boot-successful.service
 /usr/lib/systemd/system/lapis-pen-button.service
 /usr/lib/udev/rules.d/99-lapis-pen-touch.rules
@@ -347,7 +350,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/system/multi-user.target.wants/lapis-charge.service
 /usr/lib/systemd/system/multi-user.target.wants/mark-boot-successful.service
 /usr/lib/systemd/system/sysinit.target.wants/lapis-clock-restore.service
-/usr/lib/systemd/system/time-sync.target.wants/lapis-clock-save.service
+/usr/lib/systemd/system/timers.target.wants/lapis-clock-save.timer
 /usr/lib/systemd/system/multi-user.target.wants/lapis-pen-button.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-dolby.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-qdcm.service

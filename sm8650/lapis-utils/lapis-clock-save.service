@@ -1,14 +1,7 @@
 [Unit]
-Description=Save the clock into the PMIC offset and a boot stamp
-After=time-sync.target
-Conflicts=shutdown.target
-Before=shutdown.target
+Description=Record a synchronized PMIC clock sample
+After=lapis-clock-restore.service
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
 ExecStart=/usr/bin/lapis-clock save
-ExecStop=/usr/bin/lapis-clock save
-
-[Install]
-WantedBy=time-sync.target
