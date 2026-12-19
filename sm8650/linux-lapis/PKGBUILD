@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=37
+pkgrel=38
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -43,6 +43,7 @@ source=(
   '0022-ath12k-power-up-errors.patch'
   '0023-lapis-battery-current-limit.patch'
   '0024-lapis-ufs-reference-supplies.patch'
+  '0025-lapis-splash-pen-rtc.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -70,6 +71,7 @@ sha256sums=(
   '1dace00d6e47cc64eac0c0fa5d3c88a164523de9c62119500a71e260a7b38ca8'
   '28dbadb5de1c8a628e0147501272a4a6dddeace21856c1e39ed7e8c152adb630'
   'fc5b9115c60bf8be1380adcffa421e692213d6fbbd8467199708545d5be20340'
+  'e410c5f7ad960e5679255520ac15e61119d845642ed6eb2a6692869d34a873e7'
 )
 
 prepare() {
@@ -98,6 +100,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0022-ath12k-power-up-errors.patch"
   patch -Np1 -i "$srcdir/0023-lapis-battery-current-limit.patch"
   patch -Np1 -i "$srcdir/0024-lapis-ufs-reference-supplies.patch"
+  patch -Np1 -i "$srcdir/0025-lapis-splash-pen-rtc.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"

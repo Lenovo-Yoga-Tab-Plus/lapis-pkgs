@@ -1,4 +1,4 @@
-%global lapis_rel 38
+%global lapis_rel 39
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -101,6 +101,7 @@ patch -Np1 -i %{lapis_sourcedir}/0021-nt36532e-restore-edge-settings.patch
 patch -Np1 -i %{lapis_sourcedir}/0022-ath12k-power-up-errors.patch
 patch -Np1 -i %{lapis_sourcedir}/0023-lapis-battery-current-limit.patch
 patch -Np1 -i %{lapis_sourcedir}/0024-lapis-ufs-reference-supplies.patch
+patch -Np1 -i %{lapis_sourcedir}/0025-lapis-splash-pen-rtc.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
