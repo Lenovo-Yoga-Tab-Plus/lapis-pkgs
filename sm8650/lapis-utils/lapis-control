@@ -336,6 +336,18 @@ class GameSession:
         self.cookie = None
 
 
+def battery_capacity_text(info):
+    details = []
+    full, design = info.get("charge_full"), info.get("charge_full_design")
+    ratio = info.get("full_to_design_percent")
+    if full and design and ratio is not None:
+        details.append(f"{full / 1000:,.0f} of {design / 1000:,.0f} mAh ({ratio:.1f}%)")
+    soh = info.get("state_of_health")
+    if soh is not None:
+        details.append(f"Firmware health estimate {soh}%")
+    return " · ".join(details) or "Unavailable"
+
+
 class Control(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="Lapis Control Center",
@@ -394,7 +406,7 @@ class Control(Adw.ApplicationWindow):
             "Conservation · 75–80%", "Balanced · 80–85%", "Travel · 90–95%", "Full · 95–100%"]))
         power.add(self.limits)
         self.apply = self.button(self.limits, "Apply", self.charge)
-        self.health = Adw.ActionRow(title="Battery health")
+        self.health = Adw.ActionRow(title="Full charge and design capacity")
         power.add(self.health)
         session = self.group(gaming, "Game Mode",
             "Applies to all games. Minimize this window to keep playing. Closing it ends the session.")
@@ -779,8 +791,7 @@ class Control(Adw.ApplicationWindow):
                 wstr = f" · {abs(watts):.1f} W" if isinstance(watts, (int, float)) and abs(watts) >= 0.1 else ""
                 self.battery.set_title(f'{info["capacity"]}% · {info["status"]}{wstr}')
                 self.battery.set_subtitle(f'{info["temp_c"]} °C · {info["cycle_count"]} cycles · Limits {low}–{high}%')
-                health = info.get("full_to_design_percent")
-                self.health.set_subtitle(f"{health}% of design capacity" if health else "Unavailable")
+                self.health.set_subtitle(battery_capacity_text(info))
                 ranges = [(75, 80), (80, 85), (90, 95), (95, 100)]
                 if (low, high) in ranges:
                     self.limits.set_selected(ranges.index((low, high)))

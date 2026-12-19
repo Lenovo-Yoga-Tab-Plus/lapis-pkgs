@@ -5,7 +5,14 @@ import runpy
 from unittest.mock import Mock
 
 path = Path(__file__).resolve().parents[1] / "sm8650/lapis-utils/lapis-control"
-Control = runpy.run_path(str(path), run_name="brightness_test")["Control"]
+app = runpy.run_path(str(path), run_name="brightness_test")
+Control = app["Control"]
+describe = app["battery_capacity_text"]
+assert describe({}) == "Unavailable"
+assert describe({"state_of_health": 100}) == "Firmware health estimate 100%"
+sample = describe(dict(charge_full=8254000, charge_full_design=10200000,
+                       state_of_health=100, full_to_design_percent=80.92))
+assert "80.9%" in sample and "100%" in sample and "8,254" in sample
 
 
 class Window:
