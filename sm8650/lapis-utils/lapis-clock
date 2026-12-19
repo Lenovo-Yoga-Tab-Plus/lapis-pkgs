@@ -12,6 +12,8 @@ import sys
 import time
 
 RTC = Path("/sys/class/rtc/rtc0")
+RTCINFO = Path("/sys/firmware/efi/efivars/RTCInfo-882f8c2b-9646-435f-8de5-f208ff80c1bd")
+GPS_EPOCH = 315964800
 STAMP = Path("/var/lib/lapis/clock-stamp")
 SAMPLE = STAMP.with_name("pmic-sample")
 TIMESYNC = Path("/var/lib/systemd/timesync/clock")
@@ -77,11 +79,30 @@ def restore():
         time.clock_settime(time.CLOCK_REALTIME, floor)
 
 
+def sample_counter(now):
+    raw = read_number(RTC / "raw_seconds")
+    if raw is not None:
+        return raw
+    # When upgrading from an earlier kernel, its RTC read already includes
+    # the RTCInfo offset. Only seed the first sample from a synchronized RTC.
+    epoch = read_number(RTC / "since_epoch")
+    if SAMPLE.exists() or epoch is None or abs(epoch - now) > 2:
+        return None
+    try:
+        info = RTCINFO.read_bytes()
+    except OSError:
+        return None
+    if len(info) != 16:
+        return None
+    offset = int.from_bytes(info[4:8], "little") + GPS_EPOCH
+    return epoch - offset if 0 < offset <= epoch else None
+
+
 def save():
     if not ntp_synchronized():
         return
-    raw = read_number(RTC / "raw_seconds")
     now = int(time.time())
+    raw = sample_counter(now)
     if now < PLAUSIBLE:
         return
     STAMP.parent.mkdir(parents=True, exist_ok=True)

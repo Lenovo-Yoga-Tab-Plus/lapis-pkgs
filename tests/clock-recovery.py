@@ -28,3 +28,11 @@ with TemporaryDirectory() as tmp:
     g["set_rtc"].assert_called_once()
     g["SAMPLE"].write_text("bad data")
     assert clock["counter_epoch"](550) is None
+
+    g["SAMPLE"].unlink()
+    raw.unlink()
+    g["RTCINFO"] = root / "RTCInfo"
+    g["RTCINFO"].write_bytes(bytes(4) + (epoch - 500 - g["GPS_EPOCH"]).to_bytes(4, "little") + bytes(8))
+    (root / "since_epoch").write_text(str(epoch))
+    assert clock["sample_counter"](epoch) == 500
+    assert clock["sample_counter"](epoch + 30) is None
