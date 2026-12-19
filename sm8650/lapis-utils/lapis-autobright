@@ -9,8 +9,8 @@ lux into nits. The vendor display config then turns nits into the 0..1
 backlight fraction with its linear screenBrightnessMap. A real light change
 holds for 1 second. The dark-room sensor also swings between about 5 and 50
 lux for a few seconds, and a 2 second hold on that swing turned the panel on
-by itself, so a move inside that swing has to hold for 6 seconds. The move
-is the vendor ramp (0.04 per second, never longer than 3 seconds).
+by itself, so a move inside that swing has to hold for 6 seconds. Ramps are
+limited to 4–6 percentage points per second.
 
 Optional GNOME controller. Enable the user unit and turn off GNOME's
 automatic brightness to use this curve. Re-enabling it releases the sensor.
@@ -53,13 +53,11 @@ PANEL = [
 ]
 
 DEBOUNCE_S = 1.0
-# Dark-room noise stays inside about 45 lux and does not hold. A larger
-# move, either way, follows DEBOUNCE_S.
-SWING_LUX = 45.0
+# Hold low-light changes longer, including full swings from 0 to 50 lux.
 SWING_HOLD_S = 6.0
 SLOW_PER_S = 0.04
 FAST_PER_S = 0.06
-RAMP_MAX_S = 3.0
+RAMP_TARGET_S = 3.0
 TICK_MS = 50
 IDLE_TICK_MS = 500
 BLANK_TICK_MS = 2000
@@ -227,14 +225,19 @@ class AutoBright:
             return True
         hi = self.anchor * 1.25 + 8.0
         lo = self.anchor * 0.75 - 8.0
-        if lo <= self.filtered <= hi:
+        # Require continuous agreement between the sample and the filter.
+        # A shaded sensor or a brief flash must not start the next hold.
+        direction = 1 if min(lux, self.filtered) > hi else (
+            -1 if max(lux, self.filtered) < lo else 0)
+        if not direction:
             self.pending_since = None
             return False
-        if self.pending_since is None:
+        swing = max(self.filtered, self.anchor) <= 80.0
+        candidate = (direction, swing)
+        if self.pending_since is None or self.pending != candidate:
+            self.pending = candidate
             self.pending_since = now
             return False
-        span = abs(self.filtered - self.anchor)
-        swing = span <= SWING_LUX and max(self.filtered, self.anchor) <= 80.0
         wait = SWING_HOLD_S if swing else DEBOUNCE_S
         if now - self.pending_since < wait:
             return False
@@ -276,7 +279,7 @@ class AutoBright:
             self.save_offset()
         if changed:
             self.target = clamp(self.curve_fraction(self.anchor) + self.offset)
-            self.rate = max(SLOW_PER_S, abs(self.target - self.current) / RAMP_MAX_S)
+            self.rate = min(FAST_PER_S, max(SLOW_PER_S, abs(self.target - self.current) / RAMP_TARGET_S))
         dt = min(1.0, max(0.0, now - self.last_tick))
         self.last_tick = now
         distance = self.target - self.current
