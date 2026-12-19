@@ -436,8 +436,20 @@ class Control(Adw.ApplicationWindow):
         self._dt2w_busy = False
         self.dt2w.connect("notify::active", self.set_dt2w)
         if "GNOME" in os.getenv("XDG_CURRENT_DESKTOP", ""):
+            source = Gio.SettingsSchemaSource.get_default()
+            power = source.lookup("org.gnome.settings-daemon.plugins.power", True) if source else None
+            if power and power.has_key("ambient-enabled"):
+                self.power = Gio.Settings.new_full(power, None, None)
+                self.brightness = Adw.ComboRow(
+                    title="Automatic brightness", sensitive=False,
+                    subtitle="Filtered waits for steady light before adjusting the panel",
+                    model=Gtk.StringList.new(["Off", "Filtered (Lapis)", "GNOME"]))
+                display.add(self.brightness)
+                self.button(self.brightness, "Apply", self.apply_brightness)
+                self.brightness_busy = False
+                self.power.connect("changed::ambient-enabled", self.read_brightness)
+                self.read_brightness()
             for schema, key, title in [
-                    ("org.gnome.settings-daemon.plugins.power", "ambient-enabled", "Automatic brightness"),
                     ("org.gnome.settings-daemon.peripherals.touchscreen", "orientation-lock", "Lock rotation"),
                     ("org.gnome.settings-daemon.plugins.color", "night-light-enabled", "Night Light")]:
                 source = Gio.SettingsSchemaSource.get_default()
@@ -502,6 +514,46 @@ class Control(Adw.ApplicationWindow):
             self.notify_error(error or "Applied")
             self.poll()
         run(["pkexec", "/usr/bin/" + helper, *args], done)
+
+    def read_brightness(self, *_):
+        if self.brightness_busy:
+            return
+        self.brightness_busy = True
+        self.brightness.set_sensitive(False)
+
+        def loaded(out, error):
+            self.brightness_busy = False
+            if error:
+                self.notify_error(error)
+                return
+            enabled = "UnitFileState=enabled" in out or "ActiveState=active" in out
+            native = self.power.get_boolean("ambient-enabled")
+            self.brightness.set_selected(2 if native else int(enabled))
+            self.brightness.set_sensitive(self.power.is_writable("ambient-enabled"))
+            if "ActiveState=failed" in out and not native and enabled:
+                self.notify_error("Filtered brightness failed to start. Apply again to retry.")
+
+        run(["systemctl", "--user", "show", "-p", "UnitFileState", "-p", "ActiveState",
+             "lapis-autobright.service"], loaded)
+
+    def apply_brightness(self, _button):
+        if self.brightness_busy:
+            return
+        mode = self.brightness.get_selected()
+        self.brightness_busy = True
+        self.brightness.set_sensitive(False)
+
+        def finished(_out, error):
+            # The filtered controller stays passive until GNOME releases the sensor.
+            if error:
+                self.notify_error(error)
+            elif not self.power.set_boolean("ambient-enabled", mode == 2):
+                self.notify_error("GNOME blocked the automatic brightness change.")
+            self.brightness_busy = False
+            self.read_brightness()
+
+        run(["systemctl", "--user", "enable" if mode == 1 else "disable", "--now",
+             "lapis-autobright.service"], finished)
 
     def set_cabc(self, button):
         self.modify(button, "lapis-charge", "cabc", CABC[self.cabc.get_selected()])
