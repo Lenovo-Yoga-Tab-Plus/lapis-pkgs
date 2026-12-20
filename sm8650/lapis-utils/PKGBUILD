@@ -1,6 +1,6 @@
 pkgname=lapis-utils
 pkgver=1.0
-pkgrel=94
+pkgrel=95
 pkgdesc='Slot, charge, camera, flashlight, pen settings, Dolby filter and settings, Lapis OSK, factory MAC, Android auto-brightness, QDCM gamma, and clock tools for the Lenovo Yoga Tab Plus'
 arch=('aarch64')
 license=('GPL-2.0-only')
@@ -209,6 +209,8 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js"
   install -Dm644 "$startdir/lapis-osk/lib/toolbar.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js"
+  install -Dm644 "$startdir/lapis-osk/lib/xwayland.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/xwayland.js"
   install -Dm644 "$startdir/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml"
   glib-compile-schemas \

@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        94%{?dist}
+Release:        95%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -144,6 +144,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/sizing.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js
 install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/toolbar.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/xwayland.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/xwayland.js
 install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
 glib-compile-schemas \
