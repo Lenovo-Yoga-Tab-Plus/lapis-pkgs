@@ -70,14 +70,15 @@
   color: #d2e5ff;
 }
 
-/* Give empty suggestion rows zero height. Only actual words need padding. */
+/* Keep the suggestion buttons within the toolbar height. */
 #keyboard.lapis-osk .word-suggestions { min-height: 0; padding: 0; spacing: 6px; }
 #keyboard.lapis-osk .word-suggestions StButton {
   background-color: transparent;
   color: #fafbff;
   border-radius: 10px;
-  padding: 6px 14px;
-  margin: 1px 0;
+  padding: 0 12px;
+  height: 38px;
+  margin: 0;
   box-shadow: none;
   border: none;
 }

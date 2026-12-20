@@ -47,6 +47,27 @@ export default class Test extends LapisOSK {
                             throw new Error('Missing space key marker');
                     }
                 }
+                const strip = kb._suggestions;
+                const toolbar = kb.get_children().find(c => c.style_class === 'lapis-toolbar');
+                if (!toolbar?.contains(strip))
+                    throw new Error('Suggestions outside the toolbar');
+                let selected = false;
+                kb.addSuggestion('example', () => { selected = true; });
+                const candidate = strip.get_last_child();
+                kb.setSuggestionsVisible(false);
+                if (candidate.visible)
+                    throw new Error('Hidden suggestion still visible');
+                kb.setSuggestionsVisible(true);
+                this._settings.set_boolean('enable-toolbar', false);
+                if (strip.get_parent() !== kb)
+                    throw new Error('Disabling toolbar lost the suggestion strip');
+                this._settings.set_boolean('enable-toolbar', true);
+                if (!toolbar.contains(strip) || !candidate.visible)
+                    throw new Error('Re-enabling toolbar lost suggestions');
+                candidate.emit('clicked', 1);
+                if (!selected)
+                    throw new Error('Suggestion callback lost');
+                kb.resetSuggestions();
                 console.log('LIFECYCLE completed');
             } catch (e) {
                 console.error('LIFECYCLE failed ' + e + ' ' + e.stack);

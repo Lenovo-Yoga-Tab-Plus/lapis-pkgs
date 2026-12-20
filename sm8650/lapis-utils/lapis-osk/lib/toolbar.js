@@ -87,10 +87,12 @@ export class LapisToolbar {
         this._langBtn.connect('clicked', () => this._cycleLanguage());
         this._actor.add_child(this._langBtn);
 
-        this._actor.add_child(new St.Widget({
-            style_class: 'lapis-toolbar-spacer',
+        this._center = new St.Bin({
             x_expand: true,
-        }));
+            clip_to_allocation: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._actor.add_child(this._center);
 
         const tools = new St.BoxLayout({style_class: 'lapis-toolbar-group'});
         this._actor.add_child(tools);
@@ -101,7 +103,6 @@ export class LapisToolbar {
         this._settingsBtn = makeIconButton('preferences-system-symbolic', 'Lapis OSK settings');
         this._settingsBtn.connect('clicked', () => this._openPrefs());
         tools.add_child(this._settingsBtn);
-        this._syncPrefs();
         this._sessionId = Main.sessionMode?.connect?.('updated', () => this._syncPrefs()) ?? 0;
 
         const hideBtn = makeIconButton('go-down-symbolic', 'Hide keyboard');
@@ -129,7 +130,9 @@ export class LapisToolbar {
         this._settingsChangedId = this._settings.connect('changed', () => this._syncAll());
     }
 
-    disable() {
+    disable(keyboardDestroyed = false) {
+        if (!keyboardDestroyed)
+            this._placeSuggestions(false);
         this._destroyed = true;
         if (this._settingsChangedId) {
             this._settings.disconnect(this._settingsChangedId);
@@ -173,29 +176,33 @@ export class LapisToolbar {
     }
 
     _syncAll() {
-        this._syncVisibility();
+        this._syncPrefs();
         this._syncLanguageLabel();
         this._syncOneHandedIcon();
         this.syncEmojiState();
     }
 
-    _syncVisibility() {
-        if (!this._actor)
-            return;
-        try {
-            this._actor.visible = this._settings.get_boolean('enable-toolbar');
-        } catch {
-            this._actor = null;
+    // Move the original GNOME strip so candidate callbacks and visibility
+    // remain owned by the input method. Restore it before removing our bar.
+    _placeSuggestions(inToolbar) {
+        const strip = this._keyboard._suggestions;
+        const parent = strip?.get_parent();
+        if (inToolbar && parent === this._keyboard) {
+            this._keyboard.remove_child(strip);
+            this._center.set_child(strip);
+        } else if (!inToolbar && parent === this._center) {
+            this._center.set_child(null);
+            this._keyboard.insert_child_at_index(strip, 0);
         }
-        this._syncPrefs();
     }
 
     _syncPrefs() {
         if (!this._settingsBtn)
             return;
         const locked = Main.sessionMode?.currentMode === 'unlock-dialog';
-        if (this._actor)
-            this._actor.visible = !locked && this._settings.get_boolean('enable-toolbar');
+        const visible = !locked && this._settings.get_boolean('enable-toolbar');
+        this._placeSuggestions(visible);
+        this._actor.visible = visible;
         this._settingsBtn.visible = !locked;
     }
 
@@ -316,7 +323,7 @@ export function installToolbar(extension) {
         const tb = new LapisToolbar(keyboard, extension);
         tb.enable();
         const destroyId = keyboard.connect('destroy', () => {
-            tb.disable();
+            tb.disable(true);
             entries.delete(keyboard);
         });
         entries.set(keyboard, {tb, destroyId});
