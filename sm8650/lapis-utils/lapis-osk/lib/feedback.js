@@ -87,6 +87,20 @@ export function installFeedback(extension, settings) {
         uploadNext();
     }
 
+    function unloadPack() {
+        uploadReady = false;
+        uploadQueued = false;
+        for (const tone of KEY_TONES) {
+            try {
+                Gio.Subprocess.new(
+                    ['/usr/bin/pactl', 'remove-sample', `${SAMPLE_PREFIX}${tone}`],
+                    Gio.SubprocessFlags.STDERR_SILENCE);
+            } catch {
+                // Best-effort cache cleanup.
+            }
+        }
+    }
+
     function rebuildPack(immediate = false) {
         if (debounceId) {
             GLib.source_remove(debounceId);
@@ -94,8 +108,10 @@ export function installFeedback(extension, settings) {
         }
         const style = settings.get_string('click-sound-style');
         const volume = settings.get_int('click-sound-volume');
-        if (volume <= 0)
+        if (volume <= 0) {
+            unloadPack();
             return;
+        }
         try {
             pack = writeSoundPack(style, volume);
             pruneOldSoundFiles(style, volume);
@@ -127,7 +143,7 @@ export function installFeedback(extension, settings) {
                     Gio.SubprocessFlags.STDERR_SILENCE);
                 proc.wait_check_async(null, (p, res) => {
                     try {
-                        if (!p.wait_check_finish(res)) {
+                        if (!p.wait_check_finish(res) && !destroyed) {
                             uploadReady = false;
                             uploadPack();
                         }

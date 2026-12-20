@@ -2,7 +2,7 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
-import {SOUND_LABELS, SOUND_STYLES, writeSoundPack} from './lib/sound.js';
+import {SOUND_LABELS, SOUND_STYLES, pruneOldSoundFiles, writeSoundPack} from './lib/sound.js';
 
 export default class LapisOskPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -11,10 +11,26 @@ export default class LapisOskPreferences extends ExtensionPreferences {
         window.default_width = 560;
         window.default_height = 600;
 
+        let previewBusy = false;
+        let previewQueued = false;
+        let previewUsed = false;
+        let closed = false;
+
         window.connect('close-request', () => {
+            closed = true;
             for (const id of signalIds)
                 settings.disconnect(id);
             signalIds.length = 0;
+            previewQueued = false;
+            if (previewUsed) {
+                try {
+                    Gio.Subprocess.new(
+                        ['/usr/bin/pactl', 'remove-sample', 'lapis-osk-preview'],
+                        Gio.SubprocessFlags.STDERR_SILENCE);
+                } catch {
+                    // Best-effort cleanup.
+                }
+            }
             return false;
         });
 
@@ -101,33 +117,61 @@ export default class LapisOskPreferences extends ExtensionPreferences {
             label: _('Test'),
             valign: Gtk.Align.CENTER,
         });
-        previewBtn.connect('clicked', () => {
+        const runPreview = () => {
+            if (previewBusy) {
+                previewQueued = true;
+                return;
+            }
             const vol = settings.get_int('click-sound-volume');
             if (vol <= 0)
                 return;
+            const style = settings.get_string('click-sound-style');
+            previewBusy = true;
+            previewQueued = false;
+            const finishPreview = () => {
+                previewBusy = false;
+                if (!closed && previewQueued)
+                    runPreview();
+            };
             try {
-                const pack = writeSoundPack(settings.get_string('click-sound-style'), vol);
+                const pack = writeSoundPack(style, vol);
+                pruneOldSoundFiles(style, vol);
                 const path = pack.default?.get_path();
-                if (path) {
-                    const upload = Gio.Subprocess.new(
-                        ['/usr/bin/pactl', 'upload-sample', path, 'lapis-osk-preview'],
-                        Gio.SubprocessFlags.STDERR_SILENCE);
-                    upload.wait_check_async(null, (proc, res) => {
-                        try {
-                            if (proc.wait_check_finish(res)) {
-                                Gio.Subprocess.new(
-                                    ['/usr/bin/pactl', 'play-sample', 'lapis-osk-preview'],
-                                    Gio.SubprocessFlags.STDERR_SILENCE);
-                            }
-                        } catch (e) {
-                            console.warn('Lapis OSK: preview sound failed', e);
-                        }
-                    });
+                if (!path) {
+                    finishPreview();
+                    return;
                 }
+                previewUsed = true;
+                const upload = Gio.Subprocess.new(
+                    ['/usr/bin/pactl', 'upload-sample', path, 'lapis-osk-preview'],
+                    Gio.SubprocessFlags.STDERR_SILENCE);
+                upload.wait_check_async(null, (proc, res) => {
+                    try {
+                        if (!closed && proc.wait_check_finish(res)) {
+                            const play = Gio.Subprocess.new(
+                                ['/usr/bin/pactl', 'play-sample', 'lapis-osk-preview'],
+                                Gio.SubprocessFlags.STDERR_SILENCE);
+                            play.wait_async(null, (pp, pr) => {
+                                try {
+                                    pp.wait_finish(pr);
+                                } catch {
+                                    // Ignore preview exit errors.
+                                }
+                                finishPreview();
+                            });
+                            return;
+                        }
+                    } catch (e) {
+                        console.warn('Lapis OSK: preview sound failed', e);
+                    }
+                    finishPreview();
+                });
             } catch (e) {
                 console.warn('Lapis OSK: preview sound failed', e);
+                finishPreview();
             }
-        });
+        };
+        previewBtn.connect('clicked', runPreview);
         previewRow.add_suffix(previewBtn);
         previewRow.activatable_widget = previewBtn;
         feedback.add(previewRow);

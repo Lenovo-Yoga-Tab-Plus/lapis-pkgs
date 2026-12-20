@@ -89,8 +89,7 @@ export default class LapisOskExtension extends Extension {
                 kb.remove_style_class_name(cls);
 
             for (const child of [...kb.get_children()]) {
-                if (child.style_class?.includes('lapis-toolbar') ||
-                    child.style_class?.includes('lapis-bottom-spacer'))
+                if (child.style_class?.includes('lapis-toolbar'))
                     child.destroy();
             }
             try {

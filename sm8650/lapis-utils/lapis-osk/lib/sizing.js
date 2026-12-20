@@ -267,8 +267,9 @@ export function installSizingPatches(injectionManager, settings) {
                 }
 
                 const isLandscape = monitor.width > monitor.height;
-                const portraitFrac = settings.get_double('height-portrait');
-                const landscapeFrac = settings.get_double('height-landscape');
+                const clampFrac = v => Math.min(0.55, Math.max(0.18, v));
+                const portraitFrac = clampFrac(settings.get_double('height-portrait'));
+                const landscapeFrac = clampFrac(settings.get_double('height-landscape'));
                 const panel = Main.layoutManager.panelBox?.height ?? 0;
                 const available = Math.max(160, monitor.height - panel - 8);
                 let frac = isLandscape ? landscapeFrac : portraitFrac;
@@ -487,6 +488,7 @@ export function installSizingPatches(injectionManager, settings) {
     // Wake does not always emit monitors-changed, and the lock screen
     // disables this extension, so the sibling is still there on unlock.
     let resumeId = 0;
+    let resumeIdleId = 0;
     try {
         resumeId = Gio.DBus.system.signal_subscribe(
             'org.freedesktop.login1',
@@ -498,7 +500,12 @@ export function installSizingPatches(injectionManager, settings) {
             (_conn, _sender, _path, _iface, _signal, params) => {
                 if (params.get_child_value(0).unpack())
                     return;
-                GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                if (resumeIdleId) {
+                    GLib.source_remove(resumeIdleId);
+                    resumeIdleId = 0;
+                }
+                resumeIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    resumeIdleId = 0;
                     try {
                         settleKeyboardBox(Main.keyboard?._keyboard);
                         Main.keyboard?._keyboard?._relayout?.();
@@ -530,6 +537,10 @@ export function installSizingPatches(injectionManager, settings) {
     return {
         destroy() {
             clearPinTimer();
+            if (resumeIdleId) {
+                GLib.source_remove(resumeIdleId);
+                resumeIdleId = 0;
+            }
             if (resumeId) {
                 Gio.DBus.system.signal_unsubscribe(resumeId);
                 resumeId = 0;

@@ -196,8 +196,9 @@ export function writeSoundPack(style, volumePercent) {
 
 export function pruneOldSoundFiles(keepStyle, keepVolume) {
     try {
+        const safeStyle = SOUND_STYLES.includes(keepStyle) ? keepStyle : 'soft';
         const cacheDir = getSoundCacheDir();
-        const prefix = `${CACHE_TAG}-${keepStyle}-${Math.max(0, Math.min(100, Math.round(keepVolume)))}-`;
+        const prefix = `${CACHE_TAG}-${safeStyle}-${Math.max(0, Math.min(100, Math.round(keepVolume)))}-`;
         const dir = Gio.File.new_for_path(cacheDir);
         const iter = dir.enumerate_children(
             'standard::name', Gio.FileQueryInfoFlags.NONE, null);

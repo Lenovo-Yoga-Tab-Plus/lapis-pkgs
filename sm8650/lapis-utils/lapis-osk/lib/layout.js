@@ -205,7 +205,23 @@ function sendKey(keyboard, keyval, modifiers) {
 
 export function installLayoutPatches(injectionManager) {
     let repeatId = 0;
+    let repeatBtn = null;
+    let repeatDestroyId = 0;
+
+    const clearRepeatDestroy = () => {
+        if (repeatBtn && repeatDestroyId) {
+            try {
+                repeatBtn.disconnect(repeatDestroyId);
+            } catch {
+                // Already destroyed.
+            }
+        }
+        repeatBtn = null;
+        repeatDestroyId = 0;
+    };
+
     const stopRepeat = () => {
+        clearRepeatDestroy();
         if (repeatId)
             GLib.source_remove(repeatId);
         repeatId = 0;
@@ -217,10 +233,13 @@ export function installLayoutPatches(injectionManager) {
     /* Stock sends the first tap on release. Repeat only after the key is held. */
     const armRepeat = (keyboard, keyval, button) => {
         stopRepeat();
+        repeatBtn = button;
+        repeatDestroyId = button.connect('destroy', stopRepeat);
         const mods = modifiersDown(keyboard);
         let count = 0;
         const tick = () => {
             if (++count > 300 || !button.is_mapped() || !button.keyButton.pressed) {
+                clearRepeatDestroy();
                 repeatId = 0;
                 return GLib.SOURCE_REMOVE;
             }
@@ -403,7 +422,7 @@ export function installLevelPatches() {
                     Main.inputMethod.disconnect(this._surroundingTextId);
                     this._surroundingTextId = 0;
                 }
-                if (userInput && !this._latched && this._currentPage === this._layers.shift)
+                if (userInput && !this._latched && this._currentPage === this._layers?.shift)
                     this._setActiveLevel('default');
                 return;
             }

@@ -61,9 +61,18 @@ export function installFieldFocus() {
             }
             return;
         }
-        const states = event.source.get_state_set();
+        let states, pid;
+        try {
+            states = event.source.get_state_set();
+            if (!states.contains(Atspi.StateType.EDITABLE)) {
+                if (field)
+                    pid = event.source.get_process_id();
+            }
+        } catch {
+            return;
+        }
         if (!states.contains(Atspi.StateType.EDITABLE)) {
-            if (field && event.source.get_process_id() === focusedX11().get_pid()) {
+            if (field && pid === focusedX11().get_pid()) {
                 field = null;
                 close();
             }
@@ -111,19 +120,21 @@ export function installFieldFocus() {
             const win = global.display.focus_window;
             const actor = global.stage.get_event_actor(event);
             const [x, y] = event.get_coords();
-            touch = !touch && win && actor && win.get_compositor_private()?.contains(actor)
-                ? {win, x, y, slot: event.get_event_sequence().get_slot()}
+            const slot = event.get_event_sequence()?.get_slot();
+            touch = !touch && win && actor && slot !== undefined &&
+                win.get_compositor_private()?.contains(actor)
+                ? {win, x, y, slot}
                 : null;
         } else if (touch && type === Clutter.EventType.TOUCH_CANCEL) {
             touch = null;
         } else if (touch && (type === Clutter.EventType.TOUCH_UPDATE ||
             type === Clutter.EventType.TOUCH_END)) {
             const [x, y] = event.get_coords();
-            if (event.get_event_sequence().get_slot() !== touch.slot ||
+            if (event.get_event_sequence()?.get_slot() !== touch.slot ||
                 Math.hypot(x - touch.x, y - touch.y) > 12) {
                 touch = null;
             } else if (type === Clutter.EventType.TOUCH_END) {
-                if (Main.keyboard._seat.get_touch_mode()) {
+                if (Main.keyboard._seat?.get_touch_mode()) {
                     tap = {...touch, x, y, time: GLib.get_monotonic_time()};
                     if (focusedX11())
                         match();
