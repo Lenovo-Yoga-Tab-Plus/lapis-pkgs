@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        99%{?dist}
+Release:        100%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -102,6 +102,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-pen-button.service \
     %{buildroot}/usr/lib/systemd/system/lapis-pen-button.service
 install -Dm644 %{lapis_sourcedir}/99-lapis-pen-touch.rules \
     %{buildroot}/usr/lib/udev/rules.d/99-lapis-pen-touch.rules
+install -Dm644 %{lapis_sourcedir}/70-lapis-haptics.rules \
+    %{buildroot}/usr/lib/udev/rules.d/70-lapis-haptics.rules
 install -Dm644 %{lapis_sourcedir}/torch-extension.js \
     %{buildroot}/usr/share/gnome-shell/extensions/torch@lapis/extension.js
 install -Dm644 %{lapis_sourcedir}/torch-metadata.json \
@@ -146,6 +148,12 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/toolbar.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js
 install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/fieldFocus.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/fieldFocus.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/feedback.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/feedback.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/haptic.py \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/haptic.py
+install -Dm644 %{lapis_sourcedir}/lapis-osk/click.wav \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/click.wav
 install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
 glib-compile-schemas \
@@ -276,6 +284,12 @@ systemctl enable mark-boot-successful.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-pen-button.service >/dev/null 2>&1 || :
 systemctl enable --now lapis-charge-thermal.service >/dev/null 2>&1 || :
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+udevadm control --reload >/dev/null 2>&1 || :
+for ev in /sys/class/input/event*; do
+    if [ "$(cat "$ev/device/name" 2>/dev/null)" = "qcom-hv-haptics" ]; then
+        udevadm trigger --action=change --settle "$ev" >/dev/null 2>&1 || :
+    fi
+done
 
 %postun
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
@@ -325,6 +339,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/system/mark-boot-successful.service
 /usr/lib/systemd/system/lapis-pen-button.service
 /usr/lib/udev/rules.d/99-lapis-pen-touch.rules
+/usr/lib/udev/rules.d/70-lapis-haptics.rules
 /usr/lib/systemd/user/lapis-dolby-filter.service
 /usr/lib/systemd/user/lapis-dolby.service
 /usr/lib/systemd/user/lapis-qdcm.service

@@ -3,6 +3,15 @@
   <schema id="org.gnome.shell.extensions.lapis-osk"
           path="/org/gnome/shell/extensions/lapis-osk/">
 
+    <key name="vibration" type="b">
+      <default>true</default>
+      <summary>Vibrate on key press</summary>
+    </key>
+    <key name="click-sound" type="b">
+      <default>true</default>
+      <summary>Play a click on key press</summary>
+    </key>
+
     <key name="enable-toolbar" type="b">
       <default>true</default>
       <summary>Show toolbar</summary>

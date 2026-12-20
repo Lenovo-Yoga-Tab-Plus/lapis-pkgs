@@ -119,6 +119,16 @@ export default class Test extends LapisOSK {
                 if (!selected)
                     throw new Error('Suggestion callback lost');
                 kb.resetSuggestions();
+                if (!this._settings.get_boolean('vibration') ||
+                    !this._settings.get_boolean('click-sound'))
+                    throw new Error('Feedback defaults should be enabled');
+                if (!this.dir.get_child('click.wav').query_exists(null) ||
+                    !this.dir.get_child('lib').get_child('haptic.py').query_exists(null))
+                    throw new Error('Feedback assets missing');
+                this._settings.set_boolean('vibration', false);
+                this._settings.set_boolean('vibration', true);
+                this._settings.set_boolean('click-sound', false);
+                this._settings.set_boolean('click-sound', true);
                 console.log('LIFECYCLE completed');
             } catch (e) {
                 console.error('LIFECYCLE failed ' + e + ' ' + e.stack);

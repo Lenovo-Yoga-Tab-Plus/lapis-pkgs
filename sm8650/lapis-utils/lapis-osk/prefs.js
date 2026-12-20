@@ -30,6 +30,13 @@ export default class LapisOskPreferences extends ExtensionPreferences {
             _('Toolbar'),
             _('Paste, emoji, language badge, one-handed, settings, hide')));
 
+        const feedback = new Adw.PreferencesGroup({title: _('Key feedback')});
+        page.add(feedback);
+        feedback.add(this._switch(settings, 'vibration',
+            _('Vibration'), _('Feel a short pulse on each key press')));
+        feedback.add(this._switch(settings, 'click-sound',
+            _('Click sound'), _('Follows the system sound effects setting')));
+
         const size = new Adw.PreferencesGroup({title: _('Size')});
         page.add(size);
 

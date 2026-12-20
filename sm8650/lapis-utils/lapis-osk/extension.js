@@ -6,6 +6,7 @@ import {installLayoutPatches, installLevelPatches} from './lib/layout.js';
 import {installSizingPatches} from './lib/sizing.js';
 import {installToolbar} from './lib/toolbar.js';
 import {installFieldFocus} from './lib/fieldFocus.js';
+import {installFeedback} from './lib/feedback.js';
 
 const A11Y_SCHEMA = 'org.gnome.desktop.a11y.applications';
 const SHOW_KEYBOARD = 'screen-keyboard-enabled';
@@ -24,6 +25,7 @@ export default class LapisOskExtension extends Extension {
             installSizingPatches(this._injectionManager, this._settings));
         this._cleanups.push(installLevelPatches());
         this._cleanups.push(installFieldFocus());
+        this._cleanups.push(installFeedback(this, this._settings));
 
         // Top quick-action toolbar strip.
         this._cleanups.push(
