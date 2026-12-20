@@ -209,8 +209,8 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js"
   install -Dm644 "$startdir/lapis-osk/lib/toolbar.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js"
-  install -Dm644 "$startdir/lapis-osk/lib/xwayland.js" \
-    "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/xwayland.js"
+  install -Dm644 "$startdir/lapis-osk/lib/fieldFocus.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/fieldFocus.js"
   install -Dm644 "$startdir/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml"
   glib-compile-schemas \

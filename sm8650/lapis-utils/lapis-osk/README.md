@@ -10,13 +10,19 @@ Tablet-optimized GNOME Shell on-screen keyboard extension for the Lenovo Yoga Ta
 - **Auto light/dark theme**: Follows GNOME's color-scheme by default (`auto`), or force `lapis-dark`, `lapis-light`, or `stock`.
 - **Full-width non-letterboxed grid**: Fills tablet screen width cleanly and restores stock `AspectContainer` behavior on disable.
 
-## XWayland
+## Touch input
+
+On Wayland, some apps send GNOME a text cursor without requesting the
+keyboard. Lapis opens it when a completed tap and a new text cursor belong
+to the same focused window. It respects the app’s request to suppress the
+keyboard. GNOME handles typing and dismissal.
+
+### XWayland
 
 In touch mode, tapping a focused editable control opens the keyboard. Lapis
 uses GNOME's accessibility focus events, the app process and field bounds.
 It never reads the field contents. Scrolling, mouse clicks and taps on
-non-editable controls do not request the keyboard. GNOME continues to
-handle native Wayland input and key delivery.
+non-editable controls do not request the keyboard. GNOME handles key delivery.
 
 Apps that don't expose editable fields through AT-SPI, or whose fields run
 in a separate process, may need the manual keyboard button. Lapis does

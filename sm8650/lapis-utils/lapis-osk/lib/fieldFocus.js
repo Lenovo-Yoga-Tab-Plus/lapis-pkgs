@@ -7,7 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 // XWayland has no Wayland text-input surface. Match the actual touch to
 // an accessible editable control, including when it was already focused.
-export function installXwayland() {
+export function installFieldFocus() {
     const tracker = new FocusCaretTracker();
     let field = null;
     let touch = null;
@@ -79,11 +79,36 @@ export function installXwayland() {
         tap = null;
         close();
     });
+    // Some native clients set a Wayland text cursor without asking Shell
+    // for the input panel. Pair that signal with a completed touch, in
+    // either order. GNOME still owns panel dismissal and text delivery.
+    function matchNative() {
+        if (!tap?.cursor || tap.win !== global.display.focus_window ||
+            !Main.inputMethod.currentFocus || Main.overview.visible ||
+            Main.sessionMode.isLocked || Main.keyboard.visible ||
+            GLib.get_monotonic_time() - tap.time > 750000)
+            return;
+        const hints = Main.keyboard._keyboard?._contentHints ?? 0;
+        if (hints & Clutter.InputContentHintFlags.INHIBIT_OSK)
+            return;
+        const {win} = tap;
+        tap = null;
+        Main.keyboard.open(win.get_monitor());
+    }
+
+    const cursorId = Main.inputMethod.connect('cursor-location-changed', (_, rect) => {
+        const pending = touch ?? tap;
+        if (!pending || !(rect?.get_height?.() ?? rect?.height) || focusedX11() ||
+            pending.win !== global.display.focus_window)
+            return;
+        pending.cursor = true;
+        matchNative();
+    });
     const touchId = global.stage.connect('captured-event', (_, event) => {
         const type = event.type();
         if (type === Clutter.EventType.TOUCH_BEGIN) {
             tap = null;
-            const win = focusedX11();
+            const win = global.display.focus_window;
             const actor = global.stage.get_event_actor(event);
             const [x, y] = event.get_coords();
             touch = !touch && win && actor && win.get_compositor_private()?.contains(actor)
@@ -99,8 +124,11 @@ export function installXwayland() {
                 touch = null;
             } else if (type === Clutter.EventType.TOUCH_END) {
                 if (Main.keyboard._seat.get_touch_mode()) {
-                    tap = {win: touch.win, x, y, time: GLib.get_monotonic_time()};
-                    match();
+                    tap = {...touch, x, y, time: GLib.get_monotonic_time()};
+                    if (focusedX11())
+                        match();
+                    else
+                        matchNative();
                 }
                 touch = null;
             }
@@ -110,6 +138,7 @@ export function installXwayland() {
 
     return {
         destroy() {
+            Main.inputMethod.disconnect(cursorId);
             global.stage.disconnect(touchId);
             global.display.disconnect(windowId);
             tracker.disconnect(focusId);

@@ -144,8 +144,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/sizing.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/sizing.js
 install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/toolbar.js \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/toolbar.js
-install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/xwayland.js \
-    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/xwayland.js
+install -Dm644 %{lapis_sourcedir}/lapis-osk/lib/fieldFocus.js \
+    %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/lib/fieldFocus.js
 install -Dm644 %{lapis_sourcedir}/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml \
     %{buildroot}/usr/share/gnome-shell/extensions/osk@lapis/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml
 glib-compile-schemas \
