@@ -397,7 +397,7 @@ export function installSizingPatches(injectionManager, settings) {
     // A Pogo keyboard clears seat.touch-mode. Do not force the OSK then.
     const seatTouchMode = () => {
         try {
-            const seat = Clutter.get_default_backend().get_default_seat();
+            const seat = (global.stage.context?.get_backend() ?? global.backend).get_default_seat();
             if (seat && typeof seat.get_touch_mode === 'function')
                 return seat.get_touch_mode();
         } catch (e) {
@@ -464,7 +464,7 @@ export function installSizingPatches(injectionManager, settings) {
     let touchId = 0;
     let touchSeat = null;
     try {
-        touchSeat = Clutter.get_default_backend().get_default_seat();
+        touchSeat = (global.stage.context?.get_backend() ?? global.backend).get_default_seat();
         touchId = touchSeat.connect('notify::touch-mode', () => {
             if (!touchSeat.get_touch_mode()) {
                 try {
