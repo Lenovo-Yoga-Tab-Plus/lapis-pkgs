@@ -391,6 +391,22 @@ export function installLevelPatches() {
             if (userInput && !this._latched && this._lapisCaps &&
                 this._currentPage === this._layers?.capsshift)
                 return this._setActiveLevel('default');
+            // During preedit the client still reports the position before
+            // the word. Shell's pending context listener would treat every
+            // letter there as the start of the same word or sentence.
+            const hints = Clutter.InputContentHintFlags;
+            const automatic = hints.AUTO_CAPITALIZATION | hints.TITLECASE;
+            if ((this._contentHints & automatic) &&
+                !(this._contentHints & (hints.UPPERCASE | hints.LOWERCASE)) &&
+                Main.inputMethod.hasPreedit?.()) {
+                if (this._surroundingTextId) {
+                    Main.inputMethod.disconnect(this._surroundingTextId);
+                    this._surroundingTextId = 0;
+                }
+                if (userInput && !this._latched && this._currentPage === this._layers.shift)
+                    this._setActiveLevel('default');
+                return;
+            }
             return original.call(this, userInput);
         });
 

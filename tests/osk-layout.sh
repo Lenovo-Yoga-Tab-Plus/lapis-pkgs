@@ -58,6 +58,46 @@ export default class Test extends LapisOSK {
                             throw new Error('Missing space key marker');
                     }
                 }
+                // Chromium reports an empty buffer while the IM is composing
+                // its first word. Repeating that report must not relatch Shift.
+                const im = Main.inputMethod;
+                const hints = kb._contentHints;
+                const preedit = im.hasPreedit;
+                const surrounding = im.getSurroundingText;
+                const request = im.request_surrounding;
+                try {
+                    let composing = false;
+                    im.hasPreedit = () => composing;
+                    im.getSurroundingText = () => ['', 0, 0];
+                    im.request_surrounding = () => im.emit('surrounding-text-set');
+                    kb._contentHints = Clutter.InputContentHintFlags.AUTO_CAPITALIZATION;
+                    kb._updateLevelFromHints(false);
+                    if (kb._currentPage !== kb._layers.shift)
+                        throw new Error('Missing initial capital');
+                    composing = true;
+                    kb._updateLevelFromHints(true);
+                    im.emit('surrounding-text-set');
+                    if (kb._currentPage !== kb._layers.default)
+                        throw new Error('Auto Shift repeated during composition');
+                    kb._setActiveLevel('shift');
+                    kb._setLatched(true);
+                    kb._updateLevelFromHints(true);
+                    if (kb._currentPage !== kb._layers.shift)
+                        throw new Error('Explicit Shift lock lost');
+                    kb._setLatched(false);
+                    kb._lapisCaps = true;
+                    kb._setActiveLevel('default');
+                    kb._updateLevelFromHints(true);
+                    if (kb._currentPage !== kb._layers.caps)
+                        throw new Error('Caps Lock lost');
+                } finally {
+                    im.hasPreedit = preedit;
+                    im.getSurroundingText = surrounding;
+                    im.request_surrounding = request;
+                    kb._contentHints = hints;
+                    kb._lapisCaps = false;
+                    kb._setActiveLevel('default');
+                }
                 const strip = kb._suggestions;
                 const toolbar = kb.get_children().find(c => c.style_class === 'lapis-toolbar');
                 if (!toolbar?.contains(strip))
