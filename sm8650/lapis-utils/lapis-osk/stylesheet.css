@@ -135,7 +135,6 @@
   background-color: #a5c4f6;
   box-shadow: none;
 }
-#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key,
 #keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-caps-on,
 #keyboard.lapis-osk.lapis-layout-full .keyboard-key:latched,
 #keyboard.lapis-osk.lapis-layout-full .keyboard-key:checked,
@@ -143,6 +142,13 @@
   background-color: #2563ce;
   color: #ffffff;
 }
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key {
+  background-color: #00796b;
+  color: #ffffff;
+}
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key:hover {
+  background-color: #008374;
+}
 #keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key:active {
-  background-color: #18479e;
+  background-color: #005b50;
 }
