@@ -1,2 +1,0 @@
-# Only the dedicated force-feedback device (EV_SYN | EV_FF) follows the seat.
-SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="qcom-hv-haptics", ATTRS{capabilities/ev}=="200001", TAG+="uaccess"

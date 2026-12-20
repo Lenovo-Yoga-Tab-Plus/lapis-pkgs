@@ -57,7 +57,6 @@ source=(
   'lapis-pen-button'
   'lapis-pen-button.service'
   '99-lapis-pen-touch.rules'
-  '70-lapis-haptics.rules'
   'pen-extension.js'
   'pen-metadata.json'
   'lapis-pen-settings'
@@ -101,7 +100,7 @@ source=(
   'lapis-touch-wake.service'
   'lapis-clock-save.timer'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
             '8e6b29d86b43f134c27b68594db1ec666a35bccc5e666194da5836238879a79d'
             'SKIP'
             '9d3e2cbbd84c21dbf858df986243907ef26fe4dfc7ef3c78a39cd0702b1381b3'
@@ -174,8 +173,6 @@ package() {
     "$pkgdir/usr/lib/systemd/system/lapis-pen-button.service"
   install -Dm644 99-lapis-pen-touch.rules \
     "$pkgdir/usr/lib/udev/rules.d/99-lapis-pen-touch.rules"
-  install -Dm644 70-lapis-haptics.rules \
-    "$pkgdir/usr/lib/udev/rules.d/70-lapis-haptics.rules"
   install -Dm644 torch-extension.js \
     "$pkgdir/usr/share/gnome-shell/extensions/torch@lapis/extension.js"
   install -Dm644 torch-metadata.json \
@@ -216,8 +213,8 @@ package() {
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/fieldFocus.js"
   install -Dm644 "$startdir/lapis-osk/lib/feedback.js" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/feedback.js"
-  install -Dm644 "$startdir/lapis-osk/lib/haptic.py" \
-    "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/haptic.py"
+  install -Dm644 "$startdir/lapis-osk/lib/sound.js" \
+    "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/lib/sound.js"
   install -Dm644 "$startdir/lapis-osk/click.wav" \
     "$pkgdir/usr/share/gnome-shell/extensions/osk@lapis/click.wav"
   install -Dm644 "$startdir/lapis-osk/schemas/org.gnome.shell.extensions.lapis-osk.gschema.xml" \

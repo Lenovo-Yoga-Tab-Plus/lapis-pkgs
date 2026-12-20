@@ -2,6 +2,7 @@ import Adw from 'gi://Adw';
 import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 import {ExtensionPreferences, gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
+import {SOUND_LABELS, SOUND_STYLES, writeSoundPack} from './lib/sound.js';
 
 export default class LapisOskPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
@@ -30,12 +31,107 @@ export default class LapisOskPreferences extends ExtensionPreferences {
             _('Toolbar'),
             _('Paste, emoji, language badge, one-handed, settings, hide')));
 
-        const feedback = new Adw.PreferencesGroup({title: _('Key feedback')});
+        const feedback = new Adw.PreferencesGroup({title: _('Key sound')});
         page.add(feedback);
-        feedback.add(this._switch(settings, 'vibration',
-            _('Vibration'), _('Feel a short pulse on each key press')));
+
         feedback.add(this._switch(settings, 'click-sound',
             _('Click sound'), _('Follows the system sound effects setting')));
+
+        const styleRow = this._combo(
+            settings,
+            signalIds,
+            'click-sound-style',
+            _('Sound style'),
+            _('Choose the character of the key press sound'),
+            SOUND_STYLES,
+            SOUND_LABELS.map(label => _(label)));
+        feedback.add(styleRow);
+
+        const levelRow = new Adw.ActionRow({
+            title: _('Sound level'),
+            subtitle: _('Volume relative to system sound effects'),
+        });
+        const levelScale = new Gtk.Scale({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            adjustment: new Gtk.Adjustment({
+                lower: 0,
+                upper: 100,
+                step_increment: 5,
+                page_increment: 10,
+                value: settings.get_int('click-sound-volume'),
+            }),
+            hexpand: true,
+            width_request: 180,
+            valign: Gtk.Align.CENTER,
+            draw_value: false,
+            round_digits: 0,
+        });
+        const levelLabel = new Gtk.Label({
+            label: `${settings.get_int('click-sound-volume')}%`,
+            width_chars: 4,
+            xalign: 1,
+            valign: Gtk.Align.CENTER,
+        });
+        levelScale.connect('value-changed', () => {
+            const val = Math.round(levelScale.get_value());
+            levelLabel.label = `${val}%`;
+            if (settings.get_int('click-sound-volume') !== val)
+                settings.set_int('click-sound-volume', val);
+        });
+        signalIds.push(settings.connect('changed::click-sound-volume', () => {
+            const val = settings.get_int('click-sound-volume');
+            if (Math.round(levelScale.get_value()) !== val)
+                levelScale.set_value(val);
+            levelLabel.label = `${val}%`;
+        }));
+        levelRow.add_suffix(levelScale);
+        levelRow.add_suffix(levelLabel);
+        feedback.add(levelRow);
+
+        const tonesRow = this._switch(settings, 'click-sound-key-tones',
+            _('Special key tones'),
+            _('Slightly different tone for Space, Backspace, and Enter'));
+        feedback.add(tonesRow);
+
+        const previewRow = new Adw.ActionRow({
+            title: _('Preview sound'),
+            subtitle: _('Play the selected style at the current level'),
+        });
+        const previewBtn = new Gtk.Button({
+            label: _('Test'),
+            valign: Gtk.Align.CENTER,
+        });
+        previewBtn.connect('clicked', () => {
+            const vol = settings.get_int('click-sound-volume');
+            if (vol <= 0)
+                return;
+            try {
+                const pack = writeSoundPack(settings.get_string('click-sound-style'), vol);
+                const path = pack.default?.get_path();
+                if (path) {
+                    Gio.Subprocess.new(
+                        ['/usr/bin/pw-play', path],
+                        Gio.SubprocessFlags.NONE);
+                }
+            } catch (e) {
+                console.warn('Lapis OSK: preview sound failed', e);
+            }
+        });
+        previewRow.add_suffix(previewBtn);
+        previewRow.activatable_widget = previewBtn;
+        feedback.add(previewRow);
+
+        const syncSoundSensitivity = () => {
+            const active = settings.get_boolean('click-sound');
+            styleRow.sensitive = active;
+            levelRow.sensitive = active;
+            tonesRow.sensitive = active;
+            previewRow.sensitive = active && settings.get_int('click-sound-volume') > 0;
+        };
+        syncSoundSensitivity();
+        signalIds.push(
+            settings.connect('changed::click-sound', syncSoundSensitivity),
+            settings.connect('changed::click-sound-volume', syncSoundSensitivity));
 
         const size = new Adw.PreferencesGroup({title: _('Size')});
         page.add(size);

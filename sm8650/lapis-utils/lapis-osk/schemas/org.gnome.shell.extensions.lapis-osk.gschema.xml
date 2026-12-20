@@ -3,13 +3,25 @@
   <schema id="org.gnome.shell.extensions.lapis-osk"
           path="/org/gnome/shell/extensions/lapis-osk/">
 
-    <key name="vibration" type="b">
-      <default>true</default>
-      <summary>Vibrate on key press</summary>
-    </key>
     <key name="click-sound" type="b">
       <default>true</default>
       <summary>Play a click on key press</summary>
+    </key>
+    <key name="click-sound-style" type="s">
+      <default>"soft"</default>
+      <summary>Key click sound style</summary>
+      <description>soft, click, tick, pop, or mechanical.</description>
+    </key>
+    <key name="click-sound-volume" type="i">
+      <range min="0" max="100"/>
+      <default>60</default>
+      <summary>Key click sound level</summary>
+      <description>Click volume percentage (0-100) relative to system sound effects.</description>
+    </key>
+    <key name="click-sound-key-tones" type="b">
+      <default>true</default>
+      <summary>Use distinct tones for special keys</summary>
+      <description>Play slightly different tones for Space, Backspace, and Enter.</description>
     </key>
 
     <key name="enable-toolbar" type="b">

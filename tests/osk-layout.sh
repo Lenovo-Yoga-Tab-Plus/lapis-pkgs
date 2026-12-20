@@ -119,16 +119,28 @@ export default class Test extends LapisOSK {
                 if (!selected)
                     throw new Error('Suggestion callback lost');
                 kb.resetSuggestions();
-                if (!this._settings.get_boolean('vibration') ||
-                    !this._settings.get_boolean('click-sound'))
-                    throw new Error('Feedback defaults should be enabled');
+                if (!this._settings.get_boolean('click-sound') ||
+                    !this._settings.get_boolean('click-sound-key-tones') ||
+                    this._settings.get_string('click-sound-style') !== 'soft' ||
+                    this._settings.get_int('click-sound-volume') !== 60)
+                    throw new Error('Unexpected click sound defaults');
+                if (this._settings.settings_schema.has_key('vibration'))
+                    throw new Error('Vibration setting should be removed');
                 if (!this.dir.get_child('click.wav').query_exists(null) ||
-                    !this.dir.get_child('lib').get_child('haptic.py').query_exists(null))
-                    throw new Error('Feedback assets missing');
-                this._settings.set_boolean('vibration', false);
-                this._settings.set_boolean('vibration', true);
+                    !this.dir.get_child('lib').get_child('sound.js').query_exists(null) ||
+                    this.dir.get_child('lib').get_child('haptic.py').query_exists(null))
+                    throw new Error('Unexpected feedback assets');
+                for (const style of ['click', 'tick', 'pop', 'mechanical', 'soft'])
+                    this._settings.set_string('click-sound-style', style);
+                this._settings.set_int('click-sound-volume', 0);
+                this._settings.set_int('click-sound-volume', 85);
+                this._settings.set_boolean('click-sound-key-tones', false);
+                this._settings.set_boolean('click-sound-key-tones', true);
                 this._settings.set_boolean('click-sound', false);
                 this._settings.set_boolean('click-sound', true);
+                const cached = GLib.build_filenamev([GLib.get_user_cache_dir(), 'lapis-osk', 'soft-85-default.wav']);
+                if (!GLib.file_test(cached, GLib.FileTest.EXISTS))
+                    throw new Error('Generated click sound missing: ' + cached);
                 console.log('LIFECYCLE completed');
             } catch (e) {
                 console.error('LIFECYCLE failed ' + e + ' ' + e.stack);
