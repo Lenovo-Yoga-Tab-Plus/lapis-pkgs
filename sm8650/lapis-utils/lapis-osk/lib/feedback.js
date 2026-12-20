@@ -1,7 +1,10 @@
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {pruneOldSoundFiles, writeSoundPack} from './sound.js';
+import {KEY_TONES, pruneOldSoundFiles, writeSoundPack} from './sound.js';
+
+const SAMPLE_PREFIX = 'lapis-osk-';
 
 function classifyKey(actor) {
     if (actor.has_style_class_name?.('lapis-enter-key'))
@@ -25,8 +28,70 @@ export function installFeedback(extension, settings) {
     const sounds = new Gio.Settings({schema_id: 'org.gnome.desktop.sound'});
     const fallback = extension.dir.get_child('click.wav');
     let pack = {default: fallback, space: fallback, backspace: fallback, enter: fallback};
+    let destroyed = false;
+    let uploadReady = false;
+    let uploading = false;
+    let uploadQueued = false;
+    let debounceId = 0;
 
-    function rebuildPack() {
+    function uploadPack() {
+        if (destroyed)
+            return;
+        if (uploading) {
+            uploadQueued = true;
+            return;
+        }
+        const volume = settings.get_int('click-sound-volume');
+        if (volume <= 0)
+            return;
+        uploading = true;
+        uploadQueued = false;
+        let index = 0;
+        let allOk = true;
+
+        const uploadNext = () => {
+            if (destroyed || index >= KEY_TONES.length) {
+                uploading = false;
+                if (!destroyed && index >= KEY_TONES.length)
+                    uploadReady = allOk;
+                if (!destroyed && uploadQueued)
+                    uploadPack();
+                return;
+            }
+            const tone = KEY_TONES[index++];
+            const path = pack[tone]?.get_path();
+            if (!path) {
+                allOk = false;
+                uploadNext();
+                return;
+            }
+            try {
+                const proc = Gio.Subprocess.new(
+                    ['/usr/bin/pactl', 'upload-sample', path, `${SAMPLE_PREFIX}${tone}`],
+                    Gio.SubprocessFlags.STDERR_SILENCE);
+                proc.wait_check_async(null, (p, res) => {
+                    try {
+                        if (!p.wait_check_finish(res))
+                            allOk = false;
+                    } catch {
+                        allOk = false;
+                    }
+                    uploadNext();
+                });
+            } catch {
+                uploading = false;
+                uploadReady = false;
+            }
+        };
+
+        uploadNext();
+    }
+
+    function rebuildPack(immediate = false) {
+        if (debounceId) {
+            GLib.source_remove(debounceId);
+            debounceId = 0;
+        }
         const style = settings.get_string('click-sound-style');
         const volume = settings.get_int('click-sound-volume');
         if (volume <= 0)
@@ -37,12 +102,54 @@ export function installFeedback(extension, settings) {
         } catch (e) {
             console.warn('Lapis OSK: failed to generate click sound', e);
             pack = {default: fallback, space: fallback, backspace: fallback, enter: fallback};
+            uploadReady = false;
+            return;
+        }
+        if (immediate) {
+            uploadPack();
+        } else {
+            debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 120, () => {
+                debounceId = 0;
+                uploadPack();
+                return GLib.SOURCE_REMOVE;
+            });
         }
     }
 
-    const styleId = settings.connect('changed::click-sound-style', rebuildPack);
-    const volumeId = settings.connect('changed::click-sound-volume', rebuildPack);
-    rebuildPack();
+    function playTone(tone) {
+        if (uploadReady) {
+            try {
+                // Route clicks through PipeWire's cached sample player so they
+                // get PW_KEY_NODE_ASYNC and downstream graph drain waiting,
+                // avoiding first-block underruns and end-of-click crackle.
+                const proc = Gio.Subprocess.new(
+                    ['/usr/bin/pactl', 'play-sample', `${SAMPLE_PREFIX}${tone}`],
+                    Gio.SubprocessFlags.STDERR_SILENCE);
+                proc.wait_check_async(null, (p, res) => {
+                    try {
+                        if (!p.wait_check_finish(res)) {
+                            uploadReady = false;
+                            uploadPack();
+                        }
+                    } catch {
+                        if (!destroyed) {
+                            uploadReady = false;
+                            uploadPack();
+                        }
+                    }
+                });
+                return;
+            } catch {
+                uploadReady = false;
+            }
+        }
+        const file = pack[tone] ?? pack.default ?? fallback;
+        global.display.get_sound_player().play_from_file(file, 'Keyboard click', null);
+    }
+
+    const styleId = settings.connect('changed::click-sound-style', () => rebuildPack(false));
+    const volumeId = settings.connect('changed::click-sound-volume', () => rebuildPack(false));
+    rebuildPack(true);
 
     // One sound per physical press, including numeric and emoji keys.
     const eventId = global.stage.connect('captured-event', (_, event) => {
@@ -67,14 +174,18 @@ export function installFeedback(extension, settings) {
             const tone = settings.get_boolean('click-sound-key-tones')
                 ? classifyKey(actor)
                 : 'default';
-            const file = pack[tone] ?? pack.default ?? fallback;
-            global.display.get_sound_player().play_from_file(file, 'Keyboard click', null);
+            playTone(tone);
         }
         return Clutter.EVENT_PROPAGATE;
     });
 
     return {
         destroy() {
+            destroyed = true;
+            if (debounceId) {
+                GLib.source_remove(debounceId);
+                debounceId = 0;
+            }
             global.stage.disconnect(eventId);
             settings.disconnect(styleId);
             settings.disconnect(volumeId);

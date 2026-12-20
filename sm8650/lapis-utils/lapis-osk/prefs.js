@@ -109,9 +109,20 @@ export default class LapisOskPreferences extends ExtensionPreferences {
                 const pack = writeSoundPack(settings.get_string('click-sound-style'), vol);
                 const path = pack.default?.get_path();
                 if (path) {
-                    Gio.Subprocess.new(
-                        ['/usr/bin/pw-play', path],
-                        Gio.SubprocessFlags.NONE);
+                    const upload = Gio.Subprocess.new(
+                        ['/usr/bin/pactl', 'upload-sample', path, 'lapis-osk-preview'],
+                        Gio.SubprocessFlags.STDERR_SILENCE);
+                    upload.wait_check_async(null, (proc, res) => {
+                        try {
+                            if (proc.wait_check_finish(res)) {
+                                Gio.Subprocess.new(
+                                    ['/usr/bin/pactl', 'play-sample', 'lapis-osk-preview'],
+                                    Gio.SubprocessFlags.STDERR_SILENCE);
+                            }
+                        } catch (e) {
+                            console.warn('Lapis OSK: preview sound failed', e);
+                        }
+                    });
                 }
             } catch (e) {
                 console.warn('Lapis OSK: preview sound failed', e);

@@ -138,7 +138,7 @@ export default class Test extends LapisOSK {
                 this._settings.set_boolean('click-sound-key-tones', true);
                 this._settings.set_boolean('click-sound', false);
                 this._settings.set_boolean('click-sound', true);
-                const cached = GLib.build_filenamev([GLib.get_user_cache_dir(), 'lapis-osk', 'soft-85-default.wav']);
+                const cached = GLib.build_filenamev([GLib.get_user_cache_dir(), 'lapis-osk', 'v2-soft-85-default.wav']);
                 if (!GLib.file_test(cached, GLib.FileTest.EXISTS))
                     throw new Error('Generated click sound missing: ' + cached);
                 console.log('LIFECYCLE completed');
