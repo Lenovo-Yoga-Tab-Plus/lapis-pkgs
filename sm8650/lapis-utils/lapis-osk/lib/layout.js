@@ -59,12 +59,23 @@ function letterRows(level) {
         .slice(0, 3);
 }
 
+// Keep the same shortcuts by position when Shift or Caps changes the alphabet.
+const LETTER_HINTS = ['1234567890-=', '@#$%&-+()/*', '*"\':;!?_,.'];
+
+function letterKey({strings}, hint) {
+    const [primary, ...alternates] = strings;
+    if (!hint || hint === primary)
+        return {strings: [...strings]};
+    // Shell consumes the first string on tap and uses the rest for long press.
+    return {strings: [primary, hint, ...alternates.filter(s => s !== hint)], hint};
+}
+
 function buildLevel(name, source, shifted, caps) {
     const rows = letterRows(source);
     const latin = rows.some(r => r.some(k => /^[a-z]$/i.test(k.strings[0])));
-    const [top = [], home = [], bottom = []] = rows.map(r => r
+    const [top = [], home = [], bottom = []] = rows.map((r, row) => r
         .filter(k => !(latin && ASCII_PUNCT.has(k.strings[0])))
-        .map(k => ({strings: [...k.strings]})));
+        .map((key, column) => letterKey(key, LETTER_HINTS[row][column])));
 
     const shift = width => ({
         action: 'levelSwitch', iconName: 'osk-shift-symbolic',

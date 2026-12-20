@@ -37,6 +37,17 @@ export default class Test extends LapisOSK {
                     kb._setActiveLevel('default');
                     if (type === purpose.NORMAL) {
                         const keys = kb._layers.default.get_children().map(k => k.keyButton);
+                        for (const [level, letter, hint] of [
+                            ['default', 'q', '1'], ['shift', 'Q', '1'],
+                            ['caps', 'A', '@'], ['capsshift', 'm', '?'],
+                        ]) {
+                            const key = kb._layers[level].get_children().find(
+                                k => k.keyButton.accessible_name === letter);
+                            const legends = key?.keyButton.get_child().get_children();
+                            if (legends?.[0].text !== letter || legends[1].text !== hint ||
+                                key._extendedKeys[0] !== hint)
+                                throw new Error('Wrong secondary key for ' + letter);
+                        }
                         const number = keys.find(k => k.accessible_name === '1');
                         const labels = number?.get_child().get_children().map(l => l.text);
                         if (labels?.join('') !== '1!')
