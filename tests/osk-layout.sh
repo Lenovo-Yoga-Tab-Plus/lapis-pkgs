@@ -35,6 +35,17 @@ export default class Test extends LapisOSK {
                     if (Gio.File.prototype.load_contents !== load)
                         throw new Error('File loader changed');
                     kb._setActiveLevel('default');
+                    if (type === purpose.NORMAL) {
+                        const keys = kb._layers.default.get_children().map(k => k.keyButton);
+                        const number = keys.find(k => k.accessible_name === '1');
+                        const labels = number?.get_child().get_children().map(l => l.text);
+                        if (labels?.join('') !== '1!')
+                            throw new Error('Missing number or shifted symbol');
+                        if (!keys.some(k => k.has_style_class_name('lapis-nav-key')))
+                            throw new Error('Missing navigation key styling');
+                        if (!keys.some(k => k.get_child()?.style_class === 'lapis-space-mark'))
+                            throw new Error('Missing space key marker');
+                    }
                 }
                 console.log('LIFECYCLE completed');
             } catch (e) {

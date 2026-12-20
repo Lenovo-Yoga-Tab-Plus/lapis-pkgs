@@ -1,286 +1,148 @@
-/* Lapis OSK — Dark & Light tablet styling */
-
+/* Keep the full key grid touchable. Insets belong to the key containers. */
 #keyboard.lapis-osk {
-  background-color: #1c1c1e;
-  box-shadow: 0 -1px 0 rgba(255, 255, 255, 0.06);
-  padding: 2px 4px 6px 4px;
+  background-color: #191d26;
+  box-shadow: 0 -1px 0 rgba(255,255,255,0.10);
+  padding: 0 5px 5px;
   spacing: 0;
 }
-
-#keyboard.lapis-osk .key-container {
-  padding: 2px;
-  spacing: 0;
-}
-
+#keyboard.lapis-osk .key-container { padding: 3px; }
 #keyboard.lapis-osk .keyboard-key {
-  font-size: 1.65em;
-  font-weight: 500;
-  border-radius: 11px;
-  border: none;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.45);
-  color: #f2f2f7;
-  background-color: #3a3a3c;
-  transition-duration: 70ms;
-}
-
-/* Dense 15-column desktop layout gets slightly crisper type so labels never clip */
-#keyboard.lapis-osk.lapis-layout-full .keyboard-key {
-  font-size: 1.35em;
-  border-radius: 9px;
-}
-
-#keyboard.lapis-osk .keyboard-key:hover {
-  background-color: #48484a;
-}
-
-#keyboard.lapis-osk .keyboard-key:active {
-  background-color: #5c5c5e;
-}
-
-#keyboard.lapis-osk .keyboard-key:latched,
-#keyboard.lapis-osk .keyboard-key:checked {
-  background-color: #0a84ff;
-  color: #ffffff;
-}
-
-#keyboard.lapis-osk .keyboard-key.default-key,
-#keyboard.lapis-osk .keyboard-key.lapis-modifier-key,
-#keyboard.lapis-osk .keyboard-key.lapis-arrow-key {
-  background-color: #2c2c2e;
-  color: #e5e5ea;
-  border: none;
-}
-
-#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-modifier-key {
-  font-size: 1.05em;
-  font-weight: 600;
-}
-
-#keyboard.lapis-osk .keyboard-key.default-key:hover,
-#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:hover,
-#keyboard.lapis-osk .keyboard-key.lapis-arrow-key:hover {
-  background-color: #3a3a3c;
-}
-
-#keyboard.lapis-osk .keyboard-key.default-key:active,
-#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:active,
-#keyboard.lapis-osk .keyboard-key.lapis-arrow-key:active {
-  background-color: #48484a;
-}
-
-#keyboard.lapis-osk .keyboard-key.default-key:latched,
-#keyboard.lapis-osk .keyboard-key.default-key:checked,
-#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:latched,
-#keyboard.lapis-osk .keyboard-key.lapis-modifier-key:checked {
-  background-color: #0a84ff;
-  color: #ffffff;
-}
-
-/* Accent Enter key */
-#keyboard.lapis-osk .keyboard-key.lapis-enter-key {
-  background-color: #0a84ff;
-  color: #ffffff;
-}
-
-#keyboard.lapis-osk .keyboard-key.lapis-enter-key:hover {
-  background-color: #2e96ff;
-}
-
-#keyboard.lapis-osk .keyboard-key.lapis-enter-key:active {
-  background-color: #006be0;
-}
-
-#keyboard.lapis-osk .keyboard-key StIcon {
-  icon-size: 1.45em;
-}
-
-/* Dual-label keycaps (letters+digits in compact mode, base+shifted in full mode) */
-#keyboard.lapis-osk .lapis-key-stack {
-  spacing: 0;
-}
-
-#keyboard.lapis-osk .lapis-key-secondary {
-  font-size: 8pt;
-  font-weight: 500;
-  color: #8e8e93;
   padding: 0;
-  margin: 0;
-}
-
-#keyboard.lapis-osk .lapis-key-primary {
-  font-size: 14pt;
-  font-weight: 500;
-  color: #f2f2f7;
-  padding: 0;
-  margin: 0;
-}
-
-#keyboard.lapis-osk .keyboard-key.lapis-number-key {
-  background-color: #343436;
-}
-
-/* Top toolbar strip */
-#keyboard.lapis-osk .lapis-toolbar {
-  spacing: 4px;
-  padding: 5px 8px 3px 8px;
-  min-height: 36px;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-cursor {
-  spacing: 2px;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-btn {
-  min-width: 36px;
-  height: 34px;
-  border-radius: 10px;
-  background-color: transparent;
-  color: #98989f;
-  border: none;
-  box-shadow: none;
-  padding: 4px 8px;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-pill {
-  padding: 4px 10px;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-label {
-  font-size: 0.92em;
-  font-weight: 600;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-btn:hover,
-#keyboard.lapis-osk .lapis-toolbar-btn:active {
-  background-color: rgba(255, 255, 255, 0.09);
-  color: #f2f2f7;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-btn:checked {
-  background-color: rgba(10, 132, 255, 0.25);
-  color: #409cff;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-btn StIcon {
-  icon-size: 18px;
-}
-
-#keyboard.lapis-osk .lapis-toolbar-spacer {
-  width: 4px;
-}
-
-/* Suggestions strip */
-#keyboard.lapis-osk .word-suggestions {
-  spacing: 10px;
-  min-height: 30px;
-  padding: 4px 10px;
-  color: #f2f2f7;
-}
-
-#keyboard.lapis-osk .word-suggestions StButton {
-  margin: 0 2px;
-  min-width: 56px;
-  border-radius: 8px;
-  padding: 6px 16px;
-  background-color: transparent;
-  color: #f2f2f7;
-  box-shadow: none;
-  border: none;
-  font-size: 1.05em;
-}
-
-#keyboard.lapis-osk .word-suggestions StButton:hover,
-#keyboard.lapis-osk .word-suggestions StButton:active {
-  background-color: rgba(255, 255, 255, 0.08);
-}
-
-/* Subkey popup */
-#keyboard.lapis-osk .keyboard-subkeys-boxpointer,
-.keyboard-subkeys-boxpointer.lapis-osk {
-  -arrow-background-color: #2c2c2e;
-  -arrow-border-color: #3a3a3c;
-  -arrow-border-radius: 12px;
   border-radius: 12px;
+  border: none;
+  box-shadow: 0 2px 0 rgba(0,0,0,0.32);
+  background-color: #3c4351;
+  color: #fafbff;
+  font-size: 1.4em;
+  font-weight: 500;
+  transition-duration: 55ms;
+}
+#keyboard.lapis-osk .keyboard-key.default-key,
+#keyboard.lapis-osk .lapis-modifier-key,
+#keyboard.lapis-osk .lapis-nav-key,
+#keyboard.lapis-osk .lapis-fn-key {
+  background-color: #2b3140;
+  color: #dce5f7;
+  font-size: 1em;
+  font-weight: 600;
+}
+#keyboard.lapis-osk .keyboard-key.lapis-fn-key {
+  font-size: 0.9em;
+  border-radius: 9px;
+  background-color: #252b37;
+}
+#keyboard.lapis-osk .keyboard-key StIcon { icon-size: 21px; }
+#keyboard.lapis-osk .lapis-key-primary { font-size: 1em; }
+#keyboard.lapis-osk .lapis-key-secondary {
+  font-size: 0.62em;
+  font-weight: 600;
+  color: #cad5ee;
+  padding: 3px 7px;
+}
+#keyboard.lapis-osk .lapis-space-mark {
+  width: 48px;
+  height: 3px;
+  border-radius: 2px;
+  background-color: #919db4;
 }
 
-#keyboard.lapis-osk .emoji-page .keyboard-key {
-  background-color: transparent;
+/* Group related tools and keep dismissal a separate touch target. */
+#keyboard.lapis-osk .lapis-toolbar { spacing: 10px; padding: 7px 3px 4px; }
+#keyboard.lapis-osk .lapis-toolbar-group,
+#keyboard.lapis-osk .lapis-toolbar-pill,
+#keyboard.lapis-osk .lapis-hide {
+  background-color: #2b3140;
+  border-radius: 20px;
+}
+#keyboard.lapis-osk .lapis-toolbar-btn {
+  min-width: 44px;
+  height: 40px;
+  padding: 0 5px;
+  color: #dce5f7;
+  border-radius: 20px;
+  border: none;
   box-shadow: none;
 }
+#keyboard.lapis-osk .lapis-toolbar-label { font-size: 0.95em; font-weight: bold; }
+#keyboard.lapis-osk .lapis-toolbar-icon { icon-size: 20px; }
+#keyboard.lapis-osk .lapis-toolbar-btn.lapis-hide {
+  background-color: #374867;
+  color: #d2e5ff;
+}
 
-/* ---------------- Light theme variant ---------------- */
+/* Give empty suggestion rows zero height. Only actual words need padding. */
+#keyboard.lapis-osk .word-suggestions { min-height: 0; padding: 0; spacing: 6px; }
+#keyboard.lapis-osk .word-suggestions StButton {
+  background-color: transparent;
+  color: #fafbff;
+  border-radius: 10px;
+  padding: 6px 14px;
+  margin: 1px 0;
+  box-shadow: none;
+  border: none;
+}
 
 #keyboard.lapis-osk.lapis-osk-light {
-  background-color: #d8dae0;
-  box-shadow: 0 -1px 0 rgba(0, 0, 0, 0.1);
+  background-color: #e4e9f2;
+  box-shadow: 0 -1px 0 rgba(26,40,64,0.13);
 }
-
 #keyboard.lapis-osk.lapis-osk-light .keyboard-key {
   background-color: #ffffff;
-  color: #1c1c1e;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.22);
+  color: #192339;
+  box-shadow: 0 2px 0 rgba(49,63,86,0.17);
 }
-
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key:hover {
-  background-color: #f2f2f7;
-}
-
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key:active {
-  background-color: #e5e5ea;
-}
-
 #keyboard.lapis-osk.lapis-osk-light .keyboard-key.default-key,
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-modifier-key,
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-arrow-key {
-  background-color: #c5c8d0;
-  color: #1c1c1e;
+#keyboard.lapis-osk.lapis-osk-light .lapis-modifier-key,
+#keyboard.lapis-osk.lapis-osk-light .lapis-nav-key,
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-group,
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-pill {
+  background-color: #ccd6e7;
+  color: #213350;
+}
+#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-fn-key {
+  background-color: #d6deec;
+  color: #2c405e;
+}
+#keyboard.lapis-osk.lapis-osk-light .lapis-key-secondary { color: #526381; }
+#keyboard.lapis-osk.lapis-osk-light .lapis-space-mark { background-color: #8593ae; }
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn,
+#keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton { color: #213350; }
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn.lapis-hide {
+  background-color: #bed5fb;
+  color: #144287;
 }
 
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-number-key {
-  background-color: #f5f5f7;
+#keyboard.lapis-osk .emoji-page .keyboard-key,
+#keyboard.lapis-osk.lapis-osk-light .emoji-page .keyboard-key {
+  background-color: transparent;
+  box-shadow: none;
 }
-
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key.lapis-enter-key,
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key:latched,
-#keyboard.lapis-osk.lapis-osk-light .keyboard-key:checked {
-  background-color: #007aff;
-  color: #ffffff;
-}
-
-#keyboard.lapis-osk.lapis-osk-light .lapis-key-primary {
-  color: #1c1c1e;
-}
-
-#keyboard.lapis-osk.lapis-osk-light .lapis-key-secondary {
-  color: #636366;
-}
-
-#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn {
-  color: #48484a;
-}
-
+#keyboard.lapis-osk .key-container .keyboard-key:hover,
+#keyboard.lapis-osk .lapis-toolbar-btn:hover,
+#keyboard.lapis-osk .word-suggestions StButton:hover { background-color: #505b72; }
+#keyboard.lapis-osk.lapis-osk-light .key-container .keyboard-key:hover,
 #keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:hover,
-#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:active {
-  background-color: rgba(0, 0, 0, 0.08);
-  color: #1c1c1e;
+#keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton:hover { background-color: #bed2f4; }
+#keyboard.lapis-osk .key-container .keyboard-key:active,
+#keyboard.lapis-osk .lapis-toolbar-btn:active,
+#keyboard.lapis-osk .word-suggestions StButton:active {
+  background-color: #596f99;
+  box-shadow: none;
 }
-
-#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:checked {
-  background-color: rgba(0, 122, 255, 0.16);
-  color: #007aff;
+#keyboard.lapis-osk.lapis-osk-light .key-container .keyboard-key:active,
+#keyboard.lapis-osk.lapis-osk-light .lapis-toolbar-btn:active,
+#keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton:active {
+  background-color: #a5c4f6;
+  box-shadow: none;
 }
-
-#keyboard.lapis-osk.lapis-osk-light .word-suggestions,
-#keyboard.lapis-osk.lapis-osk-light .word-suggestions StButton {
-  color: #1c1c1e;
-}
-
-/* PC keys */
-#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-fn-key {
-  font-size: 0.9em;
-}
-
-#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-caps-on {
-  background-color: #0a84ff;
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key,
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-caps-on,
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key:latched,
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key:checked,
+#keyboard.lapis-osk .lapis-toolbar-btn:checked {
+  background-color: #2563ce;
   color: #ffffff;
+}
+#keyboard.lapis-osk.lapis-layout-full .keyboard-key.lapis-enter-key:active {
+  background-color: #18479e;
 }

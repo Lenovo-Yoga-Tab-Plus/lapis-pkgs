@@ -66,9 +66,11 @@ export class LapisToolbar {
             y_align: Clutter.ActorAlign.CENTER,
         });
 
+        const editing = new St.BoxLayout({style_class: 'lapis-toolbar-group'});
+        this._actor.add_child(editing);
         const pasteBtn = makeIconButton('edit-paste-symbolic', 'Paste');
         pasteBtn.connect('clicked', () => this._pasteClipboard());
-        this._actor.add_child(pasteBtn);
+        editing.add_child(pasteBtn);
 
         this._emojiBtn = makeIconButton('face-smile-symbolic', 'Emoji');
         this._emojiBtn.connect('clicked', () => {
@@ -79,7 +81,7 @@ export class LapisToolbar {
                 console.debug(`lapis-osk: emoji toggle: ${e}`);
             }
         });
-        this._actor.add_child(this._emojiBtn);
+        editing.add_child(this._emojiBtn);
 
         this._langBtn = makeTextButton('', 'Switch language');
         this._langBtn.connect('clicked', () => this._cycleLanguage());
@@ -90,17 +92,20 @@ export class LapisToolbar {
             x_expand: true,
         }));
 
+        const tools = new St.BoxLayout({style_class: 'lapis-toolbar-group'});
+        this._actor.add_child(tools);
         this._oneHandedBtn = makeIconButton('go-last-symbolic', 'One-handed mode');
         this._oneHandedBtn.connect('clicked', () => this._cycleOneHanded());
-        this._actor.add_child(this._oneHandedBtn);
+        tools.add_child(this._oneHandedBtn);
 
         this._settingsBtn = makeIconButton('preferences-system-symbolic', 'Lapis OSK settings');
         this._settingsBtn.connect('clicked', () => this._openPrefs());
-        this._actor.add_child(this._settingsBtn);
+        tools.add_child(this._settingsBtn);
         this._syncPrefs();
         this._sessionId = Main.sessionMode?.connect?.('updated', () => this._syncPrefs()) ?? 0;
 
         const hideBtn = makeIconButton('go-down-symbolic', 'Hide keyboard');
+        hideBtn.add_style_class_name('lapis-hide');
         hideBtn.connect('clicked', () => {
             try {
                 this._keyboard.close?.(true);

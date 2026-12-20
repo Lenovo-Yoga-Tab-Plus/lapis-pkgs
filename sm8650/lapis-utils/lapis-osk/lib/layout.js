@@ -163,19 +163,22 @@ function loadModel(groupName) {
 }
 
 function applyDualLabel(btn, primary, secondary) {
-    const box = new St.BoxLayout({
-        orientation: Clutter.Orientation.VERTICAL,
-        x_align: Clutter.ActorAlign.CENTER,
-        y_align: Clutter.ActorAlign.CENTER,
-        style_class: 'lapis-key-stack',
+    const box = new St.Widget({
+        layout_manager: new Clutter.BinLayout(),
+        x_expand: true, y_expand: true,
+        text_direction: Clutter.TextDirection.LTR,
     });
-    for (const [value, style] of [[secondary, 'secondary'], [primary, 'primary']]) {
-        box.add_child(new St.Label({
-            text: value,
-            style_class: `lapis-key-${style}`,
-            x_align: Clutter.ActorAlign.CENTER,
-        }));
-    }
+    box.add_child(new St.Label({
+        text: primary, style_class: 'lapis-key-primary',
+        x_expand: true, y_expand: true,
+        x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER,
+    }));
+    box.add_child(new St.Label({
+        text: secondary, style_class: 'lapis-key-secondary',
+        x_expand: true, y_expand: true,
+        x_align: Clutter.ActorAlign.END, y_align: Clutter.ActorAlign.START,
+    }));
+    btn.accessible_name = primary;
     btn.set_child(box);
 }
 
@@ -227,7 +230,17 @@ export function installLayoutPatches(injectionManager) {
 
         if (key.fn)
             btn.add_style_class_name('lapis-fn-key');
-        if (key.action)
+        if (key.nav)
+            btn.add_style_class_name('lapis-nav-key');
+        if (btn.label === ' ') {
+            btn.accessible_name = 'Space';
+            btn.set_child(new St.Widget({
+                style_class: 'lapis-space-mark',
+                x_align: Clutter.ActorAlign.CENTER,
+                y_align: Clutter.ActorAlign.CENTER,
+            }));
+        }
+        if (key.action || key.label === 'Tab')
             btn.add_style_class_name('lapis-modifier-key');
         if (key.iconName === 'osk-enter-symbolic')
             btn.add_style_class_name('lapis-enter-key');
