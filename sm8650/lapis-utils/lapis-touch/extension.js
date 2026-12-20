@@ -54,7 +54,7 @@ export default class LapisTouch extends Extension {
             if ((event.type() === Clutter.EventType.MOTION || event.type() === Clutter.EventType.PROXIMITY_IN ||
                 event.type() === Clutter.EventType.BUTTON_PRESS) && event.get_device_tool?.())
                 this._pen = GLib.get_monotonic_time();
-            return Clutter.EVENT_PROPAGATE;
+            return this._edgeSwipe(event);
         });
         this._watch(this._settings, 'changed', (_s, key) => {
             if (key.startsWith('text-actions')) {
@@ -160,8 +160,9 @@ export default class LapisTouch extends Extension {
         this._dock?.destroy();
         this._dock = null;
         this._stopHide();
-        this._tab?.destroy();
-        this._tab = null;
+        this._revealBounds = null;
+        this._revealSwipe = null;
+        this._collapsed = false;
         this._strut?.destroy();
         this._strut = null;
         this._pressed = false;
@@ -428,25 +429,20 @@ export default class LapisTouch extends Extension {
     }
 
     _syncIcons() {
-        const grip = this._tab?.mapped ? this._tab : null;
         for (const win of this._trackedWindows.keys()) {
-            const target = grip ?? this._dock?.targets.get(win) ?? this._overview;
+            const target = this._dock?.targets.get(win) ?? this._overview;
             if (!this._available || win.skip_taskbar || !target?.mapped) {
                 this._restoreIcon(win);
                 continue;
             }
             const [x, y] = target.get_transformed_position();
             const [w, h] = target.get_transformed_size();
-            // Aim at the grip itself, not its full-width touch area. Ignore
-            // the temporary slide offset when the taskbar is being revealed.
-            const limit = 108 * this._scale.scale_factor;
-            const width = grip && !this._side.vertical ? Math.min(w, limit) : w;
-            const height = grip && this._side.vertical ? Math.min(h, limit) : h;
+            // Ignore the temporary slide offset when the taskbar is being revealed.
             const rect = new Mtk.Rectangle({
-                x: Math.round(x + (w - width) / 2 - (grip ? 0 : this._frame.translation_x)),
-                y: Math.round(y + (h - height) / 2 - (grip ? 0 : this._frame.translation_y)),
-                width: Math.max(1, Math.round(width)),
-                height: Math.max(1, Math.round(height)),
+                x: Math.round(x - this._frame.translation_x),
+                y: Math.round(y - this._frame.translation_y),
+                width: Math.max(1, Math.round(w)),
+                height: Math.max(1, Math.round(h)),
             });
             const [valid, current] = win.get_icon_geometry();
             if (valid && current.equal(rect))
@@ -503,13 +499,13 @@ export default class LapisTouch extends Extension {
                 }
             }
         }
-        if (this._mode !== 2 || !this._tab || this._pressed || this._keyboardOpen())
+        if (this._mode !== 2 || this._pressed || this._keyboardOpen())
             return;
         if (!occupied) {
             this._stopHide();
-            if (this._tab.visible)
+            if (this._collapsed)
                 this._setCollapsed(false);
-        } else if (!this._tab.visible && !this._hideId) {
+        } else if (!this._collapsed && !this._hideId) {
             this._startHide();
         }
     }
@@ -602,49 +598,85 @@ export default class LapisTouch extends Extension {
         Main.layoutManager._queueUpdateRegions?.();
     }
 
-    _syncTab(compact, width, scale) {
+    _syncReveal(compact, width, scale) {
         this._mode = compact || this._reading ? 1 : this._settings.get_int('hide-mode');
         if (!this._mode) {
-            this._tab?.destroy();
-            this._tab = null;
+            this._revealBounds = null;
+            this._revealSwipe = null;
             return;
         }
-        if (!this._tab) {
-            const tab = new St.Button({accessible_name: 'Show taskbar', style_class: 'lt-tab',
-                can_focus: true, visible: false});
-            if (this._side.vertical) {
-                tab.style_class = 'lt-side-tab';
-                tab.set_child(new St.Widget({style_class: 'lt-side-grip', x_align: center, y_align: center}));
-                tab.x_align = tab.y_align = center;
-            }
-            this._tab = tab;
-            tab.connect('clicked', () => this._scheduleHide());
-            tab.connect('touch-event', (_, event) => {
-                if (event.type() === Clutter.EventType.TOUCH_END)
-                    this._scheduleHide();
-                return Clutter.EVENT_STOP;
-            });
-            Main.layoutManager.addChrome(tab);
-        }
         const monitor = this._side.local(Main.layoutManager.primaryMonitor);
-        const target = compact ? Math.min(width, 180 * scale) : width;
+        const depth = 28 * scale;
+        const target = compact ? Math.min(width, 240 * scale) : width;
         const start = this._side.vertical ? this._frame.y : this._frame.x;
-        const tab = this._side.screen({x: start + Math.round((width - target) / 2),
-            y: monitor.y + monitor.height - 24 * scale, width: target, height: 24 * scale});
-        this._tab.set_size(tab.width, tab.height);
-        this._tab.set_position(tab.x, tab.y);
+        this._revealBounds = this._side.screen({
+            x: start + Math.round((width - target) / 2),
+            y: monitor.y + monitor.height - depth,
+            width: target,
+            height: depth,
+        });
+    }
+
+    _edgeSwipe(event) {
+        const type = event.type();
+        if (type !== Clutter.EventType.TOUCH_BEGIN &&
+            type !== Clutter.EventType.TOUCH_UPDATE &&
+            type !== Clutter.EventType.TOUCH_END &&
+            type !== Clutter.EventType.TOUCH_CANCEL)
+            return Clutter.EVENT_PROPAGATE;
+        if (!this._available || !this._mode || !this._collapsed || !this._revealBounds ||
+            Main.sessionMode.isLocked || Main.overview.visible) {
+            this._revealSwipe = null;
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const slot = event.get_event_sequence()?.get_slot();
+        if (slot === undefined)
+            return Clutter.EVENT_PROPAGATE;
+        const [x, y] = event.get_coords();
+        if (type === Clutter.EventType.TOUCH_BEGIN) {
+            if (this._revealSwipe)
+                return Clutter.EVENT_PROPAGATE;
+            if (this._settings.get_boolean('stylus-guard') &&
+                GLib.get_monotonic_time() - (this._pen ?? 0) < 500000)
+                return Clutter.EVENT_PROPAGATE;
+            const b = this._revealBounds;
+            if (x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height)
+                this._revealSwipe = {slot, x, y, triggered: false};
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const r = this._revealSwipe;
+        if (!r || r.slot !== slot)
+            return Clutter.EVENT_PROPAGATE;
+        if (type === Clutter.EventType.TOUCH_CANCEL) {
+            this._revealSwipe = null;
+            return Clutter.EVENT_PROPAGATE;
+        }
+        const scale = this._scale.scale_factor;
+        const [dx, dy] = this._side.delta((x - r.x) / scale, (y - r.y) / scale);
+        const dist = Math.max(18, Math.round(this._settings.get_int('threshold') * 0.6));
+        let stop = r.triggered;
+        if (!r.triggered && -dy >= dist && -dy > Math.abs(dx) * 1.15) {
+            r.triggered = true;
+            stop = true;
+            this._scheduleHide();
+        }
+        if (type === Clutter.EventType.TOUCH_END)
+            this._revealSwipe = null;
+        return stop ? Clutter.EVENT_STOP : Clutter.EVENT_PROPAGATE;
     }
 
     _setCollapsed(collapsed) {
+        this._collapsed = collapsed;
+        if (!collapsed)
+            this._revealSwipe = null;
         const {height} = this._edge;
         const axis = this._side.translation;
         const offset = height * this._side.sign;
-        const tabSize = this._side.vertical ? this._tab?.width : this._tab?.height;
         const slide = collapsed && this._frame.visible && this._motion.enable_animations &&
             this._settings.get_boolean('auto-animate') && !this._sliding;
         // Keep the whole area reserved until the last visible animation frame.
         if (!slide)
-            this._reserve(collapsed ? tabSize : height);
+            this._reserve(collapsed ? 0 : height);
         const reveal = !this._frame.visible;
         if (slide) {
             this._sliding = true;
@@ -652,10 +684,11 @@ export default class LapisTouch extends Extension {
             frame.ease({[axis]: offset, duration: 135, mode: Clutter.AnimationMode.EASE_IN_CUBIC,
                 onStopped: finished => {
                     this._sliding = false;
-                    if (finished && frame === this._frame && this._tab?.visible) {
+                    if (finished && frame === this._frame && this._collapsed) {
                         frame.hide();
                         frame[axis] = 0;
-                        this._reserve(tabSize);
+                        this._reserve(0);
+                        this._queueIcons();
                     }
                 }});
         } else {
@@ -670,14 +703,12 @@ export default class LapisTouch extends Extension {
             this._frame[axis] = offset;
             this._frame.ease({[axis]: 0, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_CUBIC});
         }
-        if (this._tab)
-            this._tab.visible = this._available && collapsed;
         this._queueIcons();
     }
 
     _scheduleHide() {
         this._stopHide();
-        if (!this._tab || !this._available)
+        if (!this._mode || !this._available)
             return;
         this._setCollapsed(false);
         if (!Main.overview.visible && !this._keyboardOpen() && this._mode === 1)
@@ -747,7 +778,7 @@ export default class LapisTouch extends Extension {
             this._closePanel();
         const monitor = Main.layoutManager.primaryMonitor;
         this._stopHide();
-        this._tab?.hide();
+        this._revealSwipe = null;
         this._queueIcons();
         this._pressed = false;
         const overview = Main.overview.visible;
@@ -804,7 +835,7 @@ export default class LapisTouch extends Extension {
         const reserved = height + gap;
         this._edge = {...local, y: local.y + local.height - reserved, height: reserved};
         this._syncText();
-        this._syncTab(compact, width, scale);
+        this._syncReveal(compact, width, scale);
         if (collapsed)
             this._frame.hide();
         this._setCollapsed(collapsed);
@@ -971,7 +1002,7 @@ export default class LapisTouch extends Extension {
                 this._open();
             } else if (this._blocked) {
                 return Clutter.EVENT_STOP;
-            } else if (dy > s.threshold/2 && dy > Math.abs(dx) && this._tab && !overview.visible && !this._keyboardOpen()) {
+            } else if (dy > s.threshold/2 && dy > Math.abs(dx) && this._mode && !overview.visible && !this._keyboardOpen()) {
                 this._stopHide();
                 this._setCollapsed(true);
             } else if (key)

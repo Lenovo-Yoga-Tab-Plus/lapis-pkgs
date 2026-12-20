@@ -118,32 +118,38 @@ export default class Test extends LapisTouch {
                     throw new Error('Floating button missing in fullscreen');
             }
             await wait(350);
-            const tab = this._tab;
-            if (!tab?.mapped || this._frame.visible || tab.height < 24 ||
-                this._reserved !== tab.height || !tab.get_theme_node().get_background_image())
-                throw new Error('Missing reveal grip in mode ' + mode);
-            const [left, top] = tab.get_transformed_position();
-            const x = left + tab.width / 2;
-            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, top + 10);
-            await wait(80);
-            if (mode === 1) {
-                touch.notify_touch_motion(GLib.get_monotonic_time(), 0, x, top - 75);
-                await wait(80);
-            }
+            const bounds = this._revealBounds;
+            if (!this._collapsed || this._frame.visible || this._reserved !== 0 || !bounds)
+                throw new Error('Bad collapsed edge state in mode ' + mode);
+            const start = this._side.local(bounds);
+            const x = start.x + start.width / 2;
+            const y = start.y + start.height - 8;
+            // Plain tap at the edge must pass through instead of revealing.
+            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, y);
+            await wait(60);
+            touch.notify_touch_up(GLib.get_monotonic_time(), 0);
+            await wait(200);
+            if (this._frame.visible || !this._collapsed)
+                throw new Error('Edge tap revealed taskbar in mode ' + mode);
+            // Inward swipe from the edge reveals the taskbar.
+            touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, y);
+            await wait(60);
+            touch.notify_touch_motion(GLib.get_monotonic_time(), 0, x, y - 60);
+            await wait(60);
             touch.notify_touch_up(GLib.get_monotonic_time(), 0);
             await wait(350);
-            if (!this._frame.visible || tab.visible || this._reserved !== this._edge.height)
-                throw new Error('Grip failed to reveal taskbar in mode ' + mode);
+            if (!this._frame.visible || this._collapsed || this._reserved !== this._edge.height)
+                throw new Error('Edge swipe failed to reveal taskbar in mode ' + mode);
         }
         delete monitor.inFullscreen;
         this._position();
-        if (this._tab || !this._frame.visible)
-            throw new Error('Always visible retained the grip');
+        if (this._revealBounds || !this._frame.visible)
+            throw new Error('Always visible retained edge reveal bounds');
         // No window overlaps the dock on this empty desktop.
         this._settings.set_int('hide-mode', 2);
         this._setCollapsed(true);
         await wait(600);
-        if (!this._frame.visible || this._tab.visible)
+        if (!this._frame.visible || this._collapsed)
             throw new Error('Intellihide failed to reopen on an empty workspace');
         this._settings.set_int('hide-mode', 0);
     }
@@ -190,11 +196,19 @@ export default class Test extends LapisTouch {
         await wait(200);
         if (this._frame.visible || !tool.button.mapped)
             throw new Error('Button visibility depends on dock visibility');
-        if (!this._tab?.mapped || this._tab.width >= this._frame.width)
-            throw new Error('Game mode has no compact reveal grip');
-        await tap(this._tab);
-        if (!this._frame.mapped || this._tab.visible)
-            throw new Error('Game mode grip did not reveal the dock');
+        if (!this._collapsed || !this._revealBounds || this._revealBounds.width >= this._frame.width)
+            throw new Error('Game mode has no compact edge reveal zone');
+        const gb = this._revealBounds;
+        const gx = gb.x + gb.width / 2;
+        const gy = gb.y + gb.height - 8;
+        touch.notify_touch_down(GLib.get_monotonic_time(), 0, gx, gy);
+        await wait(60);
+        touch.notify_touch_motion(GLib.get_monotonic_time(), 0, gx, gy - 60);
+        await wait(60);
+        touch.notify_touch_up(GLib.get_monotonic_time(), 0);
+        await wait(350);
+        if (!this._frame.mapped || this._collapsed)
+            throw new Error('Game mode edge swipe did not reveal the dock');
         this._settings.set_boolean('game-mode', false);
         await wait(300);
         const b = tool.bounds;
@@ -300,9 +314,9 @@ export default class Test extends LapisTouch {
             this._stopHide();
             this._setCollapsed(true);
             await wait(400);
-            const [valid, grip] = win.get_icon_geometry();
-            if (!valid || grip.y !== this._tab.y || grip.width >= this._tab.width)
-                throw new Error('Minimize target missed the hidden dock grip');
+            const [valid] = win.get_icon_geometry();
+            if (valid)
+                throw new Error('Hidden dock kept stale minimize target');
             this._settings.set_int('hide-mode', 0);
             await wait(400);
             checkIcon();
@@ -334,16 +348,20 @@ export default class Test extends LapisTouch {
                 throw new Error('Bad work area or custom target on ' + edge.name);
             this._setCollapsed(true);
             await wait(400);
-            if (!this._tab.mapped || edge.local(this._tab).height !== 24 || this._reserved !== 24)
-                throw new Error('Incorrect grip on ' + edge.name);
-            const x = this._tab.x + this._tab.width / 2;
-            const y = this._tab.y + this._tab.height / 2;
+            if (!this._collapsed || !this._revealBounds || edge.local(this._revealBounds).height !== 28 || this._reserved !== 0)
+                throw new Error('Incorrect edge reveal zone on ' + edge.name);
+            const b = this._revealBounds;
+            const x = b.x + b.width / 2;
+            const y = b.y + b.height / 2;
+            const [mx, my] = edge.vertical ? [-60 * edge.sign, 0] : [0, -60 * edge.sign];
             touch.notify_touch_down(GLib.get_monotonic_time(), 0, x, y);
-            await wait(100);
+            await wait(80);
+            touch.notify_touch_motion(GLib.get_monotonic_time(), 0, x + mx, y + my);
+            await wait(80);
             touch.notify_touch_up(GLib.get_monotonic_time(), 0);
             await wait(400);
-            if (!this._frame.visible || this._tab.visible)
-                throw new Error('Grip failed on ' + edge.name);
+            if (!this._frame.visible || this._collapsed)
+                throw new Error('Edge swipe failed on ' + edge.name);
         }
         for (const key of ['size', 'custom-size', 'bar-edge'])
             s.reset(key);
