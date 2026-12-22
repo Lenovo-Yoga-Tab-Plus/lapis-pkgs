@@ -1,0 +1,33 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Desktop-aware launcher for Lapis tools:
+#   - On CutefishOS: launches native CutefishToolkit (C++20/Skia) UI
+#   - On GNOME / Plasma / others: launches original GTK4/libadwaita UI
+# Override with --cutefish, --gtk / --gnome, or LAPIS_UI=cutefish|gtk.
+
+APP="$(basename "$0")"
+UI="${LAPIS_UI:-auto}"
+
+case "${1:-}" in
+  --cutefish) UI=cutefish; shift ;;
+  --gtk|--gnome) UI=gtk; shift ;;
+esac
+
+if [ "$UI" = "auto" ]; then
+  case ":${XDG_CURRENT_DESKTOP:-}:" in
+    *:Cutefish:*|*:cutefish:*) UI=cutefish ;;
+  esac
+  case "${WAYLAND_DISPLAY:-}" in
+    cutefish-*) UI=cutefish ;;
+  esac
+fi
+
+if [ "$UI" = "cutefish" ] && [ -x "/usr/libexec/lapis-cutefish/$APP" ]; then
+  exec "/usr/libexec/lapis-cutefish/$APP" "$@"
+fi
+
+if [ -x "/usr/libexec/lapis-gnome/$APP" ]; then
+  exec "/usr/libexec/lapis-gnome/$APP" "$@"
+fi
+
+exec "/usr/libexec/lapis-cutefish/$APP" "$@"

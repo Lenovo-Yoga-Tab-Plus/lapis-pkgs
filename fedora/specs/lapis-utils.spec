@@ -1,6 +1,6 @@
 Name:           lapis-utils
 Version:        1.0
-Release:        102%{?dist}
+Release:        103%{?dist}
 Summary:        Slot, charge, camera, flashlight, pen, Dolby, OSK, MAC, auto-brightness, QDCM, and clock tools
 License:        GPL-2.0-only
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -59,7 +59,10 @@ install -Dm755 %{lapis_sourcedir}/lapis-touch-wake %{buildroot}/usr/bin/lapis-to
 install -Dm644 %{lapis_sourcedir}/lapis-touch-wake.service %{buildroot}/usr/lib/systemd/user/lapis-touch-wake.service
 install -dm755 %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants
 ln -s ../lapis-touch-wake.service %{buildroot}/usr/lib/systemd/user/graphical-session.target.wants/lapis-touch-wake.service
-install -Dm755 %{lapis_sourcedir}/lapis-control %{buildroot}/usr/bin/lapis-control
+install -Dm755 %{lapis_sourcedir}/lapis-control \
+    %{buildroot}/usr/libexec/lapis-gnome/lapis-control
+install -Dm755 %{lapis_sourcedir}/lapis-desktop-dispatch \
+    %{buildroot}/usr/bin/lapis-control
 install -Dm644 %{lapis_sourcedir}/page.lapis.Control.svg %{buildroot}/usr/share/icons/hicolor/scalable/apps/page.lapis.Control.svg
 install -Dm644 %{lapis_sourcedir}/page.lapis.Control.desktop %{buildroot}/usr/share/applications/page.lapis.Control.desktop
 install -Dm755 %{lapis_sourcedir}/lapis-hardware-mac %{buildroot}/usr/bin/lapis-hardware-mac
@@ -111,6 +114,8 @@ install -Dm644 %{lapis_sourcedir}/pen-extension.js \
 install -Dm644 %{lapis_sourcedir}/pen-metadata.json \
     %{buildroot}/usr/share/gnome-shell/extensions/pen@lapis/metadata.json
 install -Dm755 %{lapis_sourcedir}/lapis-pen-settings \
+    %{buildroot}/usr/libexec/lapis-gnome/lapis-pen-settings
+install -Dm755 %{lapis_sourcedir}/lapis-desktop-dispatch \
     %{buildroot}/usr/bin/lapis-pen-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Pen.desktop \
     %{buildroot}/usr/share/applications/page.lapis.Pen.desktop
@@ -203,6 +208,8 @@ install -Dm755 %{lapis_sourcedir}/lapis-extensions \
 install -Dm644 %{lapis_sourcedir}/lapis-extensions.service \
     %{buildroot}/usr/lib/systemd/user/lapis-extensions.service
 install -Dm755 %{lapis_sourcedir}/lapis-dolby-settings \
+    %{buildroot}/usr/libexec/lapis-gnome/lapis-dolby-settings
+install -Dm755 %{lapis_sourcedir}/lapis-desktop-dispatch \
     %{buildroot}/usr/bin/lapis-dolby-settings
 install -Dm644 %{lapis_sourcedir}/page.lapis.Dolby.desktop \
     %{buildroot}/usr/share/applications/page.lapis.Dolby.desktop
@@ -292,6 +299,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/lib/systemd/user/lapis-touch-wake.service
 /usr/lib/systemd/user/graphical-session.target.wants/lapis-touch-wake.service
 /usr/bin/lapis-control
+/usr/libexec/lapis-gnome/lapis-control
 /usr/share/icons/hicolor/scalable/apps/page.lapis.Control.svg
 /usr/share/applications/page.lapis.Control.desktop
 /usr/bin/lapis-hardware-mac
@@ -305,8 +313,10 @@ glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
 /usr/bin/lapis-clock
 /usr/bin/lapis-pen-button
 /usr/bin/lapis-pen-settings
+/usr/libexec/lapis-gnome/lapis-pen-settings
 /usr/bin/lapis-dolby
 /usr/bin/lapis-dolby-settings
+/usr/libexec/lapis-gnome/lapis-dolby-settings
 /usr/lib64/ladspa/lapis_swdap.so
 /usr/lib/lapis-dolby/libswdap.so
 /usr/lib/lapis-dolby/dax-default.xml
