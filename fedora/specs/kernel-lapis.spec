@@ -1,4 +1,4 @@
-%global lapis_rel 40
+%global lapis_rel 41
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -105,6 +105,7 @@ patch -Np1 -i %{lapis_sourcedir}/0025-lapis-splash-pen-rtc.patch
 patch -Np1 -i %{lapis_sourcedir}/0026-lapis-early-mapping.patch
 patch -Np1 -i %{lapis_sourcedir}/0027-lapis-apm-calibration.patch
 patch -Np1 -i %{lapis_sourcedir}/0028-lapis-soundwire-tx.patch
+patch -Np1 -i %{lapis_sourcedir}/0029-lapis-geni-uart-suspend-irq.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO

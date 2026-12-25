@@ -1,0 +1,48 @@
+diff --git a/drivers/tty/serial/qcom_geni_serial.c b/drivers/tty/serial/qcom_geni_serial.c
+--- a/drivers/tty/serial/qcom_geni_serial.c
++++ b/drivers/tty/serial/qcom_geni_serial.c
+@@ -1311,7 +1311,13 @@
+ 	/* Atomic console output queues tx_kick without taking the port lock. */
+ 	WRITE_ONCE(port->tx_kick_enabled, false);
+ 	irq_work_sync(&port->tx_kick);
+-	disable_irq(uport->irq);
++	/*
++	 * System suspend masks the UART IRQ before calling uart_suspend_port(),
++	 * which sets uport->suspended before invoking shutdown(). Avoid a nested
++	 * disable_irq() that resume cannot balance.
++	 */
++	if (!uport->suspended)
++		disable_irq(uport->irq);
+ 
+ 	uart_port_lock_irq(uport);
+ 	qcom_geni_serial_stop_tx(uport);
+@@ -2093,6 +2099,7 @@
+ 	struct qcom_geni_serial_port *port = dev_get_drvdata(dev);
+ 	struct uart_port *uport = &port->uport;
+ 	struct qcom_geni_private_data *private_data = uport->private_data;
++	bool irq_disabled = false;
+ 	int ret;
+ 
+ 	/*
+@@ -2104,7 +2111,21 @@
+ 		geni_icc_set_bw(&port->se);
+ 	}
+ 
++	/*
++	 * Mask the IRQ before uart_suspend_port() sets uport->suspended.
++	 * Once that flag is set the ISR returns IRQ_NONE without acknowledging
++	 * the hardware, but uart_suspend_port() keeps IRQs enabled until
++	 * shutdown() masks the line. A pending RX interrupt in that window
++	 * storms and makes the IRQ core disable the line permanently.
++	 */
++	if (tty_port_initialized(&uport->state->port)) {
++		disable_irq(uport->irq);
++		irq_disabled = true;
++	}
++
+ 	ret = uart_suspend_port(private_data->drv, uport);
++	if (irq_disabled && (ret || !uport->suspended))
++		enable_irq(uport->irq);
+ 	if (ret)
+ 		return ret;
+ 
