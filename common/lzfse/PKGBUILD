@@ -15,6 +15,7 @@ build() {
   cmake -S "$srcdir/lzfse" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DBUILD_SHARED_LIBS=ON
   cmake --build "$srcdir/build"
 }
