@@ -1,0 +1,39 @@
+pkgname=cutefish-calculator
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS calculator'
+arch=('aarch64')
+url='https://github.com/cutefishos/calculator'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework')
+makedepends=('git' 'cmake' 'ninja')
+_commit=64108a808b11a234a04659680d50d75433e0e6fc
+source=(
+  "git+https://github.com/cutefishos/calculator.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/calculator"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/calculator"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/calculator"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

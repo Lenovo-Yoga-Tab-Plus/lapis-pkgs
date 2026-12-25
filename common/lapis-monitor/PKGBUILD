@@ -1,0 +1,22 @@
+pkgname=lapis-monitor
+pkgver=1.0
+pkgrel=1
+pkgdesc='Live system monitor for the Cutefish menu bar'
+arch=('aarch64')
+url='https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-system-monitor')
+makedepends=('cmake' 'ninja')
+source=('CMakeLists.txt' 'lapis-monitor.service' 'main.cpp' 'metrics.h')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+build() {
+  cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build "$srcdir/build"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

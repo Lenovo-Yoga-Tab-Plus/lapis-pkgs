@@ -1,0 +1,39 @@
+pkgname=cutefish-qt-plugins
+pkgver=1.0
+pkgrel=1
+pkgdesc='Qt6 platform theme plugin for CutefishOS'
+arch=('aarch64')
+url='https://github.com/cutefishos/qt-plugins'
+license=('GPL-3.0-or-later')
+depends=('qt6-base' 'qt6-declarative')
+makedepends=('git' 'cmake' 'ninja')
+_commit=cd204c6691456d5badbf57ffe03d4f03e7f368cd
+source=(
+  "git+https://github.com/cutefishos/qt-plugins.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/qt-plugins"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/qt-plugins"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/qt-plugins"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

@@ -1,0 +1,42 @@
+pkgname=cutefish-toolkit
+pkgver=1.0
+pkgrel=1
+pkgdesc='Cutefish UI toolkit (Wayland + Skia on GLES)'
+arch=('aarch64')
+url='https://github.com/cutefishos/cutefish-toolkit'
+license=('GPL-3.0-or-later')
+depends=(
+  'wayland' 'mesa' 'libxkbcommon' 'libxcursor' 'fontconfig' 'freetype2'
+  'harfbuzz' 'icu' 'expat' 'libpng' 'libjpeg-turbo' 'zlib' 'libwebp'
+  'librsvg' 'systemd-libs'
+)
+makedepends=('git' 'cmake' 'ninja' 'gn' 'wayland-protocols' 'python' 'clang' 'llvm')
+_commit=aebcfd5b9fe76701636ea0b0fa28da428fb426bd
+source=(
+  "git+https://github.com/cutefishos/cutefish-toolkit.git#commit=${_commit}"
+  'lapis-toolkit.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir/cutefish-toolkit"
+  patch --batch --forward -p1 -i "$srcdir/lapis-toolkit.patch"
+  bash scripts/fetch-skia.sh || true
+  mkdir -p third_party/skia/bin
+  ln -sf /usr/bin/gn third_party/skia/bin/gn
+}
+
+build() {
+  cd "$srcdir/cutefish-toolkit"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/cutefish-toolkit"
+  DESTDIR="$pkgdir" cmake --install build
+}

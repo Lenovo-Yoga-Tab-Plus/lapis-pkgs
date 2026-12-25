@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cutefish Tweaks
+Comment=Customize CutefishOS appearance, Liquid Glass looks, Dock, gestures, keyboard, and Lapis hardware
+Exec=/usr/bin/cutefish-tweaks
+Icon=cutefish-tweaks
+Terminal=false
+Categories=Settings;DesktopSettings;Utility;
+Keywords=tweaks;theme;glass;dock;menubar;tablet;keyboard;gestures;dolby;flashlight;lapis;
+OnlyShowIn=Cutefish;
+StartupWMClass=cutefish-tweaks

@@ -235,6 +235,11 @@ for pkg in "${PKGS[@]}"; do
             done
             if [ "$cache_hit" -eq 1 ]; then
                 echo "### Reusing cached build for $pkg"
+                case "$pkg" in
+                    lzfse|cutefish-toolkit|cutefish-framework|cutefish-ghostty-vt|cutefish-core|cutefish-compositor)
+                        dnf -y install --allowerasing --nogpgcheck "${built[@]}"
+                        ;;
+                esac
                 continue
             fi
         fi
@@ -252,6 +257,21 @@ for pkg in "${PKGS[@]}"; do
         --define "_enable_debug_packages 0"
         --define "source_date_epoch_from_changelog 0"
     )
+    # Fetch pinned Git commits declared via "# lapis-git: <url> <40-hex-commit> <prefix>".
+    while read -r _marker git_url git_commit git_prefix; do
+        [ -n "${git_url:-}" ] || continue
+        if [[ ! "$git_commit" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Refusing unpinned git commit '$git_commit' for $pkg" >&2
+            exit 1
+        fi
+        echo "Fetching pinned git commit $git_commit from $git_url"
+        git_tmp="$(mktemp -d)"
+        git -C "$git_tmp" init -q
+        git -C "$git_tmp" fetch --depth 1 "$git_url" "$git_commit"
+        git -C "$git_tmp" archive --format=tar --prefix="${git_prefix}/" FETCH_HEAD | gzip -n > "$topdir/SOURCES/${git_prefix}.tar.gz"
+        rm -rf "$git_tmp"
+    done < <(awk '/^# lapis-git:[[:space:]]+/ { print $1, $3, $4, $5 }' "$spec")
+
     # rpmbuild does not download Source URLs. qrtr, hexagonrpc, and the
     # kernel tarball need that.
     while read -r source_url; do
@@ -304,6 +324,12 @@ for pkg in "${PKGS[@]}"; do
         printf '%s\n' "$pkg_hash"
         printf '%s\n' "${names[@]}"
     } > "$cache_file"
+
+    case "$pkg" in
+        lzfse|cutefish-toolkit|cutefish-framework|cutefish-ghostty-vt|cutefish-core|cutefish-compositor)
+            dnf -y install --allowerasing --nogpgcheck "${rpms[@]}"
+            ;;
+    esac
 
     rm -rf "$topdir"
     current_topdir=""

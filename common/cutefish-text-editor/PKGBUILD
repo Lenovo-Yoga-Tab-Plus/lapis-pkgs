@@ -1,0 +1,39 @@
+pkgname=cutefish-text-editor
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS text editor'
+arch=('aarch64')
+url='https://github.com/cutefishos/text-editor'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'pcre2')
+makedepends=('git' 'cmake' 'ninja')
+_commit=8761b5b90c4117fc5eb5248e9ebe0ba5b34fa4eb
+source=(
+  "git+https://github.com/cutefishos/text-editor.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/text-editor"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/text-editor"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/text-editor"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

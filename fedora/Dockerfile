@@ -16,6 +16,22 @@ RUN dnf -y install \
       libyaml-devel gnutls-devel libevent-devel \
       gstreamer1-devel gstreamer1-plugins-base-devel \
       binutils patchelf \
+      gn gettext acl \
+      wayland-devel wayland-protocols-devel \
+      mesa-libEGL-devel mesa-libGLES-devel mesa-libgbm-devel libdrm-devel \
+      libseat-devel libinput-devel pam-devel libxkbcommon-devel \
+      libXcursor-devel libxcb-devel xcb-util-devel \
+      fontconfig-devel freetype-devel harfbuzz-devel libicu-devel expat-devel \
+      libpng-devel libjpeg-turbo-devel zlib-ng-compat-devel libwebp-devel \
+      libtiff-devel libheif-devel libjxl-devel librsvg2-devel \
+      abseil-cpp-devel highway-devel lcms2-devel openjpeg2-devel \
+      pipewire-devel libva-devel \
+      libarchive-devel bzip2-devel libcurl-devel fuse3-devel xz-devel \
+      libmtp-devel libsmbclient-devel libssh-devel libzip-devel \
+      libical-devel pcre2-devel libxcrypt-devel \
+      qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtdeclarative-private-devel \
+      libavcodec-free-devel libavformat-free-devel libavutil-free-devel libswscale-free-devel \
+      mpv-devel \
     && dnf clean all
 
 COPY scripts/build-fedora-packages.sh /usr/local/bin/build-fedora-packages.sh

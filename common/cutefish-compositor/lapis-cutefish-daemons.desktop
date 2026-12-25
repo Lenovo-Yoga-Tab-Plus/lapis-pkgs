@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Lapis Tablet Hardware Bridge
+Comment=Dolby Atmos, Folio Cover, Auto-Brightness, Double-Tap Wake, and Tab Pen Pro for CutefishOS
+Exec=/usr/bin/lapis-cutefish-daemons
+OnlyShowIn=Cutefish;
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

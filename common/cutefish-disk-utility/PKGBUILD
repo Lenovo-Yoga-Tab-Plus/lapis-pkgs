@@ -1,0 +1,39 @@
+pkgname=cutefish-disk-utility
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS disk utility'
+arch=('aarch64')
+url='https://github.com/cutefishos/disk-utility'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'udisks2')
+makedepends=('git' 'cmake' 'ninja')
+_commit=130a2a8ef0c216615308adfc87f0f5a53c25986a
+source=(
+  "git+https://github.com/cutefishos/disk-utility.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/disk-utility"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/disk-utility"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/disk-utility"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

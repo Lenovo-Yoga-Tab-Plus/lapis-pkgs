@@ -1,0 +1,721 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Native Lapis (Lenovo Yoga Tab Plus TB520FU) hardware bridge for CutefishOS.
+
+Runs inside a Cutefish Wayland session (launched via XDG autostart) and brings
+all Lapis tablet hardware features natively to Cutefish:
+  1. Starts Dolby Atmos (lapis-dolby.service) and Folio cover sleep (lapis-folio.service).
+  2. Adaptive Auto-Brightness using the TB520FU Android monotone spline curve,
+     controlled live by org.cutefish.LapisTablet1.autoBrightness and driving
+     org.cutefish.Services /org/cutefish/Services/Brightness.
+  3. Novatek Double-Tap-to-Wake (/sys/bus/spi/devices/spi0.0/gesture_stats)
+     waking Cutefish via org.cutefish.LapisTablet1.wakeDisplay().
+  4. Tab Pen Pro session peer (org.lapis.Pen) wired to Cutefish Screenshot,
+     Overview, Launchpad, On-Screen Keyboard, Notes, and Pen Settings.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import math
+import os
+from pathlib import Path
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import gi
+
+gi.require_version("Gio", "2.0")
+gi.require_version("GLib", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+TABLET_BUS = "org.cutefish.LapisTablet1"
+TABLET_PATH = "/org/cutefish/LapisTablet1"
+TABLET_IFACE = "org.cutefish.LapisTablet1"
+
+BRIGHT_BUS = "org.cutefish.Services"
+BRIGHT_PATH = "/org/cutefish/Services/Brightness"
+BRIGHT_IFACE = "org.cutefish.Services.Brightness"
+
+SENSOR_BUS = "net.hadess.SensorProxy"
+SENSOR_PATH = "/net/hadess/SensorProxy"
+
+GESTURE_STATS = Path("/sys/bus/spi/devices/spi0.0/gesture_stats")
+OFFSET_PATH = Path(GLib.get_user_state_dir()) / "lapis" / "autobright-cutefish-offset"
+
+# TB520FU Android framework overlay lux -> nits curve.
+LUX = [0, 5, 15, 40, 100, 180, 400, 550, 1000, 1500, 2000, 2500, 3000, 4000, 5000]
+NITS = [8, 8, 30, 70, 100, 120, 150, 180, 210, 270, 340, 420, 480, 550, 650]
+
+# Vendor display screenBrightnessMap: (fraction, nits).
+PANEL = [
+    (0.0000, 0.2289), (0.0195, 4.4509), (0.0392, 6.8769), (0.0587, 11.6512),
+    (0.0784, 18.5109), (0.0980, 27.5286), (0.1176, 38.3354), (0.1372, 49.5442),
+    (0.1568, 64.2686), (0.1764, 81.6825), (0.1961, 99.8549), (0.2156, 117.9603),
+    (0.2353, 132.6605), (0.2548, 153.7292), (0.2744, 177.8811), (0.2941, 203.9206),
+    (0.3136, 232.8468), (0.3333, 265.5024), (0.3528, 300.7833), (0.3725, 339.1603),
+    (0.3921, 379.3092), (0.4117, 422.9130), (0.4313, 467.6717), (0.4509, 515.9362),
+    (0.4705, 567.4022), (0.4902, 621.2638), (0.5097, 652.9980), (0.5294, 657.4003),
+    (0.5490, 663.0907), (0.5686, 666.9472), (0.5882, 672.5456), (0.6077, 677.9654),
+    (0.6274, 682.5966), (0.6471, 687.7337), (0.6666, 691.9226), (0.6862, 697.3131),
+    (0.7058, 701.3130), (0.7254, 707.0514), (0.7451, 712.5063), (0.7646, 718.2969),
+    (0.7843, 723.9837), (0.8038, 728.3262), (0.8235, 734.2028), (0.8431, 739.4332),
+    (0.8627, 744.2439), (0.8823, 750.5568), (0.9018, 755.1467), (0.9215, 760.6885),
+    (0.9412, 766.5874), (0.9607, 770.8062), (0.9803, 776.6059), (1.0000, 782.4283),
+]
+
+PEN_INTROSPECTION = """
+<node>
+  <interface name="org.lapis.Pen">
+    <method name="ShowToolbox"/>
+    <method name="RunAction">
+      <arg type="s" direction="in" name="name"/>
+    </method>
+    <method name="Dismiss"/>
+    <method name="SetActive">
+      <arg type="b" direction="in" name="active"/>
+    </method>
+  </interface>
+</node>
+"""
+
+NOTE_CANDIDATES = [
+    "com.github.flxzt.rnote.desktop",
+    "com.github.xournalpp.xournalpp.desktop",
+    "cutefish-text-editor.desktop",
+    "org.gnome.TextEditor.desktop",
+]
+
+
+def log(msg: str) -> None:
+    print(f"lapis-cutefish-daemons: {msg}", flush=True)
+
+
+def monotone_slopes(xs, ys):
+    slopes = [(ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]) for i in range(len(xs) - 1)]
+    tangents = [0.0] * len(xs)
+    tangents[0] = slopes[0]
+    tangents[-1] = slopes[-1]
+    for i in range(1, len(xs) - 1):
+        tangents[i] = 0.0 if slopes[i - 1] * slopes[i] <= 0 else (slopes[i - 1] + slopes[i]) / 2
+    for i, slope in enumerate(slopes):
+        if slope == 0:
+            tangents[i] = tangents[i + 1] = 0.0
+            continue
+        a, b = tangents[i] / slope, tangents[i + 1] / slope
+        norm = a * a + b * b
+        if norm > 9:
+            scale = 3.0 / math.sqrt(norm)
+            tangents[i] = scale * a * slope
+            tangents[i + 1] = scale * b * slope
+    return tangents
+
+
+TANGENTS = monotone_slopes(LUX, NITS)
+
+
+def lux_to_percent(lux: float) -> float:
+    if lux <= LUX[0]:
+        nits = NITS[0]
+    elif lux >= LUX[-1]:
+        nits = NITS[-1]
+    else:
+        hi = 1
+        while LUX[hi] < lux:
+            hi += 1
+        lo = hi - 1
+        span = LUX[hi] - LUX[lo]
+        t = (lux - LUX[lo]) / span
+        t2, t3 = t * t, t * t * t
+        nits = (
+            (2 * t3 - 3 * t2 + 1) * NITS[lo]
+            + (t3 - 2 * t2 + t) * span * TANGENTS[lo]
+            + (-2 * t3 + 3 * t2) * NITS[hi]
+            + (t3 - t2) * span * TANGENTS[hi]
+        )
+    if nits <= PANEL[0][1]:
+        frac = PANEL[0][0]
+    elif nits >= PANEL[-1][1]:
+        frac = PANEL[-1][0]
+    else:
+        frac = PANEL[-1][0]
+        for i in range(1, len(PANEL)):
+            lo_f, lo_n = PANEL[i - 1]
+            hi_f, hi_n = PANEL[i]
+            if nits <= hi_n:
+                frac = lo_f + (nits - lo_n) / (hi_n - lo_n) * (hi_f - lo_f)
+                break
+    return max(3.0, min(100.0, frac * 100.0))
+
+
+def spawn_detached(argv: list[str]) -> None:
+    try:
+        p = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        threading.Thread(target=p.wait, daemon=True).start()
+    except OSError as exc:
+        log(f"spawn {argv[0]}: {exc}")
+
+
+def start_shared_lapis_services() -> None:
+    env_vars = [
+        k for k in (
+            "XDG_CURRENT_DESKTOP",
+            "XDG_SESSION_DESKTOP",
+            "WAYLAND_DISPLAY",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "GSETTINGS_BACKEND",
+            "QT_QPA_PLATFORMTHEME",
+            "XDG_CONFIG_HOME",
+        )
+        if os.environ.get(k)
+    ]
+    if env_vars:
+        subprocess.run(["systemctl", "--user", "import-environment", *env_vars], check=False)
+
+    # Activate graphical-session.target via cutefish-session.target so
+    # xdg-desktop-portal and xdg-desktop-portal-cutefish start cleanly (required
+    # for GTK4/libadwaita dark mode, FileChooser, ScreenCast, etc.).
+    res = subprocess.run(
+        ["systemctl", "--user", "start", "cutefish-session.target"],
+        check=False, capture_output=True, text=True,
+    )
+    if res.returncode == 0:
+        log("started cutefish-session.target (graphical-session.target active)")
+    else:
+        log(f"cutefish-session.target: {res.stderr.strip()}")
+
+    # Prevent GNOME-only lapis-autobright from fighting CutefishAutoBright.
+    subprocess.run(["systemctl", "--user", "stop", "lapis-autobright.service"], check=False)
+
+    for unit in (
+        "xdg-desktop-portal-cutefish.service",
+        "xdg-desktop-portal.service",
+        "lapis-dolby.service",
+        "lapis-folio.service",
+    ):
+        u = subprocess.run(["systemctl", "--user", "start", unit], check=False, capture_output=True, text=True)
+        if u.returncode == 0:
+            log(f"started {unit}")
+        else:
+            log(f"{unit}: {u.stderr.strip()}")
+
+
+def stop_session_target() -> None:
+    subprocess.run(["systemctl", "--user", "stop", "cutefish-session.target"], check=False)
+
+
+class CutefishGtkSync:
+    """Keep GTK3, GTK4, libadwaita, and dconf/gsettings synced with Cutefish Appearance."""
+
+    APPEARANCE_BUS = "org.cutefish.Services"
+    APPEARANCE_PATH = "/org/cutefish/Services/Appearance"
+    APPEARANCE_IFACE = "org.cutefish.Services.Appearance"
+
+    def __init__(self, session_bus: Gio.DBusConnection) -> None:
+        self.bus = session_bus
+        for sig in (
+            "darkModeChanged",
+            "iconThemeChanged",
+            "cursorThemeChanged",
+            "cursorSizeChanged",
+            "systemFontChanged",
+            "systemFontPointSizeChanged",
+        ):
+            self.bus.signal_subscribe(
+                self.APPEARANCE_BUS, self.APPEARANCE_IFACE, sig, self.APPEARANCE_PATH, None,
+                Gio.DBusSignalFlags.NONE, self._on_changed, None,
+            )
+        self.sync()
+
+    def _on_changed(self, *_args) -> None:
+        self.sync()
+
+    def _props(self) -> dict:
+        try:
+            res = self.bus.call_sync(
+                self.APPEARANCE_BUS, self.APPEARANCE_PATH,
+                "org.freedesktop.DBus.Properties", "GetAll",
+                GLib.Variant("(s)", (self.APPEARANCE_IFACE,)),
+                GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE, 2000, None,
+            )
+            return res.unpack()[0]
+        except GLib.Error as exc:
+            log(f"appearance GetAll: {exc.message}")
+            return {}
+
+    def sync(self) -> None:
+        props = self._props()
+        if not props:
+            return
+        dark = bool(props.get("isDarkMode", True))
+        font = str(props.get("systemFont", "Inter"))
+        font_size = float(props.get("systemFontPointSize", 11.0))
+        font_name = f"{font} {int(font_size) if font_size.is_integer() else font_size:g}"
+        icon_theme = str(props.get("iconTheme", "Cutefish"))
+        cursor_theme = str(props.get("cursorTheme", "default"))
+        cursor_size = int(props.get("cursorSize", 24))
+        gtk_theme = "Adwaita-dark" if dark else "Adwaita"
+        scheme = "prefer-dark" if dark else "default"
+
+        gtk_ini_body = (
+            "[Settings]\n"
+            f"gtk-application-prefer-dark-theme={'true' if dark else 'false'}\n"
+            f"gtk-theme-name={gtk_theme}\n"
+            f"gtk-icon-theme-name={icon_theme}\n"
+            f"gtk-font-name={font_name}\n"
+            f"gtk-cursor-theme-name={cursor_theme}\n"
+            f"gtk-cursor-theme-size={cursor_size}\n"
+            "gtk-decoration-layout=close,minimize,maximize:\n"
+            "gtk-enable-animations=true\n"
+        )
+        for ver in ("gtk-3.0", "gtk-4.0"):
+            ini_path = Path.home() / ".config" / ver / "settings.ini"
+            ini_path.parent.mkdir(parents=True, exist_ok=True)
+            ini_path.write_text(gtk_ini_body)
+
+        # Also mirror into default dconf backend (for GTK apps launched without GSETTINGS_BACKEND=keyfile).
+        dconf_env = os.environ.copy()
+        dconf_env.pop("GSETTINGS_BACKEND", None)
+        if shutil.which("gsettings"):
+            for key, val in (
+                ("color-scheme", scheme),
+                ("gtk-theme", gtk_theme),
+                ("icon-theme", icon_theme),
+                ("font-name", font_name),
+            ):
+                subprocess.run(
+                    ["gsettings", "set", "org.gnome.desktop.interface", key, val],
+                    env=dconf_env, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                )
+        log(f"synced GTK3/GTK4/dconf theme (dark={dark}, icon={icon_theme}, font={font_name})")
+
+
+class CutefishAutoBright:
+    def __init__(self, session_bus: Gio.DBusConnection, system_bus: Gio.DBusConnection) -> None:
+        self.session_bus = session_bus
+        self.system_bus = system_bus
+        self.enabled = False
+        self.claimed = False
+        self.lux: float | None = None
+        self.filtered_lux: float | None = None
+        self.candidate_target: float | None = None
+        self.candidate_since = 0.0
+        self.target_pct: float | None = None
+        self.current_pct: float = self._read_brightness()
+        self.last_written_pct: int | None = None
+        self.last_write_time = 0.0
+        self.last_tick = time.monotonic()
+        self.offset = self._load_offset()
+
+        self.sensor_proxy = Gio.DBusProxy.new_sync(
+            system_bus, Gio.DBusProxyFlags.NONE, None, SENSOR_BUS, SENSOR_PATH, SENSOR_BUS, None
+        )
+        self.sensor_proxy.connect("g-properties-changed", self._on_sensor_changed)
+
+        session_bus.signal_subscribe(
+            TABLET_BUS, TABLET_IFACE, "settingsChanged", TABLET_PATH, None,
+            Gio.DBusSignalFlags.NONE, self._on_tablet_settings_changed, None,
+        )
+        session_bus.signal_subscribe(
+            BRIGHT_BUS, BRIGHT_IFACE, "brightnessChanged", BRIGHT_PATH, None,
+            Gio.DBusSignalFlags.NONE, self._on_brightness_changed, None,
+        )
+        self._sync_enabled()
+        GLib.timeout_add(120, self._tick)
+
+    def _load_offset(self) -> float:
+        try:
+            return max(-35.0, min(35.0, float(OFFSET_PATH.read_text().strip())))
+        except (OSError, ValueError):
+            return 0.0
+
+    def _save_offset(self) -> None:
+        try:
+            OFFSET_PATH.parent.mkdir(parents=True, exist_ok=True)
+            OFFSET_PATH.write_text(f"{self.offset:.2f}\n")
+        except OSError:
+            pass
+
+    def _read_brightness(self) -> float:
+        try:
+            res = self.session_bus.call_sync(
+                BRIGHT_BUS, BRIGHT_PATH, "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", (BRIGHT_IFACE, "brightness")),
+                GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NONE, 1500, None,
+            )
+            return float(res.unpack()[0])
+        except GLib.Error:
+            return 45.0
+
+    def _set_brightness(self, pct: int) -> None:
+        pct = max(2, min(100, int(pct)))
+        if pct == self.last_written_pct:
+            return
+        try:
+            self.session_bus.call_sync(
+                BRIGHT_BUS, BRIGHT_PATH, BRIGHT_IFACE, "setValue",
+                GLib.Variant("(i)", (pct,)), None, Gio.DBusCallFlags.NONE, 1500, None,
+            )
+            self.last_written_pct = pct
+            self.last_write_time = time.monotonic()
+        except GLib.Error:
+            pass
+
+    def _read_enabled(self) -> bool:
+        try:
+            res = self.session_bus.call_sync(
+                TABLET_BUS, TABLET_PATH, "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", (TABLET_IFACE, "autoBrightness")),
+                GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NO_AUTO_START, 1500, None,
+            )
+            auto_on = bool(res.unpack()[0])
+            if not auto_on:
+                return False
+            reading = self.session_bus.call_sync(
+                TABLET_BUS, TABLET_PATH, "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", (TABLET_IFACE, "readingMode")),
+                GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NO_AUTO_START, 1500, None,
+            )
+            if bool(reading.unpack()[0]):
+                return False
+            return True
+        except GLib.Error:
+            flag = Path.home() / ".config" / "lapis" / "autobright-cutefish"
+            if flag.exists():
+                return flag.read_text().strip() != "0"
+            return True
+
+    def _sync_enabled(self) -> None:
+        want = self._read_enabled()
+        if want == self.enabled:
+            return
+        self.enabled = want
+        if want:
+            self._claim_light()
+        else:
+            self._release_light()
+        log(f"auto-brightness {'enabled' if want else 'disabled'}")
+
+    def _claim_light(self) -> None:
+        if self.claimed:
+            return
+        try:
+            has = self.sensor_proxy.get_cached_property("HasAmbientLight")
+            if has is not None and not has.unpack():
+                return
+            self.sensor_proxy.call_sync("ClaimLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+            self.claimed = True
+            lvl = self.sensor_proxy.get_cached_property("LightLevel")
+            if lvl is not None:
+                self._ingest_lux(float(lvl.unpack()))
+        except GLib.Error as exc:
+            log(f"ClaimLight: {exc.message}")
+
+    def _release_light(self) -> None:
+        if not self.claimed:
+            return
+        try:
+            self.sensor_proxy.call_sync("ReleaseLight", None, Gio.DBusCallFlags.NONE, 2000, None)
+        except GLib.Error:
+            pass
+        self.claimed = False
+
+    def _on_tablet_settings_changed(self, *_args) -> None:
+        self._sync_enabled()
+
+    def _on_brightness_changed(self, *_args) -> None:
+        now = time.monotonic()
+        actual = self._read_brightness()
+        self.current_pct = actual
+        # Ignore our own writes; treat external slider moves as user preference offset.
+        if self.enabled and (now - self.last_write_time) > 0.6 and self.filtered_lux is not None:
+            base = lux_to_percent(self.filtered_lux)
+            self.offset = max(-35.0, min(35.0, actual - base))
+            self.target_pct = actual
+            self.last_written_pct = int(round(actual))
+            self._save_offset()
+
+    def _on_sensor_changed(self, _proxy, changed: GLib.Variant, _invalidated) -> None:
+        props = changed.unpack()
+        if "LightLevel" in props and self.enabled:
+            self._ingest_lux(float(props["LightLevel"]))
+
+    def _ingest_lux(self, lux: float) -> None:
+        self.lux = max(0.0, lux)
+        if self.filtered_lux is None:
+            self.filtered_lux = self.lux
+        else:
+            self.filtered_lux = 0.35 * self.lux + 0.65 * self.filtered_lux
+
+    def _tick(self) -> bool:
+        now = time.monotonic()
+        dt = max(0.02, min(1.0, now - self.last_tick))
+        self.last_tick = now
+
+        if not self.enabled or not self.claimed or self.filtered_lux is None:
+            return True
+
+        desired = max(3.0, min(100.0, lux_to_percent(self.filtered_lux) + self.offset))
+        if self.target_pct is None:
+            self.target_pct = desired
+        else:
+            diff = abs(desired - self.target_pct)
+            # Dark-room ALS noise between 0..55 lux needs longer 6s hold to avoid hunting.
+            hold = 6.0 if self.filtered_lux <= 55.0 else 1.2
+            if diff >= 2.5:
+                if self.candidate_target is None or abs(desired - self.candidate_target) > 4.0:
+                    self.candidate_target = desired
+                    self.candidate_since = now
+                elif (now - self.candidate_since) >= hold:
+                    self.target_pct = desired
+                    self.candidate_target = None
+            else:
+                self.candidate_target = None
+
+        delta = self.target_pct - self.current_pct
+        if abs(delta) >= 0.6:
+            rate = 6.0 if abs(delta) > 15.0 else 4.0
+            step = math.copysign(min(abs(delta), rate * dt), delta)
+            self.current_pct = max(3.0, min(100.0, self.current_pct + step))
+            self._set_brightness(int(round(self.current_pct)))
+        return True
+
+    def shutdown(self) -> None:
+        self._release_light()
+
+
+def start_dt2w_monitor(session_bus: Gio.DBusConnection) -> None:
+    if not GESTURE_STATS.exists():
+        log("gesture_stats absent; double-tap wake monitor skipped")
+        return
+
+    def read_count(fd: int) -> int:
+        payload = os.pread(fd, 4096, 0)
+        if not payload:
+            raise OSError("touchscreen removed")
+        fields = dict(pair.split(b"=", 1) for pair in payload.split())
+        return int(fields[b"double_taps"])
+
+    def worker() -> None:
+        try:
+            with GESTURE_STATS.open("rb", buffering=0) as stats:
+                fd = stats.fileno()
+                poller = select.poll()
+                poller.register(fd, select.POLLPRI)
+                last = read_count(fd)
+                log(f"double-tap wake monitor active (count={last})")
+                while poller.poll():
+                    count = read_count(fd)
+                    if count > last:
+                        try:
+                            session_bus.call_sync(
+                                TABLET_BUS, TABLET_PATH, TABLET_IFACE, "wakeDisplay",
+                                None, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None,
+                            )
+                            log(f"woke Cutefish display on double tap #{count}")
+                        except GLib.Error as exc:
+                            log(f"wakeDisplay failed: {exc.message}")
+                    last = count
+        except OSError as exc:
+            log(f"dt2w monitor exited: {exc}")
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+class CutefishPenPeer:
+    def __init__(self, session_bus: Gio.DBusConnection) -> None:
+        self.bus = session_bus
+        self.node_info = Gio.DBusNodeInfo.new_for_xml(PEN_INTROSPECTION)
+        self.reg_id = session_bus.register_object(
+            "/org/lapis/Pen",
+            self.node_info.interfaces[0],
+            self._on_method_call,
+            None,
+            None,
+        )
+        self.owner_id = Gio.bus_own_name_on_connection(
+            session_bus,
+            "org.lapis.Pen",
+            Gio.BusNameOwnerFlags.ALLOW_REPLACEMENT | Gio.BusNameOwnerFlags.REPLACE,
+            lambda *_a: log("owned org.lapis.Pen for Cutefish"),
+            lambda *_a: log("lost org.lapis.Pen"),
+        )
+
+    def _call_tablet(self, method: str) -> None:
+        try:
+            self.bus.call_sync(
+                TABLET_BUS, TABLET_PATH, TABLET_IFACE, method,
+                None, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None,
+            )
+        except GLib.Error as exc:
+            log(f"tablet.{method}: {exc.message}")
+
+    def _take_screenshot(self) -> None:
+        try:
+            self.bus.call_sync(
+                "org.cutefish.Screenshot", "/Screenshot", "org.cutefish.Screenshot",
+                "startCaptureMode", None, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None,
+            )
+            return
+        except GLib.Error:
+            pass
+        if shutil.which("cutefish-screenshot"):
+            spawn_detached(["cutefish-screenshot"])
+
+    def _launch_notes(self) -> None:
+        data_dirs = [
+            os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")),
+            *os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":"),
+        ]
+        for desktop in NOTE_CANDIDATES:
+            for root in data_dirs:
+                if os.path.isfile(os.path.join(root, "applications", desktop)):
+                    if shutil.which("gtk-launch"):
+                        spawn_detached(["gtk-launch", desktop])
+                        return
+        if shutil.which("cutefish-text-editor"):
+            spawn_detached(["cutefish-text-editor"])
+
+    def _run_action(self, name: str) -> None:
+        log(f"pen action: {name}")
+        if name == "screenshot":
+            self._take_screenshot()
+        elif name == "overview":
+            self._call_tablet("toggleOverview")
+        elif name == "launchpad":
+            self._call_tablet("toggleLaunchpad")
+        elif name == "keyboard":
+            self._call_tablet("toggleKeyboard")
+        elif name in ("note", "easyjot"):
+            self._launch_notes()
+        elif name == "settings":
+            spawn_detached(["lapis-pen-settings"])
+        else:
+            self._call_tablet("toggleControlCenter")
+
+    def _on_method_call(self, _conn, _sender, _path, _iface, method, params, invocation) -> None:
+        if method == "RunAction":
+            self._run_action(params.unpack()[0])
+        elif method == "ShowToolbox":
+            self._call_float("ShowToolbox")
+        elif method == "Dismiss":
+            self._call_float("Dismiss")
+        elif method == "SetActive":
+            self._call_float("SetActive", params)
+        invocation.return_value(None)
+
+    def _call_float(self, method: str, params=None) -> None:
+        try:
+            self.bus.call_sync(
+                "org.lapis.PenFloat", "/org/lapis/PenFloat", "org.lapis.PenFloat", method,
+                params, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None,
+            )
+        except GLib.Error as exc:
+            log(f"pen float {method}: {exc.message}")
+
+
+def acquire_instance_lock():
+    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    lock_path = runtime_dir / "lapis-cutefish-daemons.lock"
+    lock_file = lock_path.open("w")
+    try:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock_file.close()
+        return None
+    lock_file.seek(0)
+    lock_file.truncate()
+    lock_file.write(f"{os.getpid()}\n")
+    lock_file.flush()
+    return lock_file
+
+
+def main() -> int:
+    desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":")
+    if "Cutefish" not in desktops and not os.environ.get("LAPIS_CUTEFISH_FORCE"):
+        return 0
+
+    lock_file = acquire_instance_lock()
+    if lock_file is None:
+        log("another instance is already running; exiting")
+        return 0
+
+    start_shared_lapis_services()
+    session_bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+    autobright = CutefishAutoBright(session_bus, system_bus)
+    _gtk_sync = CutefishGtkSync(session_bus)
+    start_dt2w_monitor(session_bus)
+    _pen = CutefishPenPeer(session_bus)
+    float_proc: subprocess.Popen | None = None
+    float_bin = "/usr/libexec/lapis-cutefish/lapis-pen-float"
+    if os.path.isfile(float_bin):
+        try:
+            float_proc = subprocess.Popen(
+                [float_bin],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            log("started pen floating icon")
+        except OSError as exc:
+            log(f"spawn {float_bin}: {exc}")
+
+    loop = GLib.MainLoop()
+    stopping = False
+
+    def stop(*_a):
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
+        autobright.shutdown()
+        if float_proc is not None and float_proc.poll() is None:
+            try:
+                float_proc.terminate()
+            except OSError:
+                pass
+        stop_session_target()
+        loop.quit()
+
+    seen_compositor = False
+
+    def on_compositor_appeared(*_a):
+        nonlocal seen_compositor
+        seen_compositor = True
+
+    def on_compositor_vanished(*_a):
+        if seen_compositor:
+            log("Cutefish compositor exited; shutting down daemon")
+            stop()
+
+    Gio.bus_watch_name_on_connection(
+        session_bus,
+        TABLET_BUS,
+        Gio.BusNameWatcherFlags.NONE,
+        on_compositor_appeared,
+        on_compositor_vanished,
+    )
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    log("ready")
+    loop.run()
+    lock_file.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

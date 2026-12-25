@@ -1,0 +1,591 @@
+diff --git a/src/pages/software/softwarepage.cpp b/src/pages/software/softwarepage.cpp
+new file mode 100644
+index 0000000..4320a84
+--- /dev/null
++++ b/src/pages/software/softwarepage.cpp
+@@ -0,0 +1,51 @@
++// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
++// SPDX-License-Identifier: BSD-3-Clause
++
++#include <unistd.h>
++
++#include "base/i18n.h"
++#include "widgets/card.h"
++#include "widgets/listrow.h"
++#include "widgets/sections.h"
++#include "window/page.h"
++#include "window/pagelist.h"
++
++using namespace cutefish::ui;
++using cutefish::i18n::tr;
++
++namespace settings {
++
++namespace {
++
++void launchStore()
++{
++    const pid_t pid = fork();
++    if (pid == 0) {
++        setsid();
++        execlp("gnome-software", "gnome-software", nullptr);
++        _exit(127);
++    }
++}
++
++class SoftwarePage : public Page
++{
++public:
++    explicit SoftwarePage(SettingsWindow& window)
++        : Page(window, tr("Software"))
++    {
++        Section* section = content()->addChild<Section>(tr("Applications"));
++        Card* card = section->addChild<Card>(Card::Style::List);
++        ListRow* open = card->addChild<ListRow>(tr("Open Software"));
++        open->addContent<TrailingIcon>("chevron-right", 16);
++        open->onClicked = [] { launchStore(); };
++        section->addChild<Footnote>(tr("Browse, install, and update applications."));
++    }
++};
++
++} // namespace
++
++static const PageRegistration registration(
++        "software",
++        [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<SoftwarePage>(window); });
++
++} // namespace settings
+diff --git a/src/pages/touchscreen/touchscreenpage.cpp b/src/pages/touchscreen/touchscreenpage.cpp
+index c62af4a..314f7cc 100644
+--- a/src/pages/touchscreen/touchscreenpage.cpp
++++ b/src/pages/touchscreen/touchscreenpage.cpp
+@@ -2,14 +2,21 @@
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+ #include <algorithm>
++#include <cmath>
++#include <cstdint>
+ #include <string>
++#include <unistd.h>
+ #include <vector>
+ 
+ #include "base/i18n.h"
+ #include "pages/input/availability.h"
+ #include "pages/input/compositorservice.h"
++#include "ui/slider.h"
+ #include "widgets/card.h"
+ #include "widgets/listrow.h"
++#include "widgets/rowcombobox.h"
++#include "widgets/sections.h"
++#include "widgets/sliderrow.h"
+ #include "window/page.h"
+ #include "window/pagelist.h"
+ 
+@@ -21,44 +28,445 @@ namespace settings {
+ 
+ namespace {
+ 
++void launchDetached(const char* program)
++{
++    pid_t pid = fork();
++    if (pid == 0) {
++        setsid();
++        execlp(program, program, nullptr);
++        _exit(127);
++    }
++}
++
+ class TouchscreenPage : public Page
+ {
+ public:
+     explicit TouchscreenPage(SettingsWindow& window)
+-        : Page(window, tr("Touchscreen"))
+-        , m_service("org.cutefish.Touchscreen1")
++        : Page(window, tr("Tablet & Touch"))
++        , m_touch("org.cutefish.Touchscreen1")
++        , m_tablet("org.cutefish.LapisTablet1")
+     {
+-        m_card = content()->addChild<Card>(Card::Style::List);
+-        m_changed = m_service.changed.connect([this] { update(); });
+-        update();
++        // --- Tablet Experience ---
++        m_tabletSection = content()->addChild<Section>(tr("Tablet Experience"));
++        Card* tabletCard = m_tabletSection->addChild<Card>(Card::Style::List);
++        m_autoRotate = tabletCard->addChild<SwitchRow>(tr("Auto-Rotate Screen"));
++        m_autoRotate->onToggled = [this](bool v) { m_tablet.call("setAutoRotate", v); };
++
++        m_edgeGestures = tabletCard->addChild<SwitchRow>(tr("Edge & Multi-Finger Touch Gestures"));
++        m_edgeGestures->onToggled = [this](bool v) { m_tablet.call("setEdgeGestures", v); };
++
++        m_orientationInfo = tabletCard->addChild<InfoRow>(tr("Current Orientation"), tr("Normal"));
++        m_keyboardInfo = tabletCard->addChild<InfoRow>(tr("Physical Keyboard"), tr("Disconnected"));
++
++        m_tabletSection->addChild<Footnote>(
++                tr("Swipe up from bottom for Dock, Overview, or Launchpad. Swipe down from top-right for Control "
++                   "Center or top-left for Notifications. Use 3 fingers to switch workspaces or open Overview."));
++
++        // --- On-Screen Keyboard ---
++        m_oskSection = content()->addChild<Section>(tr("On-Screen Keyboard"));
++        Card* oskCard = m_oskSection->addChild<Card>(Card::Style::List);
++
++        m_oskAutoShow = oskCard->addChild<SwitchRow>(tr("Show Automatically on Text Fields"));
++        m_oskAutoShow->onToggled = [this](bool v) { m_tablet.call("setOskAutoShow", v); };
++
++        m_oskHidePhysical = oskCard->addChild<SwitchRow>(tr("Hide When Physical Keyboard Is Connected"));
++        m_oskHidePhysical->onToggled = [this](bool v) { m_tablet.call("setOskHideWithPhysicalKeyboard", v); };
++
++        m_oskSplit = oskCard->addChild<SwitchRow>(tr("Split Thumb Layout"));
++        m_oskSplit->onToggled = [this](bool v) { m_tablet.call("setOskSplit", v); };
++
++        m_oskSound = oskCard->addChild<SwitchRow>(tr("Key Click Sound"));
++        m_oskSound->onToggled = [this](bool v) { m_tablet.call("setOskSoundEnabled", v); };
++
++        m_oskVolume = oskCard->addChild<SliderRow>(tr("Key Click Volume"));
++        m_oskVolume->setRange(0, 100);
++        m_oskVolume->setStepSize(5);
++        m_oskVolume->setCaptions(tr("Quiet"), tr("Loud"));
++        m_oskVolume->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_oskVolume->onMoved = [this](double v) {
++            m_tablet.call("setOskSoundVolume", int32_t(std::lround(v)));
++        };
++
++        m_oskWidth = oskCard->addChild<SliderRow>(tr("Keyboard Width"));
++        m_oskWidth->setRange(50, 100);
++        m_oskWidth->setStepSize(5);
++        m_oskWidth->setCaptions("50%", "100%");
++        m_oskWidth->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_oskWidth->onMoved = [this](double v) {
++            m_tablet.call("setOskWidth", int32_t(std::lround(v)));
++        };
++
++        m_oskKeyHeight = oskCard->addChild<SliderRow>(tr("Key Height"));
++        m_oskKeyHeight->setRange(24, 72);
++        m_oskKeyHeight->setStepSize(2);
++        m_oskKeyHeight->setCaptions(tr("Compact"), tr("Tall"));
++        m_oskKeyHeight->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + " px"; });
++        m_oskKeyHeight->onMoved = [this](double v) {
++            m_tablet.call("setOskKeyHeight", int32_t(std::lround(v)));
++        };
++
++        m_oskGlass = oskCard->addChild<SwitchRow>(tr("Cutefish Glass Theme"));
++        m_oskGlass->onToggled = [this](bool v) { m_tablet.call("setOskGlass", v); };
++
++        m_oskOpacity = oskCard->addChild<SliderRow>(tr("Keyboard Opacity"));
++        m_oskOpacity->setRange(40, 100);
++        m_oskOpacity->setStepSize(4);
++        m_oskOpacity->setCaptions(tr("Clear"), tr("Solid"));
++        m_oskOpacity->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_oskOpacity->onMoved = [this](double v) {
++            m_tablet.call("setOskOpacity", int32_t(std::lround(v)));
++        };
++
++        m_oskNumberRow = oskCard->addChild<SwitchRow>(tr("Show Number Row"));
++        m_oskNumberRow->onToggled = [this](bool v) { m_tablet.call("setOskNumberRow", v); };
++
++        m_oskKeyPreview = oskCard->addChild<SwitchRow>(tr("Key Press Preview"));
++        m_oskKeyPreview->onToggled = [this](bool v) { m_tablet.call("setOskKeyPreview", v); };
++
++        m_oskToolbar = oskCard->addChild<SwitchRow>(tr("Show Editing Toolbar"));
++        m_oskToolbar->onToggled = [this](bool v) { m_tablet.call("setOskToolbar", v); };
++
++        m_oskOneHand = oskCard->addChild<ComboRow>(tr("One-Handed Layout"))->control();
++        m_oskOneHand->setItems({tr("Off"), tr("Left"), tr("Right")});
++        m_oskOneHand->onActivated = [this](int idx) {
++            static const char* const ids[] = {"off", "left", "right"};
++            if (idx >= 0 && idx < 3)
++                m_tablet.call("setOskOneHand", std::string(ids[idx]));
++        };
++
++        m_oskTouchpad = oskCard->addChild<SwitchRow>(tr("Touchpad Button"));
++        m_oskTouchpad->onToggled = [this](bool v) { m_tablet.call("setOskTouchpad", v); };
++
++        m_oskPadSpeed = oskCard->addChild<SliderRow>(tr("Touchpad Speed"));
++        m_oskPadSpeed->setRange(60, 240);
++        m_oskPadSpeed->setStepSize(10);
++        m_oskPadSpeed->setCaptions(tr("Slow"), tr("Fast"));
++        m_oskPadSpeed->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_oskPadSpeed->onMoved = [this](double v) {
++            m_tablet.call("setOskPadSpeed", int32_t(std::lround(v)));
++        };
++
++        ListRow* toggleOskRow = oskCard->addChild<ListRow>(tr("Show / Hide On-Screen Keyboard Now"));
++        toggleOskRow->addContent<TrailingIcon>("chevron-right", 16);
++        toggleOskRow->onClicked = [this] { m_tablet.call("toggleKeyboard"); };
++
++        m_modesSection = content()->addChild<Section>(tr("Tablet Modes & Gestures"));
++        Card* modesCard = m_modesSection->addChild<Card>(Card::Style::List);
++        m_gameMode = modesCard->addChild<SwitchRow>(tr("Game Mode"));
++        m_gameMode->onToggled = [this](bool v) { m_tablet.call("setGameMode", v); };
++        m_readingMode = modesCard->addChild<SwitchRow>(tr("Reading Mode"));
++        m_readingMode->onToggled = [this](bool v) { m_tablet.call("setReadingMode", v); };
++        m_readingBrightness = modesCard->addChild<SliderRow>(tr("Reading Mode Brightness"));
++        m_readingBrightness->setRange(5, 100);
++        m_readingBrightness->setStepSize(5);
++        m_readingBrightness->setCaptions("5%", "100%");
++        m_readingBrightness->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_readingBrightness->onMoved = [this](double v) {
++            m_tablet.call("setReadingBrightness", int32_t(std::lround(v)));
++        };
++        m_tapMinimize = modesCard->addChild<SwitchRow>(tr("Tap Focused Dock App to Minimize"));
++        m_tapMinimize->onToggled = [this](bool v) { m_tablet.call("setTapMinimize", v); };
++        m_stylusGuard = modesCard->addChild<SwitchRow>(tr("Ignore Dock Touches While Pen Is Active"));
++        m_stylusGuard->onToggled = [this](bool v) { m_tablet.call("setStylusGuard", v); };
++        m_portraitDock = modesCard->addChild<SwitchRow>(tr("Smaller Dock Icons in Portrait"));
++        m_portraitDock->onToggled = [this](bool v) { m_tablet.call("setPortraitDock", v); };
++        m_doubleTapSleep = modesCard->addChild<SwitchRow>(tr("Two-Finger Double Tap to Sleep"));
++        m_doubleTapSleep->onToggled = [this](bool v) { m_tablet.call("setDoubleTapSleep", v); };
++        m_oskFloating = modesCard->addChild<SwitchRow>(tr("Floating On-Screen Keyboard"));
++        m_oskFloating->onToggled = [this](bool v) { m_tablet.call("setOskFloating", v); };
++        m_oskHaptic = modesCard->addChild<SwitchRow>(tr("Keyboard Vibration"));
++        m_oskHaptic->onToggled = [this](bool v) { m_tablet.call("setOskHaptic", v); };
++        m_textActions = modesCard->addChild<SwitchRow>(tr("Floating Text Actions"));
++        m_textActions->onToggled = [this](bool v) { m_tablet.call("setTextActions", v); };
++        m_hideDelay = modesCard->addChild<SliderRow>(tr("Dock Hide Delay"));
++        m_hideDelay->setRange(200, 5000);
++        m_hideDelay->setStepSize(100);
++        m_hideDelay->setCaptions("0.2 s", "5.0 s");
++        m_hideDelay->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + " ms"; });
++        m_hideDelay->onMoved = [this](double v) { m_tablet.call("setHideDelayMs", int32_t(std::lround(v))); };
++        m_gestureLeft = modesCard->addChild<ComboRow>(tr("Left Edge Swipe"))->control();
++        m_gestureRight = modesCard->addChild<ComboRow>(tr("Right Edge Swipe"))->control();
++        m_gestureBottom = modesCard->addChild<ComboRow>(tr("Bottom Edge Swipe"))->control();
++        const std::vector<std::string> actions {tr("Overview"), tr("Launchpad"), tr("Keyboard"),
++                                                tr("Last App"), tr("Screenshot"), tr("Sleep"), tr("Disabled")};
++        m_gestureLeft->setItems(actions);
++        m_gestureRight->setItems(actions);
++        m_gestureBottom->setItems(actions);
++        auto setGesture = [this](const char* slot, int idx) {
++            static const char* const ids[] = {"overview", "launchpad", "keyboard", "last-app", "screenshot", "sleep", "none"};
++            if (idx >= 0 && idx < 7)
++                m_tablet.call("setGesture", std::string(slot), std::string(ids[idx]));
++        };
++        m_gestureLeft->onActivated = [setGesture](int idx) { setGesture("left", idx); };
++        m_gestureRight->onActivated = [setGesture](int idx) { setGesture("right", idx); };
++        m_gestureBottom->onActivated = [setGesture](int idx) { setGesture("bottom", idx); };
++
++        // --- Display & Wake ---
++        m_displaySection = content()->addChild<Section>(tr("Display & Wake"));
++        Card* dispCard = m_displaySection->addChild<Card>(Card::Style::List);
++
++        m_autoBright = dispCard->addChild<SwitchRow>(tr("Adaptive Auto-Brightness"));
++        m_autoBright->onToggled = [this](bool v) { m_tablet.call("setAutoBrightness", v); };
++
++        m_dt2w = dispCard->addChild<SwitchRow>(tr("Double-Tap Screen to Wake"));
++        m_dt2w->onToggled = [this](bool v) { m_tablet.call("setDoubleTapWake", v); };
++
++        m_cabc = dispCard->addChild<ComboRow>(tr("Adaptive Backlight Contrast (CABC)"))->control();
++        m_cabc->setItems(std::vector<std::string>{tr("Off"), tr("UI"), tr("Still Image"), tr("Moving Video")});
++        m_cabc->onActivated = [this](int idx) {
++            static const char* const kModes[] = {"off", "ui", "still", "moving"};
++            if (idx >= 0 && idx < 4)
++                m_tablet.call("setCabcMode", std::string(kModes[idx]));
++        };
++
++        // --- Lapis Hardware ---
++        m_hwSection = content()->addChild<Section>(tr("Lapis Hardware"));
++        Card* hwCard = m_hwSection->addChild<Card>(Card::Style::List);
++
++        m_dolby = hwCard->addChild<SwitchRow>(tr("Dolby Atmos Spatial Audio"));
++        m_dolby->onToggled = [this](bool v) { m_tablet.call("setDolbyEnabled", v); };
++
++        m_dolbyProfile = hwCard->addChild<ComboRow>(tr("Dolby Atmos Profile"))->control();
++        m_dolbyProfile->setItems(
++                std::vector<std::string>{tr("Dynamic"), tr("Movie"), tr("Music"), tr("Voice"), tr("Game")});
++        m_dolbyProfile->onActivated = [this](int idx) {
++            static const char* const kProfiles[] = {"dynamic", "movie", "music", "voice", "game"};
++            if (idx >= 0 && idx < 5)
++                m_tablet.call("setDolbyProfile", std::string(kProfiles[idx]));
++        };
++
++        m_flashlight = hwCard->addChild<SwitchRow>(tr("Rear Flashlight"));
++        m_flashlight->onToggled = [this](bool v) { m_tablet.call("setFlashlight", v); };
++
++        m_flashLevel = hwCard->addChild<SliderRow>(tr("Flashlight Brightness"));
++        m_flashLevel->setRange(10, 100);
++        m_flashLevel->setStepSize(5);
++        m_flashLevel->setCaptions("10%", "100%");
++        m_flashLevel->slider()->setValueToolTip([](double v) { return std::to_string(std::lround(v)) + "%"; });
++        m_flashLevel->onMoved = [this](double v) {
++            m_tablet.call("setFlashlightLevel", int32_t(std::lround(v)));
++        };
++
++        m_chargeLimit = hwCard->addChild<ComboRow>(tr("Battery Charge Limit"))->control();
++        m_chargeLimit->setItems(std::vector<std::string>{
++                tr("Conservation (80%)"), tr("Balanced (85%)"), tr("Travel (95%)"), tr("Full (100%)")});
++        m_chargeLimit->onActivated = [this](int idx) {
++            static const int kStarts[] = {75, 80, 90, 95};
++            static const int kEnds[] = {80, 85, 95, 100};
++            if (idx >= 0 && idx < 4)
++                m_tablet.call("setChargeLimit", int32_t(kStarts[idx]), int32_t(kEnds[idx]));
++        };
++
++        // --- Companion Tools ---
++        m_toolsSection = content()->addChild<Section>(tr("Stylus & Hardware Tools"));
++        Card* toolsCard = m_toolsSection->addChild<Card>(Card::Style::List);
++
++        ListRow* penRow = toolsCard->addChild<ListRow>(tr("Tab Pen Pro Settings"));
++        penRow->addContent<TrailingIcon>("chevron-right", 16);
++        penRow->onClicked = [] { launchDetached("lapis-pen-settings"); };
++
++        ListRow* controlRow = toolsCard->addChild<ListRow>(tr("Lapis Control Center (Telemetry & Gyro)"));
++        controlRow->addContent<TrailingIcon>("chevron-right", 16);
++        controlRow->onClicked = [] { launchDetached("lapis-control"); };
++
++        ListRow* dolbyRow = toolsCard->addChild<ListRow>(tr("Dolby Atmos Equalizer"));
++        dolbyRow->addContent<TrailingIcon>("chevron-right", 16);
++        dolbyRow->onClicked = [] { launchDetached("lapis-dolby-settings"); };
++
++        // --- Touchscreen Devices ---
++        m_devicesSection = content()->addChild<Section>(tr("Touchscreen Devices"));
++        m_devicesCard = m_devicesSection->addChild<Card>(Card::Style::List);
++
++        m_touchChanged = m_touch.changed.connect([this] { updateTouchDevices(); });
++        m_tabletChanged = m_tablet.changed.connect([this] { updateTablet(); });
++        updateTouchDevices();
++        updateTablet();
+     }
+ 
+ private:
+-    void update()
++    void updateTablet()
+     {
+-        const std::vector<std::string> devices = m_service.stringListValue("devices");
+-        m_card->setVisible(!devices.empty());
++        const bool avail = m_tablet.isAvailable();
++        m_tabletSection->setVisible(avail);
++        m_oskSection->setVisible(avail);
++        m_modesSection->setVisible(avail);
++        m_displaySection->setVisible(avail);
++        m_hwSection->setVisible(avail);
++        if (!avail)
++            return;
++
++        m_autoRotate->setChecked(m_tablet.boolValue("autoRotate", true));
++        m_edgeGestures->setChecked(m_tablet.boolValue("edgeGestures", true));
++
++        const std::string ori = m_tablet.stringValue("orientation", "normal");
++        if (ori == "left-up")
++            m_orientationInfo->setValue(tr("Portrait (90°)"));
++        else if (ori == "bottom-up")
++            m_orientationInfo->setValue(tr("Landscape Inverted (180°)"));
++        else if (ori == "right-up")
++            m_orientationInfo->setValue(tr("Portrait (270°)"));
++        else
++            m_orientationInfo->setValue(tr("Landscape (Normal)"));
++
++        m_keyboardInfo->setValue(
++                m_tablet.boolValue("physicalKeyboardAttached", false) ? tr("Connected") : tr("Not connected"));
++
++        m_oskAutoShow->setChecked(m_tablet.boolValue("oskAutoShow", true));
++        m_oskHidePhysical->setChecked(m_tablet.boolValue("oskHideWithPhysicalKeyboard", true));
++        m_oskSplit->setChecked(m_tablet.boolValue("oskSplit", false));
++        const bool soundOn = m_tablet.boolValue("oskSoundEnabled", true);
++        m_oskSound->setChecked(soundOn);
++        m_oskVolume->setValue(m_tablet.intValue("oskSoundVolume", 55));
++        m_oskVolume->setSliderEnabled(soundOn);
++        m_oskWidth->setValue(m_tablet.intValue("oskWidth", 100));
++        m_oskKeyHeight->setValue(m_tablet.intValue("oskKeyHeight", 48));
++        m_oskGlass->setChecked(m_tablet.boolValue("oskGlass", true));
++        m_oskOpacity->setValue(m_tablet.intValue("oskOpacity", 88));
++        m_oskNumberRow->setChecked(m_tablet.boolValue("oskNumberRow", true));
++        m_oskKeyPreview->setChecked(m_tablet.boolValue("oskKeyPreview", true));
++        m_oskToolbar->setChecked(m_tablet.boolValue("oskToolbar", true));
++        const std::string oneHand = m_tablet.stringValue("oskOneHand", "off");
++        m_oskOneHand->setCurrentIndex(oneHand == "left" ? 1 : oneHand == "right" ? 2 : 0);
++        m_oskTouchpad->setChecked(m_tablet.boolValue("oskTouchpad", true));
++        m_oskPadSpeed->setValue(m_tablet.intValue("oskPadSpeed", 140));
++        m_gameMode->setChecked(m_tablet.boolValue("gameMode", false));
++        m_readingMode->setChecked(m_tablet.boolValue("readingMode", false));
++        m_readingBrightness->setValue(m_tablet.intValue("readingBrightness", 35));
++        m_tapMinimize->setChecked(m_tablet.boolValue("tapMinimize", true));
++        m_stylusGuard->setChecked(m_tablet.boolValue("stylusGuard", true));
++        m_portraitDock->setChecked(m_tablet.boolValue("portraitDock", true));
++        m_doubleTapSleep->setChecked(m_tablet.boolValue("doubleTapSleep", true));
++        m_oskFloating->setChecked(m_tablet.boolValue("oskFloating", false));
++        m_oskHaptic->setChecked(m_tablet.boolValue("oskHaptic", true));
++        m_textActions->setChecked(m_tablet.boolValue("textActions", true));
++        m_hideDelay->setValue(m_tablet.intValue("hideDelayMs", 800));
++        auto gestureIndex = [](const std::string& id) {
++            if (id == "overview") return 0;
++            if (id == "launchpad") return 1;
++            if (id == "keyboard") return 2;
++            if (id == "last-app") return 3;
++            if (id == "screenshot") return 4;
++            if (id == "sleep") return 5;
++            if (id == "none") return 6;
++            return 0;
++        };
++        m_gestureLeft->setCurrentIndex(gestureIndex(m_tablet.stringValue("gestureLeft", "last-app")));
++        m_gestureRight->setCurrentIndex(gestureIndex(m_tablet.stringValue("gestureRight", "overview")));
++        m_gestureBottom->setCurrentIndex(gestureIndex(m_tablet.stringValue("gestureBottom", "overview")));
++
++        m_autoBright->setChecked(m_tablet.boolValue("autoBrightness", true));
++        m_dt2w->setChecked(m_tablet.boolValue("doubleTapWake", false));
++
++        const std::string cabc = m_tablet.stringValue("cabcMode", "off");
++        int cabcIdx = 0;
++        if (cabc == "ui") cabcIdx = 1;
++        else if (cabc == "still") cabcIdx = 2;
++        else if (cabc == "moving") cabcIdx = 3;
++        m_cabc->setCurrentIndex(cabcIdx);
++
++        const bool dolbyOn = m_tablet.boolValue("dolbyEnabled", true);
++        m_dolby->setChecked(dolbyOn);
++        const std::string prof = m_tablet.stringValue("dolbyProfile", "dynamic");
++        int profIdx = 0;
++        if (prof == "movie") profIdx = 1;
++        else if (prof == "music") profIdx = 2;
++        else if (prof == "voice") profIdx = 3;
++        else if (prof == "game") profIdx = 4;
++        m_dolbyProfile->setCurrentIndex(profIdx);
++
++        m_flashlight->setChecked(m_tablet.boolValue("flashlight", false));
++        m_flashLevel->setValue(m_tablet.intValue("flashlightLevel", 45));
++
++        const int endPct = m_tablet.intValue("chargeEndThreshold", 100);
++        int chargeIdx = 3;
++        if (endPct <= 82) chargeIdx = 0;
++        else if (endPct <= 88) chargeIdx = 1;
++        else if (endPct <= 97) chargeIdx = 2;
++        m_chargeLimit->setCurrentIndex(chargeIdx);
++    }
++
++    void updateTouchDevices()
++    {
++        const std::vector<std::string> devices = m_touch.stringListValue("devices");
++        m_devicesSection->setVisible(!devices.empty());
+         if (devices != m_devices) {
+-            while (!m_card->children().empty())
+-                m_card->takeChild(m_card->children().back().get());
+-            m_rows.clear();
++            while (!m_devicesCard->children().empty())
++                m_devicesCard->takeChild(m_devicesCard->children().back().get());
++            m_deviceRows.clear();
+             for (const std::string& name : devices) {
+-                SwitchRow* row = m_card->addChild<SwitchRow>(name);
+-                row->onToggled = [this, name](bool checked) { m_service.call("setDeviceEnabled", name, checked); };
+-                m_rows.push_back(row);
++                SwitchRow* row = m_devicesCard->addChild<SwitchRow>(name);
++                row->onToggled = [this, name](bool checked) { m_touch.call("setDeviceEnabled", name, checked); };
++                m_deviceRows.push_back(row);
+             }
+             m_devices = devices;
+         }
+-        const std::vector<std::string> disabled = m_service.stringListValue("disabledDevices");
+-        for (size_t i = 0; i < m_rows.size(); ++i)
+-            m_rows[i]->setChecked(std::find(disabled.begin(), disabled.end(), m_devices[i]) == disabled.end());
++        const std::vector<std::string> disabled = m_touch.stringListValue("disabledDevices");
++        for (size_t i = 0; i < m_deviceRows.size(); ++i)
++            m_deviceRows[i]->setChecked(std::find(disabled.begin(), disabled.end(), m_devices[i]) == disabled.end());
+     }
+ 
+-    CompositorService m_service;
+-    base::Subscription m_changed;
+-    Card* m_card;
++    CompositorService m_touch;
++    CompositorService m_tablet;
++    base::Subscription m_touchChanged;
++    base::Subscription m_tabletChanged;
++
++    Section* m_tabletSection = nullptr;
++    SwitchRow* m_autoRotate = nullptr;
++    SwitchRow* m_edgeGestures = nullptr;
++    InfoRow* m_orientationInfo = nullptr;
++    InfoRow* m_keyboardInfo = nullptr;
++
++    Section* m_oskSection = nullptr;
++    SwitchRow* m_oskAutoShow = nullptr;
++    SwitchRow* m_oskHidePhysical = nullptr;
++    SwitchRow* m_oskSplit = nullptr;
++    SwitchRow* m_oskSound = nullptr;
++    SliderRow* m_oskVolume = nullptr;
++    SliderRow* m_oskWidth = nullptr;
++    SliderRow* m_oskKeyHeight = nullptr;
++    SwitchRow* m_oskGlass = nullptr;
++    SliderRow* m_oskOpacity = nullptr;
++    SwitchRow* m_oskNumberRow = nullptr;
++    SwitchRow* m_oskKeyPreview = nullptr;
++    SwitchRow* m_oskToolbar = nullptr;
++    RowComboBox* m_oskOneHand = nullptr;
++    SwitchRow* m_oskTouchpad = nullptr;
++    SliderRow* m_oskPadSpeed = nullptr;
++
++    Section* m_modesSection = nullptr;
++    SwitchRow* m_gameMode = nullptr;
++    SwitchRow* m_readingMode = nullptr;
++    SliderRow* m_readingBrightness = nullptr;
++    SwitchRow* m_tapMinimize = nullptr;
++    SwitchRow* m_stylusGuard = nullptr;
++    SwitchRow* m_portraitDock = nullptr;
++    SwitchRow* m_doubleTapSleep = nullptr;
++    SwitchRow* m_oskFloating = nullptr;
++    SwitchRow* m_oskHaptic = nullptr;
++    SwitchRow* m_textActions = nullptr;
++    SliderRow* m_hideDelay = nullptr;
++    RowComboBox* m_gestureLeft = nullptr;
++    RowComboBox* m_gestureRight = nullptr;
++    RowComboBox* m_gestureBottom = nullptr;
++
++    Section* m_displaySection = nullptr;
++    SwitchRow* m_autoBright = nullptr;
++    SwitchRow* m_dt2w = nullptr;
++    RowComboBox* m_cabc = nullptr;
++
++    Section* m_hwSection = nullptr;
++    SwitchRow* m_dolby = nullptr;
++    RowComboBox* m_dolbyProfile = nullptr;
++    SwitchRow* m_flashlight = nullptr;
++    SliderRow* m_flashLevel = nullptr;
++    RowComboBox* m_chargeLimit = nullptr;
++
++    Section* m_toolsSection = nullptr;
++
++    Section* m_devicesSection = nullptr;
++    Card* m_devicesCard = nullptr;
+     std::vector<std::string> m_devices;
+-    std::vector<SwitchRow*> m_rows;
++    std::vector<SwitchRow*> m_deviceRows;
+ };
+ 
+ } // namespace
+@@ -67,8 +475,9 @@ static const PageRegistration registration(
+         "touchscreen",
+         [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TouchscreenPage>(window); },
+         [](SettingsWindow&, AvailabilityCallback callback) {
+-            return answerOnce(!CompositorService("org.cutefish.Touchscreen1").stringListValue("devices").empty(),
+-                              std::move(callback));
++            const bool available = CompositorService("org.cutefish.LapisTablet1").isAvailable()
++                    || !CompositorService("org.cutefish.Touchscreen1").stringListValue("devices").empty();
++            return answerOnce(available, std::move(callback));
+         });
+ 
+ } // namespace settings
+diff --git a/src/window/pagelist.cpp b/src/window/pagelist.cpp
+index 622aeb0..b51e3cd 100644
+--- a/src/window/pagelist.cpp
++++ b/src/window/pagelist.cpp
+@@ -81,9 +81,11 @@ static std::vector<PageInfo> makePages()
+     add({.id = "touchpad", .name = "touchpad", .title = trNoop("Touchpad"), .icon = "touchpad.svg",
+          .iconColor = Color::rgb(0x999999), .group = 5,
+          .keywords = trNoop("trackpad, tap to click, natural scrolling, secondary click, pointer speed")});
+-    add({.id = "touchscreen", .name = "touchscreen", .title = trNoop("Touchscreen"), .icon = "touchscreen.svg",
+-         .iconColor = Color::rgb(0x999999), .group = 5,
+-         .keywords = trNoop("touch, touch screen, touch panel")});
++    add({.id = "touchscreen", .name = "touchscreen", .title = trNoop("Tablet & Touch"), .icon = "touchscreen.svg",
++         .iconColor = Color::rgb(0x34A853), .group = 5,
++         .keywords = trNoop("tablet, touch, touch screen, touch panel, auto-rotate, orientation, gestures, "
++                            "on-screen keyboard, osk, click sound, auto-brightness, double-tap wake, cabc, "
++                            "battery charge limit, dolby atmos, flashlight, torch, pen, stylus")});
+ 
+     // Sub pages, opened from inside a sidebar page; search lists them after it.
+     add({.id = "about", .name = "about", .title = trNoop("About"), .icon = "about.svg",
+@@ -103,6 +105,9 @@ static std::vector<PageInfo> makePages()
+          .icon = "defaultapps.svg", .iconColor = Color::rgb(0x418CFF),
+          .keywords = trNoop("web browser, email client, terminal"),
+          .parentId = "general"});
++    add({.id = "software", .name = "software", .title = trNoop("Software"), .icon = "softwareupdate.svg",
++         .iconColor = Color::rgb(0x2EBC6B), .group = 4,
++         .keywords = trNoop("software, store, install, applications, packages, updates")});
+     add({.id = "softwareupdate", .name = "softwareupdate", .title = trNoop("Software Update"),
+          .icon = "softwareupdate.svg", .iconColor = Color::rgb(0x999999),
+          .keywords = trNoop("updates, upgrade, packages, security, install, restart"),

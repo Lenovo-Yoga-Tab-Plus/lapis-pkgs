@@ -1,0 +1,241 @@
+diff --git a/data/icons/window-control-fullscreen.svg b/data/icons/window-control-fullscreen.svg
+new file mode 100644
+index 0000000..acc3609
+--- /dev/null
++++ b/data/icons/window-control-fullscreen.svg
+@@ -0,0 +1,3 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
++  <path d="M5 9V5h4M15 5h4v4M19 15v4h-4M9 19H5v-4" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
++</svg>
+diff --git a/src/ui/window_controls.cpp b/src/ui/window_controls.cpp
+index 31ee2b5..9308d57 100644
+--- a/src/ui/window_controls.cpp
++++ b/src/ui/window_controls.cpp
+@@ -297,8 +297,9 @@ static void paintColored(Painter& painter, const RectF& bounds, const State& sta
+     Color ink = tint;
+     if ((state.active || state.hovered || state.pressed) && state.enabled) {
+         const Color base = state.artwork == "close" ? Color::rgb(0xEE5A6A)
+-                : state.artwork == "minimize" ? Color::rgb(0xF4B63F)
+-                                              : Color::rgb(0x3CC68A);
++                : state.artwork == "minimize"  ? Color::rgb(0xF4B63F)
++                : state.artwork == "fullscreen" ? Color::rgb(0x5B8DEF)
++                                                : Color::rgb(0x3CC68A);
+         fill = state.pressed ? Color{uint8_t(base.r * 0.8), uint8_t(base.g * 0.8), uint8_t(base.b * 0.8), 255}
+                              : base;
+         ink = Color::rgb(0x000000).withAlpha(0.6);
+diff --git a/src/ui/window_header.cpp b/src/ui/window_header.cpp
+index 90a4167..5ae2caa 100644
+--- a/src/ui/window_header.cpp
++++ b/src/ui/window_header.cpp
+@@ -6,7 +6,12 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <functional>
++#include <unordered_map>
++#include <vector>
+ 
++#include "base/file_watcher.h"
++#include "base/paths.h"
++#include "base/settings.h"
+ #include "ui/application.h"
+ #include "ui/header_button.h"
+ #include "ui/theme.h"
+@@ -58,6 +63,67 @@ protected:
+     }
+ };
+ 
++struct ButtonPrefs {
++    bool onRight = false;
++    bool fullscreen = true;
++};
++
++ButtonPrefs readButtonPrefs()
++{
++    base::Settings settings(base::paths::cutefishConfig("services"));
++    return {settings.intValue("Appearance/WindowButtonsPosition", 0) == 1,
++            settings.boolValue("Appearance/FullscreenButton", true)};
++}
++
++// Extra header state stays off the object so apps built against the previous
++// WindowHeader keep the same size and member offsets.
++struct HeaderExtra {
++    HeaderButton* fullscreen = nullptr;
++    double trailingInset = 0;
++};
++
++std::unordered_map<const WindowHeader*, HeaderExtra>& headerExtras()
++{
++    static std::unordered_map<const WindowHeader*, HeaderExtra> extras;
++    return extras;
++}
++
++HeaderExtra& extraFor(const WindowHeader* header)
++{
++    return headerExtras()[header];
++}
++
++// Destroyed with the header's children, including when an older app deletes
++// the header through the previous class layout.
++class HeaderAnchor final : public View
++{
++public:
++    explicit HeaderAnchor(const WindowHeader* header)
++        : m_header(header)
++    {
++    }
++
++    ~HeaderAnchor() override
++    {
++        headerExtras().erase(m_header);
++    }
++
++private:
++    const WindowHeader* m_header;
++};
++
++void watchButtonPrefs()
++{
++    static base::FileWatch watch = base::FileWatch::file(base::paths::cutefishConfig("services"), [] {
++        for (const auto& [header, extra] : headerExtras()) {
++            auto* live = const_cast<WindowHeader*>(header);
++            live->requestLayout();
++            live->requestPaint();
++        }
++    });
++    (void)watch;
++}
++
+ } // namespace
+ 
+ WindowHeader::WindowHeader(double height)
+@@ -67,11 +133,17 @@ WindowHeader::WindowHeader(double height)
+     , m_minimize(m_zone->addChild<HeaderButton>("minimize", kButton))
+     , m_maximize(m_zone->addChild<MaximizeButton>())
+ {
++    HeaderButton* fullscreen = m_zone->addChild<HeaderButton>("fullscreen", kButton);
++    extraFor(this).fullscreen = fullscreen;
++    addChild<HeaderAnchor>(this);
++    watchButtonPrefs();
++
+     setTouchBehavior(TouchBehavior::Drag);
+-    for (HeaderButton* button : {m_close, m_minimize, m_maximize})
++    for (HeaderButton* button : {m_close, m_minimize, m_maximize, fullscreen})
+         button->setWindowControl(true);
+     static_cast<ControlsZone*>(m_zone)->onHoverChanged = [this](bool hovered) {
+-        for (HeaderButton* control : {m_close, m_minimize, m_maximize})
++        HeaderButton* fullscreen = extraFor(this).fullscreen;
++        for (HeaderButton* control : {m_close, m_minimize, m_maximize, fullscreen})
+             control->setGroupHovered(hovered);
+     };
+     m_minimize->onClicked = [this] {
+@@ -82,6 +154,10 @@ WindowHeader::WindowHeader(double height)
+         if (Window* window = this->window())
+             window->setMaximized(!window->states().maximized);
+     };
++    fullscreen->onClicked = [this] {
++        if (Window* window = this->window())
++            window->setFullScreen(!window->states().fullScreen);
++    };
+     m_close->onClicked = [this] {
+         Window* window = this->window();
+         if (window && window->onCloseRequested)
+@@ -135,6 +211,7 @@ void WindowHeader::setCloseOnly(bool closeOnly)
+     m_minimize->setVisible(!closeOnly);
+     m_maximize->setVisible(!closeOnly);
+     m_maximize->setEnabled(!closeOnly);
++    extraFor(this).fullscreen->setVisible(!closeOnly);
+     requestLayout();
+ }
+ 
+@@ -170,6 +247,12 @@ void WindowHeader::setButtonSize(double size)
+     requestLayout();
+ }
+ 
++double WindowHeader::trailingInset() const
++{
++    const auto it = headerExtras().find(this);
++    return it == headerExtras().end() ? 0 : it->second.trailingInset;
++}
++
+ double WindowHeader::buttonsTop() const
+ {
+     return m_zone->geometry().y;
+@@ -177,6 +260,11 @@ double WindowHeader::buttonsTop() const
+ 
+ void WindowHeader::layout()
+ {
++    HeaderExtra& extra = extraFor(this);
++    HeaderButton* fullscreen = extra.fullscreen;
++    const ButtonPrefs prefs = readButtonPrefs();
++    fullscreen->setVisible(!m_closeOnly && prefs.fullscreen);
++
+     const bool colored = Theme::current().coloredWindowControls;
+     // Coloured dots keep one size in every window.
+     const double size = m_closeOnly || colored ? kButton : m_buttonSize;
+@@ -184,8 +272,15 @@ void WindowHeader::layout()
+     // A RowLayout centres on whole pixels.
+     double top = m_buttonsCentered ? std::floor((geometry().height - size) / 2) : m_buttonMargin + slotInset;
+     const double spacing = colored ? window_controls::kColoredSpacing : window_controls::kSpacing;
++
++    std::vector<HeaderButton*> order;
++    if (m_closeOnly || !prefs.onRight)
++        order = {m_close, m_minimize, m_maximize, fullscreen};
++    else
++        order = {m_minimize, m_maximize, fullscreen, m_close};
++
+     double row = 0;
+-    for (HeaderButton* button : {m_close, m_minimize, m_maximize}) {
++    for (HeaderButton* button : order) {
+         if (button->isVisible())
+             row += (row > 0 ? spacing : 0) + size;
+     }
+@@ -196,23 +291,33 @@ void WindowHeader::layout()
+     if (m_closeOnly) {
+         rowX = window_controls::kDialogCloseInset;
+         top = window_controls::kDialogCloseInset;
++    } else if (prefs.onRight) {
++        rowX = std::max(0.0, geometry().width - rowX - row);
+     }
+     m_zone->setGeometry({rowX, top, row, size});
+     double x = 0;
+-    for (HeaderButton* button : {m_close, m_minimize, m_maximize}) {
++    for (HeaderButton* button : order) {
+         if (!button->isVisible())
+             continue;
+         button->setGeometry({x, 0, size, size});
+         x += size + spacing;
+     }
+-    m_leadingInset = rowX + row + spacing;
++    if (!m_closeOnly && prefs.onRight) {
++        m_leadingInset = std::floor(m_buttonMargin + 0.5);
++        extra.trailingInset = geometry().width - rowX + spacing;
++    } else {
++        m_leadingInset = rowX + row + spacing;
++        extra.trailingInset = 0;
++    }
+     if (!m_content)
+         return;
+     // The content keeps the spacing after the row, as the ports expect.
+     if (m_contentUnderButtons)
+         m_content->setGeometry({0, 0, geometry().width, geometry().height});
+     else
+-        m_content->setGeometry({m_leadingInset, 0, std::max(0.0, geometry().width - m_leadingInset), geometry().height});
++        m_content->setGeometry({m_leadingInset, 0,
++                                std::max(0.0, geometry().width - m_leadingInset - extra.trailingInset),
++                                geometry().height});
+ }
+ 
+ void WindowHeader::pointerPress(const PointerEvent& event)
+diff --git a/src/ui/window_header.h b/src/ui/window_header.h
+index cd2f292..a4c7923 100644
+--- a/src/ui/window_header.h
++++ b/src/ui/window_header.h
+@@ -61,6 +61,8 @@ public:
+     void setContentUnderButtons(bool under);
+     // The width taken by the margin and the buttons, as of the last layout.
+     double leadingInset() const { return m_leadingInset; }
++    // The width taken by the buttons when they sit at the end of the bar.
++    double trailingInset() const;
+     // The buttons' top edge, as of the last layout, for content that lines up
+     // with them.
+     double buttonsTop() const;

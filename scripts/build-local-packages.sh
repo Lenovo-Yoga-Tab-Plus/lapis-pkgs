@@ -322,7 +322,7 @@ for pkg in "${PKGS[@]}"; do
     # Keep the builder container lean: do not install the kernel package there,
     # and skip the meta package because it depends on linux-lapis being installed.
     case "$pkg" in
-        linux-lapis|lapis-metapkg)
+        linux-lapis|lapis-metapkg|cutefish-desktop)
             ;;
         *)
             if [ ${#install_packages[@]} -gt 0 ]; then

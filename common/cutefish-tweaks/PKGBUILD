@@ -1,0 +1,29 @@
+pkgname=cutefish-tweaks
+pkgver=1.0
+pkgrel=1
+pkgdesc='Native CutefishToolkit tweaker for CutefishOS and Lapis'
+arch=('aarch64')
+url='https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit')
+makedepends=('cmake' 'ninja')
+source=(
+  'CMakeLists.txt'
+  'cutefish-tweaks.desktop'
+  'cutefish-tweaks.svg'
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+build() {
+  cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build "$srcdir/build"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$startdir/cutefish-tweaks.desktop" "$pkgdir/usr/share/applications/cutefish-tweaks.desktop"
+  install -Dm644 "$startdir/cutefish-tweaks.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/cutefish-tweaks.svg"
+  install -Dm644 "$startdir/cutefish-tweaks.svg" "$pkgdir/usr/share/icons/Cutefish/apps/scalable/cutefish-tweaks.svg"
+}

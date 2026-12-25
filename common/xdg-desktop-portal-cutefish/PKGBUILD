@@ -1,0 +1,39 @@
+pkgname=xdg-desktop-portal-cutefish
+pkgver=1.0
+pkgrel=1
+pkgdesc='XDG Desktop Portal backend for CutefishOS'
+arch=('aarch64')
+url='https://github.com/cutefishos/xdg-desktop-portal-cutefish'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'xdg-desktop-portal' 'pipewire')
+makedepends=('git' 'cmake' 'ninja')
+_commit=00b5828a55b5f103cfbe84dc91ee7011c965b1bb
+source=(
+  "git+https://github.com/cutefishos/xdg-desktop-portal-cutefish.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/xdg-desktop-portal-cutefish"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/xdg-desktop-portal-cutefish"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/xdg-desktop-portal-cutefish"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

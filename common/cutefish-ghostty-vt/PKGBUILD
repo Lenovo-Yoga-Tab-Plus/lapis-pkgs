@@ -1,0 +1,70 @@
+pkgname=cutefish-ghostty-vt
+pkgver=1.0.1
+pkgrel=1
+pkgdesc='Static libghostty-vt for Cutefish Terminal'
+arch=('aarch64')
+url='https://github.com/ghostty-org/ghostty'
+license=('MIT')
+makedepends=('curl' 'tar' 'xz')
+options=('!strip')
+_zigver=0.17.1
+source=(
+  "https://release.files.ghostty.org/libghostty-vt/${pkgver}/libghostty-vt-${pkgver}.tar.gz"
+  "https://release.files.ghostty.org/libghostty-vt/${pkgver}/libghostty-vt-${pkgver}-deps.tar.gz"
+  "https://ziglang.org/download/${_zigver}/zig-aarch64-linux-${_zigver}.tar.xz"
+)
+noextract=("libghostty-vt-${pkgver}-deps.tar.gz")
+sha256sums=(
+  '333dfce97641ef9b536bb9e08907ad86abaaada50e8f7417b70d9284adef37aa'
+  '91a4e10960a52bf5bf4b15aa2a2cddaff8a89d6cd903d3055bda4fd17de3356d'
+  'a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795'
+)
+
+prepare() {
+  cd "$srcdir/libghostty-vt-${pkgver}"
+  mkdir -p zigdeps
+  tar -xzf "$srcdir/libghostty-vt-${pkgver}-deps.tar.gz" -C zigdeps --strip-components=1 2>/dev/null ||     tar -xzf "$srcdir/libghostty-vt-${pkgver}-deps.tar.gz" -C zigdeps
+}
+
+build() {
+  cd "$srcdir/libghostty-vt-${pkgver}"
+  export PATH="$srcdir/zig-aarch64-linux-${_zigver}:$PATH"
+  export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
+  mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
+  local sys_dir="$PWD/zigdeps"
+  [ -d "$PWD/zigdeps/p" ] && sys_dir="$PWD/zigdeps/p"
+  zig build --prefix /usr \
+    --prefix-lib-dir "lib/cutefish-ghostty-vt" \
+    --prefix-include-dir "include/cutefish-ghostty-vt" \
+    --system "$sys_dir" \
+    -Dcpu=baseline \
+    -Doptimize=ReleaseFast
+}
+
+package() {
+  cd "$srcdir/libghostty-vt-${pkgver}"
+  export PATH="$srcdir/zig-aarch64-linux-${_zigver}:$PATH"
+  export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
+  local sys_dir="$PWD/zigdeps"
+  [ -d "$PWD/zigdeps/p" ] && sys_dir="$PWD/zigdeps/p"
+  DESTDIR="$pkgdir" zig build --prefix /usr \
+    --prefix-lib-dir "lib/cutefish-ghostty-vt" \
+    --prefix-include-dir "include/cutefish-ghostty-vt" \
+    --system "$sys_dir" \
+    -Dcpu=baseline \
+    -Doptimize=ReleaseFast
+  rm -f "$pkgdir/usr/lib/cutefish-ghostty-vt"/libghostty-vt.so*
+  rm -rf "$pkgdir/usr/share/pkgconfig" "$pkgdir/usr/lib/pkgconfig" "$pkgdir/usr/lib/cmake"
+  install -d "$pkgdir/usr/lib/pkgconfig"
+  cat > "$pkgdir/usr/lib/pkgconfig/cutefish-ghostty-vt.pc" <<EOF
+libdir=/usr/lib/cutefish-ghostty-vt
+includedir=/usr/include/cutefish-ghostty-vt
+
+Name: cutefish-ghostty-vt
+Description: libghostty-vt, static, for building Cutefish
+URL: https://github.com/ghostty-org/ghostty
+Version: ${pkgver}
+Cflags: -I\${includedir} -DGHOSTTY_STATIC
+Libs: -L\${libdir} -lghostty-vt -lm
+EOF
+}

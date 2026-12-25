@@ -1,0 +1,39 @@
+pkgname=cutefish-preview
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS file previewer'
+arch=('aarch64')
+url='https://github.com/cutefishos/preview'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'libheif' 'libjxl' 'libtiff' 'openjpeg2' 'lcms2' 'ffmpeg')
+makedepends=('git' 'cmake' 'ninja')
+_commit=80fbd6871b882c386d174c3f24b6f2b5a5e70b5b
+source=(
+  "git+https://github.com/cutefishos/preview.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/preview"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/preview"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/preview"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

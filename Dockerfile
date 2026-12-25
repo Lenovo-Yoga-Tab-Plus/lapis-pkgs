@@ -17,7 +17,13 @@ RUN set -eux; \
       pahole gtk-doc umockdev alsa-lib dbus ell json-c libical readline \
       python-docutils python-pygments autoconf automake libtool \
       libyaml gnutls libevent libdrm gstreamer gst-plugins-base-libs \
-      python-jinja python-ply python-yaml openssl; \
+      python-jinja python-ply python-yaml openssl \
+      gn wayland wayland-protocols mesa libinput seatd pam libxkbcommon \
+      libxcursor libxcb xcb-util fontconfig freetype2 harfbuzz icu expat \
+      libpng libjpeg-turbo zlib libwebp libtiff libheif libjxl librsvg \
+      abseil-cpp highway lcms2 openjpeg2 pipewire libva \
+      libarchive bzip2 fuse3 libmtp smbclient libssh libzip pcre2 \
+      qt6-base qt6-declarative ffmpeg mpv acl; \
     pacman -Scc --noconfirm --disable-sandbox
 
 RUN useradd -m builder

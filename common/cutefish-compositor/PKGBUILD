@@ -1,0 +1,47 @@
+pkgname=cutefish-compositor
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS Wayland compositor with Lapis tablet integration'
+arch=('aarch64')
+url='https://github.com/cutefishos/cutefish-compositor'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'cutefish-core' 'libdrm' 'libinput' 'seatd' 'pam' 'libxkbcommon' 'libxcb' 'xcb-util' 'pipewire' 'xorg-xwayland' 'python')
+makedepends=('git' 'cmake' 'ninja' 'wayland-protocols')
+_commit=1883b4aa81e84036cb26bf4577b60557da2b3b0d
+source=(
+  "git+https://github.com/cutefishos/cutefish-compositor.git#commit=${_commit}"
+  'lapis-tablet-compositor.patch'
+  'lapis-waydroid-close.patch'
+  'lapis-cutefish-daemons'
+  'lapis-cutefish-daemons.desktop'
+  'cutefish-session.target'
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir/cutefish-compositor"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+  patch --batch --forward -p1 -i "$srcdir/lapis-tablet-compositor.patch"
+  patch --batch --forward -p1 -i "$srcdir/lapis-waydroid-close.patch"
+}
+
+build() {
+  cd "$srcdir/cutefish-compositor"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    -DCUTEFISH_ENABLE_XWAYLAND=ON
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/cutefish-compositor"
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm755 "$srcdir/lapis-cutefish-daemons" "$pkgdir/usr/bin/lapis-cutefish-daemons"
+  install -Dm644 "$srcdir/lapis-cutefish-daemons.desktop" "$pkgdir/etc/xdg/autostart/lapis-cutefish-daemons.desktop"
+  install -Dm644 "$srcdir/cutefish-session.target" "$pkgdir/usr/lib/systemd/user/cutefish-session.target" 
+}

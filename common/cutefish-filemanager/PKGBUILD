@@ -1,0 +1,40 @@
+pkgname=cutefish-filemanager
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS file manager'
+arch=('aarch64')
+url='https://github.com/cutefishos/filemanager'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'lzfse' 'libarchive' 'fuse3' 'libmtp' 'smbclient' 'libssh' 'libzip' 'curl' 'ffmpeg' 'libheif' 'libjxl')
+makedepends=('git' 'cmake' 'ninja')
+_commit=1cb9d9d44581e341a1d340f6c4d8c864bb06cd0f
+source=(
+  "git+https://github.com/cutefishos/filemanager.git#commit=${_commit}"
+  'lapis-filemanager.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir/filemanager"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+  patch --batch --forward -p1 -i "$srcdir/lapis-filemanager.patch"
+}
+
+build() {
+  cd "$srcdir/filemanager"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/filemanager"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

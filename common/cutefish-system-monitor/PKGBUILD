@@ -1,0 +1,39 @@
+pkgname=cutefish-system-monitor
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS system monitor'
+arch=('aarch64')
+url='https://github.com/cutefishos/system-monitor'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework')
+makedepends=('git' 'cmake' 'ninja')
+_commit=30991b89ad2345632716cc5d8ff7b3cb9a1e3ad1
+source=(
+  "git+https://github.com/cutefishos/system-monitor.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/system-monitor"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/system-monitor"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/system-monitor"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

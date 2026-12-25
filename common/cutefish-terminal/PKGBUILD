@@ -1,0 +1,39 @@
+pkgname=cutefish-terminal
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS terminal emulator'
+arch=('aarch64')
+url='https://github.com/cutefishos/terminal'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework')
+makedepends=('git' 'cmake' 'ninja' 'cutefish-ghostty-vt')
+_commit=ac49a4da31ff8740b74cfe51e4e28b233571eb30
+source=(
+  "git+https://github.com/cutefishos/terminal.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/terminal"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/terminal"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/terminal"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

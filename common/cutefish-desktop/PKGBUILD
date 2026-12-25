@@ -1,0 +1,47 @@
+pkgname=cutefish-desktop
+pkgver=1.0
+pkgrel=1
+pkgdesc='Complete CutefishOS Wayland desktop environment for Lapis'
+arch=('any')
+url='https://cutefish.org'
+license=('GPL-3.0-or-later')
+depends=(
+  'cutefish-toolkit'
+  'cutefish-framework'
+  'cutefish-core'
+  'cutefish-compositor'
+  'cutefish-icon-theme'
+  'cutefish-wallpapers'
+  'cutefish-qt-plugins'
+  'xdg-desktop-portal-cutefish'
+  'cutefish-terminal'
+  'cutefish-filemanager'
+  'cutefish-settings'
+  'cutefish-text-editor'
+  'cutefish-preview'
+  'cutefish-system-monitor'
+  'lapis-monitor'
+  'cutefish-disk-utility'
+  'cutefish-calculator'
+  'cutefish-calendar'
+  'cutefish-clock'
+  'cutefish-video-player'
+  'cutefish-tweaks'
+  'lapis-cutefish-apps'
+  'xorg-xwayland'
+  'accountsservice'
+  'polkit'
+  'gsettings-desktop-schemas'
+  'bluez'
+  'gnome-keyring'
+  'networkmanager'
+  'pipewire'
+  'wireplumber'
+  'upower'
+  'udisks2'
+  'sound-theme-freedesktop'
+)
+
+package() {
+  :
+}

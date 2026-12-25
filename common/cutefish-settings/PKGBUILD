@@ -1,0 +1,40 @@
+pkgname=cutefish-settings
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS Settings with Lapis tablet and software pages'
+arch=('aarch64')
+url='https://github.com/cutefishos/settings'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'cutefish-core')
+makedepends=('git' 'cmake' 'ninja')
+_commit=2b1163e93278c86ee4ae0370ab0e06dfc084d42d
+source=(
+  "git+https://github.com/cutefishos/settings.git#commit=${_commit}"
+  'lapis-tablet-settings.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir/settings"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+  patch --batch --forward -p1 -i "$srcdir/lapis-tablet-settings.patch"
+}
+
+build() {
+  cd "$srcdir/settings"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/settings"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

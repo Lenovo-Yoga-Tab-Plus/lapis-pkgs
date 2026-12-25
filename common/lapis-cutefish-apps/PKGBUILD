@@ -1,0 +1,23 @@
+pkgname=lapis-cutefish-apps
+pkgver=1.0
+pkgrel=1
+pkgdesc='Native CutefishToolkit Lapis tablet control apps'
+arch=('aarch64')
+url='https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'lapis-utils' 'systemd-libs')
+makedepends=('cmake' 'ninja')
+source=('CMakeLists.txt')
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "$startdir" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBEXECDIR=libexec
+  cmake --build "$srcdir/build"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

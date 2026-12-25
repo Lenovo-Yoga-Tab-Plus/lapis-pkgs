@@ -1,0 +1,39 @@
+pkgname=cutefish-clock
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS clock'
+arch=('aarch64')
+url='https://github.com/cutefishos/clock'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework')
+makedepends=('git' 'cmake' 'ninja')
+_commit=1c19161b022875a6d1029b365e934e8fd3245286
+source=(
+  "git+https://github.com/cutefishos/clock.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/clock"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/clock"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/clock"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

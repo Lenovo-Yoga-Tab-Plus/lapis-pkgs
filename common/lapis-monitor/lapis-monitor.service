@@ -1,0 +1,14 @@
+[Unit]
+Description=Lapis top-bar system monitor
+PartOf=cutefish-session.target
+After=graphical-session-pre.target
+StartLimitIntervalSec=60
+StartLimitBurst=4
+
+[Service]
+ExecStart=/usr/bin/lapis-monitor
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=cutefish-session.target

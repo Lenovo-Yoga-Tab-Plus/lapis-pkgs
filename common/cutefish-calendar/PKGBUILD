@@ -1,0 +1,39 @@
+pkgname=cutefish-calendar
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS calendar'
+arch=('aarch64')
+url='https://github.com/cutefishos/calendar'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'libical')
+makedepends=('git' 'cmake' 'ninja')
+_commit=ff8b1050666b5ba050cfc8bba4495e449e98c305
+source=(
+  "git+https://github.com/cutefishos/calendar.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/calendar"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/calendar"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/calendar"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

@@ -1,0 +1,39 @@
+pkgname=cutefish-icon-theme
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS icon theme'
+arch=('any')
+url='https://github.com/cutefishos/icons'
+license=('GPL-3.0-or-later')
+depends=()
+makedepends=('git' 'cmake' 'ninja')
+_commit=e8cd78d458b1405aa50afa1074c360eed7d7faf5
+source=(
+  "git+https://github.com/cutefishos/icons.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/icons"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/icons"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/icons"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

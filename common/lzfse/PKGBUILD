@@ -1,0 +1,24 @@
+pkgname=lzfse
+pkgver=1.0
+pkgrel=1
+pkgdesc='LZFSE compression library and command line tool'
+arch=('aarch64')
+url='https://github.com/lzfse/lzfse'
+license=('BSD-3-Clause')
+depends=('glibc')
+makedepends=('git' 'cmake' 'ninja')
+_commit=e634ca58b4821d9f3d560cdc6df5dec02ffc93fd
+source=("git+https://github.com/lzfse/lzfse.git#commit=${_commit}")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "$srcdir/lzfse" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DBUILD_SHARED_LIBS=ON
+  cmake --build "$srcdir/build"
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="url(#bg)"/>
+  <rect x="10" y="10" width="108" height="54" rx="26" fill="url(#glass)"/>
+  <!-- Three sleek macOS/Cutefish adjustment sliders -->
+  <rect x="28" y="38" width="72" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.35"/>
+  <rect x="28" y="38" width="44" height="8" rx="4" fill="#FFFFFF"/>
+  <circle cx="72" cy="42" r="10" fill="#FFFFFF"/>
+  <rect x="28" y="60" width="72" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.35"/>
+  <rect x="28" y="60" width="24" height="8" rx="4" fill="#FFFFFF"/>
+  <circle cx="52" cy="64" r="10" fill="#FFFFFF"/>
+  <rect x="28" y="82" width="72" height="8" rx="4" fill="#FFFFFF" fill-opacity="0.35"/>
+  <rect x="28" y="82" width="54" height="8" rx="4" fill="#FFFFFF"/>
+  <circle cx="82" cy="86" r="10" fill="#FFFFFF"/>
+</svg>

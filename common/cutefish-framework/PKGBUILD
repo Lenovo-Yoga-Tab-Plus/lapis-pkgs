@@ -1,0 +1,39 @@
+pkgname=cutefish-framework
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS shared desktop framework'
+arch=('aarch64')
+url='https://github.com/cutefishos/cutefish-framework'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'systemd-libs')
+makedepends=('git' 'cmake' 'ninja')
+_commit=9c61873bfd63350b4d37955f367f7a102866e289
+source=(
+  "git+https://github.com/cutefishos/cutefish-framework.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/cutefish-framework"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/cutefish-framework"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/cutefish-framework"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

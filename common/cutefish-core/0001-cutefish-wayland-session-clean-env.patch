@@ -1,0 +1,18 @@
+diff --git a/session/cutefish-wayland-session b/session/cutefish-wayland-session
+index 62ae35e..f4b7b52 100755
+--- a/session/cutefish-wayland-session
++++ b/session/cutefish-wayland-session
+@@ -5,5 +5,11 @@ export XDG_SESSION_DESKTOP=Cutefish
+ export DESKTOP_SESSION=Cutefish
+ export XDG_SESSION_TYPE=wayland
+ export WAYLAND_DISPLAY=cutefish-0
+-unset DISPLAY XAUTHORITY WAYLAND_SOCKET
+-exec /usr/bin/cutefish-session "$@"
++unset DISPLAY XAUTHORITY WAYLAND_SOCKET QT_QPA_PLATFORM
++# Drop leftover Maui/Cask/Denial variables so Qt apps use the Wayland plugin.
++systemctl --user unset-environment QT_QPA_PLATFORM CASK_FULL_SESSION CASK_SESSION_UID CASK_SESSION_VERSION DENIAL_SHELL_PROFILE DENIAL_SOCKET 2>/dev/null || true
++systemctl --user import-environment XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION XDG_SESSION_TYPE WAYLAND_DISPLAY 2>/dev/null || true
++/usr/bin/cutefish-session "$@"
++# When Cutefish exits, stop the graphical session target so the next
++# desktop (e.g. GNOME) can start without "A graphical session is already running!"
++systemctl --user stop cutefish-session.target graphical-session.target 2>/dev/null || true

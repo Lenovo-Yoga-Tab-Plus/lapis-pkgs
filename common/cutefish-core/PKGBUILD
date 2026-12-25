@@ -1,0 +1,41 @@
+pkgname=cutefish-core
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS core session and desktop services'
+arch=('aarch64')
+url='https://github.com/cutefishos/cutefish-core'
+license=('GPL-3.0-or-later')
+depends=('cutefish-toolkit' 'cutefish-framework' 'systemd-libs' 'acl')
+makedepends=('git' 'cmake' 'ninja')
+install=cutefish-core.install
+_commit=ebdbff8e3583c49b9b4197b832562987b361333c
+source=(
+  "git+https://github.com/cutefishos/cutefish-core.git#commit=${_commit}"
+  '0001-cutefish-wayland-session-clean-env.patch'
+)
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir/cutefish-core"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+  patch --batch --forward -p1 -i "$srcdir/0001-cutefish-wayland-session-clean-env.patch"
+}
+
+build() {
+  cd "$srcdir/cutefish-core"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/cutefish-core"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}

@@ -1,0 +1,73 @@
+--- a/src/wayland/protocols/xdg_shell.cpp
++++ b/src/wayland/protocols/xdg_shell.cpp
+@@ -14,14 +14,17 @@
+ #include <unistd.h>
+ 
+ #include <algorithm>
++#include <fstream>
+ #include <memory>
+ #include <optional>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
+ #include "compositor/compositor.h"
+ #include "compositor/surface.h"
+ #include "core/logging.h"
++#include "base/process.h"
+ #include "base/strings.h"
+ #include "input/seat.h"
+ #include "wayland/protocols/window_hints.h"
+@@ -41,6 +44,36 @@
+ using cutefish::wm::ShellSurface;
+ using cutefish::wm::WindowStateType;
+ 
++bool stopWaydroidFullUi(wl_client *client, const std::string &appId)
++{
++    if (appId != "Waydroid")
++        return false;
++
++    // App IDs are set by clients. Match the session's container membership
++    // using the peer PID supplied by Wayland before stopping Android.
++    pid_t pid = 0;
++    wl_client_get_credentials(client, &pid, nullptr, nullptr);
++    if (pid <= 0)
++        return false;
++
++    std::ifstream groups("/proc/" + std::to_string(pid) + "/cgroup");
++    constexpr std::string_view group = "/lxc.payload.waydroid";
++    for (std::string line; std::getline(groups, line);) {
++        if (!line.starts_with("0::"))
++            continue;
++        const auto position = line.find(group, 3);
++        if (position == std::string::npos)
++            return false;
++        const auto end = position + group.size();
++        if (end != line.size() && line[end] != '/')
++            return false;
++        // The full Android desktop owns the session. Individual Android
++        // app windows continue to close through xdg_toplevel.
++        return base::Process::startDetached("/usr/bin/waydroid", {"session", "stop"}) > 0;
++    }
++    return false;
++}
++
+ void xdg_positioner_destroy(wl_client*, wl_resource* resource)
+ {
+     wl_resource_destroy(resource);
+@@ -395,9 +428,13 @@
+                 return sendSurfaceConfigure(xdgSurface, serialTracker);
+             });
+ 
+-        surfaceData->shellSurface->setCloseCallback([toplevel] {
++        surfaceData->shellSurface->setCloseCallback([toplevel, token = m_token] {
++            wl_client *client = wl_resource_get_client(toplevel);
++            if (auto *data = *token; data && data->shellSurface
++                    && stopWaydroidFullUi(client, data->shellSurface->applicationId()))
++                return;
+             xdg_toplevel_send_close(toplevel);
+-            wl_client_flush(wl_resource_get_client(toplevel));
++            wl_client_flush(client);
+         });
+ 
+         surfaceData->shellSurface->setPingCallback([token = m_token] {

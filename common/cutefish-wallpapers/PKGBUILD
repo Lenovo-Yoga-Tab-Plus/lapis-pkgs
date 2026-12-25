@@ -1,0 +1,39 @@
+pkgname=cutefish-wallpapers
+pkgver=1.0
+pkgrel=1
+pkgdesc='CutefishOS wallpapers'
+arch=('any')
+url='https://github.com/cutefishos/wallpapers'
+license=('GPL-3.0-or-later')
+depends=()
+makedepends=('git' 'cmake' 'ninja')
+_commit=d0e37fb7e9a6498b0d5f31c51a7df3facbae15c9
+source=(
+  "git+https://github.com/cutefishos/wallpapers.git#commit=${_commit}"
+)
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$srcdir/wallpapers"
+  for fscript in scripts/fetch-*.sh; do
+    [ -f "$fscript" ] && bash "$fscript"
+  done
+
+}
+
+build() {
+  cd "$srcdir/wallpapers"
+  cmake -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_TESTING=OFF \
+    
+  cmake --build build
+}
+
+package() {
+  cd "$srcdir/wallpapers"
+  DESTDIR="$pkgdir" cmake --install build
+  
+}
