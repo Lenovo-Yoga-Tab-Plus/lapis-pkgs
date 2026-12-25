@@ -879,16 +879,26 @@ static bool ssc_init_and_discover(SensorDaemon *d) {
         return false;
     }
 
-    struct sockaddr_qrtr ns = {
-        .sq_family = AF_QIPCRTR,
-        .sq_node   = QRTR_NODE_BCAST,
-        .sq_port   = QRTR_PORT_CTRL,
-    };
+    /* NEW_LOOKUP is handled by the local name service. Broadcasting it
+     * waits on every remote endpoint's flow control and can block Android
+     * startup before the sensor HAL is registered.
+     */
+    struct sockaddr_qrtr ns;
+    socklen_t ns_len = sizeof(ns);
+    if (getsockname(d->qrtr_fd, (struct sockaddr *)&ns, &ns_len) < 0) {
+        fprintf(stderr, "waydroid-sensord: QRTR getsockname failed: %s\n", strerror(errno));
+        return false;
+    }
+    if (ns_len != sizeof(ns) || ns.sq_family != AF_QIPCRTR || ns.sq_node == QRTR_NODE_BCAST) {
+        fprintf(stderr, "waydroid-sensord: QRTR local name service address is invalid\n");
+        return false;
+    }
+    ns.sq_port = QRTR_PORT_CTRL;
     struct qrtr_ctrl_pkt cp = {
         .cmd    = QRTR_TYPE_NEW_LOOKUP,
         .server = { .service = SSC_QRTR_SERVICE },
     };
-    if (sendto(d->qrtr_fd, &cp, sizeof(cp), 0, (struct sockaddr *)&ns, sizeof(ns)) < 0) {
+    if (sendto(d->qrtr_fd, &cp, sizeof(cp), MSG_DONTWAIT, (struct sockaddr *)&ns, ns_len) < 0) {
         fprintf(stderr, "waydroid-sensord: QRTR lookup sendto failed: %s\n", strerror(errno));
         return false;
     }
