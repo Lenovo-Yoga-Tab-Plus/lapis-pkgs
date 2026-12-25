@@ -99,3 +99,7 @@ ro.vendor.display.default_fps=120
 # (effect_output.lapis-dolby) so Waydroid audio is never double-processed.
 ro.vendor.dolby.dax.version=DAX3_3.13.0.9_r1
 dolby.ds.state=on
+
+# Waydroid disables Codec2 on GBM, but this Android image has no OMX service.
+# Use the Android software codecs for media playback, including Vorbis alarms.
+debug.stagefright.ccodec=4
