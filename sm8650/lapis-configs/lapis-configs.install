@@ -24,6 +24,7 @@ _lapis_tuned_ppd() {
 
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas
+  command -v dconf >/dev/null 2>&1 && dconf update || true
   _lapis_plymouth_scale
   _lapis_tuned_ppd
   # Undo the old print-renderer binary rename if a previous package left it.
@@ -49,4 +50,5 @@ post_upgrade() {
 
 post_remove() {
   glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || true
+  command -v dconf >/dev/null 2>&1 && dconf update || true
 }

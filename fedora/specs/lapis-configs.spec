@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        46%{?dist}
+Release:        47%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -85,6 +85,8 @@ install -Dm755 %{lapis_sourcedir}/lapis-gnome-uclamp \
     %{buildroot}/usr/bin/lapis-gnome-uclamp
 install -Dm644 %{lapis_sourcedir}/10-lapis-uclamp.conf \
     %{buildroot}/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf
+install -Dm644 %{lapis_sourcedir}/99-lapis-gdm-power \
+    %{buildroot}/etc/dconf/db/gdm.d/99-lapis-power
 
 mkdir -p %{buildroot}/etc/systemd/system
 for target in hibernate hybrid-sleep suspend-then-hibernate; do
@@ -93,10 +95,12 @@ done
 
 %post
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+dconf update >/dev/null 2>&1 || :
 rm -f /etc/systemd/system/multi-user.target.wants/lapis-sync-state.service || :
 
 %postun
 glib-compile-schemas /usr/share/glib-2.0/schemas >/dev/null 2>&1 || :
+dconf update >/dev/null 2>&1 || :
 
 # plymouth owns /etc/plymouth/plymouthd.conf. Patch DeviceScale after the
 # transaction so this package does not collide with plymouth at install.
@@ -155,3 +159,4 @@ fi
 %config(noreplace) /etc/xdg/kwinrc
 /usr/bin/lapis-gnome-uclamp
 /usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf
+/etc/dconf/db/gdm.d/99-lapis-power

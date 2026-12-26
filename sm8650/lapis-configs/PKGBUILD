@@ -1,6 +1,6 @@
 pkgname=lapis-configs
 pkgver=1.1
-pkgrel=46
+pkgrel=47
 pkgdesc='Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus'
 arch=('any')
 license=('MIT' 'CC0-1.0')
@@ -39,8 +39,9 @@ source=(
   'lapis-wifi-suspend'
   'lapis-gnome-uclamp'
   '10-lapis-uclamp.conf'
+  '99-lapis-gdm-power'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 lapis.conf \
@@ -106,6 +107,8 @@ package() {
     "$pkgdir/usr/bin/lapis-gnome-uclamp"
   install -Dm644 10-lapis-uclamp.conf \
     "$pkgdir/usr/lib/systemd/user/org.gnome.Shell@.service.d/10-lapis-uclamp.conf"
+  install -Dm644 99-lapis-gdm-power \
+    "$pkgdir/etc/dconf/db/gdm.d/99-lapis-power"
 
   install -d "$pkgdir/etc/systemd/system"
   # Hibernate needs a swap area this tablet does not have. Suspend stays available.
