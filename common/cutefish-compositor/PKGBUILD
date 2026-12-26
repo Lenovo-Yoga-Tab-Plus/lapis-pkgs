@@ -1,6 +1,6 @@
 pkgname=cutefish-compositor
 pkgver=1.0
-pkgrel=5
+pkgrel=6
 pkgdesc='CutefishOS Wayland compositor with Lapis tablet integration'
 arch=('aarch64')
 url='https://github.com/cutefishos/cutefish-compositor'

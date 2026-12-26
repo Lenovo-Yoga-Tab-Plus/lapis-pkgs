@@ -2673,14 +2673,14 @@ index 0000000..0d25c71
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_keyboard.h b/src/shell/lapis_keyboard.h
 new file mode 100644
-index 0000000..4056839
+index 0000000..fd89340
 --- /dev/null
 +++ b/src/shell/lapis_keyboard.h
-@@ -0,0 +1,1681 @@
+@@ -0,0 +1,1755 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis Tablet On-Screen Keyboard (v2) for CutefishOS:
 +// - Customizable tactile key-click sound & volume level (no vibration)
-+// - Key repeat on hold (Backspace, Space, Arrows, Characters)
++// - Hold for printed alternates, repeat Backspace, Space and navigation keys
 +// - Quick-action toolbar (Select All, Cut, Copy, Paste, Undo, Clipboard, Split, Move, Sound, Hide)
 +// - Sticky Ctrl / Alt / Super modifiers, Shift & double-tap Caps Lock, ?123 Symbols & Fn layer
 +// - Full 4-way arrow keys, Split thumb layout, Portrait/Landscape adaptive sizing
@@ -2720,6 +2720,9 @@ index 0000000..4056839
 +#include "ui/painter.h"
 +#include "ui/theme.h"
 +#include "wayland/protocols/input_method.h"
++#include "wayland/protocols/text_input.h"
++#include "compositor/surface.h"
++#include "scene/surface_node.h"
 +#include "wm/window.h"
 +#include "wm/window_state.h"
 +#include "wm/wm_event.h"
@@ -2877,6 +2880,12 @@ index 0000000..4056839
 +        pressed = false;
 +        requestPaint();
 +    }
++    // A deferred key commits either the tap or the hold, never both.
++    bool deferred = false;
++    bool consumed = false;
++    std::string alternate;
++    int alternateCode = 0;
++    bool alternateShift = false;
 +    bool repeatable = false;
 +    std::string currentText;
 +    std::function<void()> onDown;
@@ -2991,7 +3000,7 @@ index 0000000..4056839
 +            onPopup({}, {});
 +        if (onUp)
 +            onUp();
-+        if (fire && click)
++        if (fire && !consumed && click)
 +            click();
 +    }
 +
@@ -3326,6 +3335,9 @@ index 0000000..4056839
 +    LapisKey *rawKey = nullptr;
 +    uint64_t shiftedWindowId = 0;
 +    base::Rect shiftedOrigBounds {};
++    base::Rect shiftedTarget {};
++    wm::WindowStateType shiftedType = wm::WindowStateType::Normal;
++    std::optional<base::PointF> focusTouch;
 +    ui::RectF rawGeo;
 +    ui::PointF rawStart;
 +    bool rawSwiped = false;
@@ -3333,6 +3345,7 @@ index 0000000..4056839
 +    base::Timer update;
 +    base::Timer repeatTimer;
 +    base::Timer popupTimer;
++    LapisKey *pendingHold = nullptr;
 +    int repeatCode = 0;
 +    bool repeatShift = false;
 +    bool repeatAction = false;
@@ -3342,6 +3355,7 @@ index 0000000..4056839
 +
 +    void stopRepeat()
 +    {
++        pendingHold = nullptr;
 +        repeatTimer.stop();
 +        repeatFast = false;
 +        repeatCode = 0;
@@ -3457,18 +3471,31 @@ index 0000000..4056839
 +                    key.view->rename(key.shifted);
 +                else
 +                    key.view->rename(key.normal);
-+                std::string hint;
-+                if (!emojiLayer && !symbolsLayer) {
-+                    if (layoutArabic && !key.araShifted.empty() && key.araShifted != key.view->currentText)
-+                        hint = key.araShifted;
-+                    else if (!key.shifted.empty() && key.shifted != key.normal)
-+                        hint = wantUpper ? key.normal : key.shifted;
-+                    else if (!key.sym.empty() && key.sym != key.normal)
-+                        hint = key.sym;
-+                } else if (symbolsLayer && !key.normal.empty() && key.normal != key.sym) {
-+                    hint = key.normal;
++                auto *view = key.view;
++                view->alternate.clear();
++                view->alternateCode = key.normalCode;
++                view->alternateShift = false;
++                const bool printable = !key.araNormal.empty()
++                        || (key.normalCode >= KEY_1 && key.normalCode <= KEY_EQUAL);
++                if (!emojiLayer && (printable || key.normalCode == KEY_TAB)) {
++                    if (symbolsLayer) {
++                        view->alternate = layoutArabic && !key.araNormal.empty()
++                                ? key.araNormal : key.normal;
++                    } else if (layoutArabic && !key.araShifted.empty()) {
++                        view->alternate = wantUpper ? key.araNormal : key.araShifted;
++                        view->alternateShift = !wantUpper;
++                    } else if (key.shifted != key.normal) {
++                        view->alternate = wantUpper ? key.normal : key.shifted;
++                        view->alternateShift = !wantUpper;
++                    } else {
++                        view->alternate = key.sym;
++                        view->alternateCode = key.symCode;
++                        view->alternateShift = key.symShift;
++                    }
 +                }
-+                key.view->setHint(hint);
++                if (view->alternate == view->currentText)
++                    view->alternate.clear();
++                view->setHint(view->alternate);
 +            }
 +        }
 +        if (shiftBtn) {
@@ -3523,7 +3550,7 @@ index 0000000..4056839
 +        }
 +    }
 +
-+    void fireCode(int code, bool forceShift, bool isAction)
++    void fireCode(int code, bool forceShift, bool isAction, bool exactShift = false)
 +    {
 +        auto *seat = shell->seat();
 +        if (code == 0)
@@ -3576,7 +3603,7 @@ index 0000000..4056839
 +
 +        playClick(isAction);
 +
-+        const bool wantShift = (forceShift || (!symbolsLayer && (shifted || capsLock)))
++        const bool wantShift = (forceShift || (!exactShift && !symbolsLayer && (shifted || capsLock)))
 +                && !seat->pressedKeys().contains(KEY_LEFTSHIFT)
 +                && !seat->pressedKeys().contains(KEY_RIGHTSHIFT);
 +        const bool wantCtrl = ctrlSticky && !seat->pressedKeys().contains(KEY_LEFTCTRL);
@@ -3619,50 +3646,64 @@ index 0000000..4056839
 +            return;
 +        }
 +        wm::Window *win = shell->windowManager()->windowById(shiftedWindowId);
-+        const base::Rect orig = shiftedOrigBounds;
 +        shiftedWindowId = 0;
-+        shiftedOrigBounds = {};
-+        if (win && win->stateType() == wm::WindowStateType::Normal && !orig.isEmpty()) {
-+            wm::SetBoundsWMEvent ev(orig);
-+            win->state()->onEvent(ev);
-+        }
++        // Never undo a user move, a tile change or a resize during rotation.
++        if (win && win->stateType() == shiftedType && win->bounds() == shiftedTarget)
++            win->setBounds(shiftedOrigBounds);
 +    }
 +
-+    void shiftNormalWindowAboveOsk(const base::Rect &area, int oskTopY)
++    void avoidKeyboard(const base::Rect &keyboard, const base::Rect &area)
 +    {
-+        if (!shell || !shell->windowManager() || !shell->windowManager()->activation())
-+            return;
-+        wm::Window *win = shell->windowManager()->activation()->activeWindow();
-+        if (!win || win->isShellWindow() || win->isPopup() || !win->isVisible()
-+            || win->stateType() != wm::WindowStateType::Normal) {
++        auto *wmgr = shell->windowManager();
++        auto *win = wmgr && wmgr->activation() ? wmgr->activation()->activeWindow() : nullptr;
++        auto *relay = ime && ime->hasFocusedTextInput() ? ime->relay() : nullptr;
++        auto *surface = relay ? relay->focusedSurface() : nullptr;
++        if (!win || !surface || !surface->node() || wmgr->windowForSurface(surface) != win
++            || win->isShellWindow() || win->isPopup() || !win->isVisible()
++            || win->stateType() == wm::WindowStateType::Fullscreen) {
 +            restoreShiftedWindow();
 +            return;
 +        }
-+        if (shiftedWindowId != 0 && shiftedWindowId != win->id())
++        if (shiftedWindowId && (shiftedWindowId != win->id() || shiftedType != win->stateType()
++                                || shiftedTarget != win->bounds()))
 +            restoreShiftedWindow();
 +
-+        const base::Rect baseBounds = (shiftedWindowId == win->id()) ? shiftedOrigBounds : win->bounds();
-+        if (baseBounds.bottom() <= oskTopY) {
-+            if (shiftedWindowId == win->id())
-+                restoreShiftedWindow();
++        const auto rect = relay->active()->state().rectangle;
++        base::Rect caret;
++        if (rect && rect->height() > 0) {
++            caret = rect->translated(surface->node()->absolutePosition());
++        } else if (focusTouch) {
++            caret = base::Rect(int(focusTouch->x()), int(focusTouch->y()) - 10, 1, 20);
++        } else {
++            return; // A window edge alone is no evidence of a hidden field.
++        }
++        const auto bounds = win->bounds();
++        const auto original = shiftedWindowId ? shiftedOrigBounds : bounds;
++        // A bottom-anchored field moves on resize. Test where it could land
++        // after restoration, to avoid resize/restore loops.
++        const int lost = original.height() - bounds.height();
++        if (shiftedWindowId && rect && rect->height() > 0)
++            caret = caret.translated(base::Point(0, original.y() - bounds.y()));
++        if (caret.x() >= keyboard.right() || caret.right() < keyboard.x()
++            || caret.y() >= keyboard.bottom() || caret.bottom() + lost <= keyboard.y()) {
++            restoreShiftedWindow();
 +            return;
 +        }
-+        if (shiftedWindowId != win->id()) {
-+            shiftedWindowId = win->id();
-+            shiftedOrigBounds = baseBounds;
-+        }
-+        const int topLimit = area.y() + 34;
-+        const int availableH = std::max(160, oskTopY - topLimit);
-+        base::Rect target = baseBounds;
-+        const int dy = target.bottom() - oskTopY;
-+        const int newY = std::max(topLimit, target.y() - dy);
-+        target.moveTop(newY);
-+        if (target.bottom() > oskTopY && win->isResizable())
-+            target.setHeight(std::min(target.height(), availableH));
-+        if (target != win->bounds()) {
-+            wm::SetBoundsWMEvent ev(target);
-+            win->state()->onEvent(ev);
-+        }
++        if (shiftedWindowId && shiftedTarget.bottom() == keyboard.y())
++            return;
++        auto target = original;
++        const int top = std::min(original.y(), std::max(area.y(), wmgr->workAreaFor(win).y()));
++        if (win->stateType() == wm::WindowStateType::Normal)
++            target.moveTop(std::max(top, original.y() - std::max(0, original.bottom() - keyboard.y())));
++        if (target.bottom() > keyboard.y() && win->isResizable())
++            target.setHeight(std::max(win->minimumOuterSize().height(), keyboard.y() - target.y()));
++        if (target == bounds)
++            return;
++        shiftedWindowId = win->id();
++        shiftedOrigBounds = original;
++        shiftedTarget = target;
++        shiftedType = win->stateType();
++        win->setBounds(target);
 +    }
 +
 +    void position()
@@ -3681,7 +3722,7 @@ index 0000000..4056839
 +        const bool oneHanded = oneHand == "left" || oneHand == "right";
 +        const bool split = state && state->oskSplit() && !oneHanded && !portrait && area.width() >= 960;
 +        const int widthPct = state ? state->oskWidth() : 100;
-+        const bool sidePad = state && state->oskTouchpad() && state->oskPadMode();
++        const bool sidePad = state && state->oskTouchpad();
 +        const int baseW = split ? std::min(area.width() - 24, 1320)
 +                                : std::min(portrait ? area.width() - 16 : 1180, area.width() - 16);
 +        int w = std::max(320, baseW * widthPct / 100);
@@ -3710,18 +3751,11 @@ index 0000000..4056839
 +                originY = std::clamp(state->oskFloatY(), area.y(), maxY);
 +        }
 +        panel.setGeometry({originX, originY, w, h});
-+        if (state && state->oskFloating()) {
-+            panel.clearExclusiveZone();
++        // Exclusive zones shrink every maximized window, including background apps.
++        if (upper || (state && state->oskFloating()))
 +            restoreShiftedWindow();
-+        } else if (upper) {
-+            panel.setOutput(out->name);
-+            panel.setExclusiveZone(wm::ScreenEdge::Top, h + 38, false);
-+            restoreShiftedWindow();
-+        } else {
-+            panel.setOutput(out->name);
-+            panel.setExclusiveZone(wm::ScreenEdge::Bottom, h + 8, false);
-+            shiftNormalWindowAboveOsk(area, originY);
-+        }
++        else
++            avoidKeyboard({originX, originY, w, h}, area);
 +        if (state && state->oskGlass()) {
 +            panel.setBackgroundBlur(base::Rect(0, 0, w, h), 16, panel::panelGlass());
 +        } else {
@@ -3748,7 +3782,7 @@ index 0000000..4056839
 +            }
 +        }
 +        if (padBtn && state) {
-+            padBtn->setVisible(showToolbar && state->oskTouchpad());
++            padBtn->setVisible(showToolbar);
 +            padBtn->setActive(sidePad);
 +        }
 +
@@ -3910,7 +3944,7 @@ index 0000000..4056839
 +                key->onDown();
 +            // Space waits for the lift so a swipe changes language instead of
 +            // typing a space.
-+            if (!key->onSwipe && key->click)
++            if (!key->deferred && !key->onSwipe && key->click)
 +                key->click();
 +            return;
 +        }
@@ -3929,17 +3963,22 @@ index 0000000..4056839
 +                }
 +                return;
 +            }
-+            if (rawKey->repeatable) {
++            if (rawKey->repeatable || rawKey->deferred) {
 +                const bool inside = x >= rawGeo.x - 12 && x <= rawGeo.x + rawGeo.width + 12
 +                        && y >= rawGeo.y - 12 && y <= rawGeo.y + rawGeo.height + 12;
-+                if (!inside)
++                if (!inside) {
++                    rawKey->consumed = true;
 +                    stopRepeat();
++                    if (rawKey->onPopup)
++                        rawKey->onPopup({}, {});
++                }
 +            }
 +            return;
 +        }
 +        // Up: finish the contact, typing space unless it was swiped.
 +        if (rawKey) {
-+            if (phase == ShellTouchPhase::Up && !rawSwiped && rawKey->onSwipe && rawKey->click)
++            if (phase == ShellTouchPhase::Up && !rawSwiped && !rawKey->consumed
++                && (rawKey->deferred || rawKey->onSwipe) && rawKey->click)
 +                rawKey->click();
 +            finishRawKey();
 +        }
@@ -4040,6 +4079,17 @@ index 0000000..4056839
 +        repeatTimer.setSingleShot(false);
 +        repeatTimer.setInterval(std::chrono::milliseconds(55));
 +        repeatTimer.onTimeout = [this] {
++            if (pendingHold) {
++                LapisKey *key = pendingHold;
++                stopRepeat();
++                key->consumed = true;
++                if (!expanded || key->alternate.empty())
++                    return;
++                if (key->onPopup)
++                    key->onPopup(key->geometry(), key->alternate);
++                fireCode(key->alternateCode, key->alternateShift, false, true);
++                return;
++            }
 +            if (!repeatCode)
 +                return;
 +            if (!repeatFast) {
@@ -4094,7 +4144,7 @@ index 0000000..4056839
 +        padBtn = addTool("Pad", [this] {
 +            playClick(true);
 +            if (state)
-+                state->setOskPadMode(!state->oskPadMode());
++                state->setOskPadMode(!state->oskTouchpad());
 +            update.start();
 +        });
 +        addTool("↕", [this] {
@@ -4147,9 +4197,18 @@ index 0000000..4056839
 +                keyPopup->showFor(geo, txt);
 +            };
 +            key->onDown = [this, rIdx, kIdx, repeat, action] {
++                const auto &spec = rows[rIdx][kIdx];
++                auto *key = spec.view;
++                stopRepeat();
++                key->consumed = false;
++                key->deferred = !key->alternate.empty();
++                if (key->deferred) {
++                    pendingHold = key;
++                    repeatTimer.start(std::chrono::milliseconds(400));
++                    return;
++                }
 +                if (!repeat || emojiLayer)
 +                    return;
-+                const auto &spec = rows[rIdx][kIdx];
 +                repeatCode = (symbolsLayer && !spec.sym.empty()) ? spec.symCode : spec.normalCode;
 +                repeatShift = (symbolsLayer && !spec.sym.empty()) ? spec.symShift : false;
 +                repeatAction = action;
@@ -4336,13 +4395,28 @@ index 0000000..4056839
 +        if (shell->windowManager()) {
 +            subscriptions.push_back(shell->windowManager()->activeWindowChanged.connect(
 +                    [this](wm::Window *) {
++                        cancelRawTouch();
++                        if (pendingHold)
++                            pendingHold->consumed = true;
++                        stopRepeat();
 +                        if (expanded)
 +                            update.start();
 +                    }));
 +        }
 +        if (ime) {
 +            subscriptions.push_back(ime->textFocusChanged.connect([this](bool active) {
++                focusTouch.reset();
++                if (active && shell->seat()) {
++                    if (auto *surface = shell->seat()->focusedSurface()) {
++                        if (auto touch = shell->seat()->touchPointOn(surface))
++                            focusTouch = touch->location;
++                    }
++                }
 +                open(active, /*manual=*/false);
++            }));
++            subscriptions.push_back(ime->caretChanged.connect([this] {
++                if (expanded)
++                    update.start();
 +            }));
 +        }
 +        if (state) {
@@ -4858,10 +4932,10 @@ index 0000000..3949a94
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_state.h b/src/shell/lapis_tablet_state.h
 new file mode 100644
-index 0000000..45b9ed9
+index 0000000..1bcac75
 --- /dev/null
 +++ b/src/shell/lapis_tablet_state.h
-@@ -0,0 +1,864 @@
+@@ -0,0 +1,860 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis (Lenovo Yoga Tab Plus TB520FU) native tablet state & org.cutefish.LapisTablet1 D-Bus service.
 +#pragma once
@@ -5019,7 +5093,7 @@ index 0000000..45b9ed9
 +        obj.addProperty("oskKeyHeight", [this] { return int32_t(m_oskKeyHeight); });
 +        obj.addProperty("oskTouchpad", [this] { return m_oskTouchpad; });
 +        obj.addProperty("oskPadSpeed", [this] { return int32_t(m_oskPadSpeed); });
-+        obj.addProperty("oskPadMode", [this] { return m_oskPadMode; });
++        obj.addProperty("oskPadMode", [this] { return m_oskTouchpad; });
 +        obj.addProperty("oskGlass", [this] { return m_oskGlass; });
 +        obj.addProperty("oskOpacity", [this] { return int32_t(m_oskOpacity); });
 +        obj.addProperty("oskNumberRow", [this] { return m_oskNumberRow; });
@@ -5099,7 +5173,7 @@ index 0000000..45b9ed9
 +        obj.addMethod("setOskKeyHeight", [this](int32_t v) {
 +            setInt(m_oskKeyHeight, std::clamp(int(v), 24, 72), "Keyboard/keyHeight");
 +        });
-+        obj.addMethod("setOskTouchpad", [this](bool v) { setBool(m_oskTouchpad, v, "Keyboard/touchpad"); });
++        obj.addMethod("setOskTouchpad", [this](bool v) { setOskPadMode(v); });
 +        obj.addMethod("setOskPadSpeed", [this](int32_t v) {
 +            setInt(m_oskPadSpeed, std::clamp(int(v), 60, 240), "Keyboard/padSpeed");
 +        });
@@ -5178,13 +5252,10 @@ index 0000000..45b9ed9
 +    int oskKeyHeight() const { return m_oskKeyHeight; }
 +    bool oskTouchpad() const { return m_oskTouchpad; }
 +    int oskPadSpeed() const { return m_oskPadSpeed; }
-+    bool oskPadMode() const { return m_oskPadMode; }
++    bool oskPadMode() const { return m_oskTouchpad; }
 +    void setOskPadMode(bool enabled)
 +    {
-+        if (m_oskPadMode == enabled)
-+            return;
-+        m_oskPadMode = enabled;
-+        emitChanged();
++        setBool(m_oskTouchpad, enabled, "Keyboard/touchpad");
 +    }
 +    bool oskGlass() const { return m_oskGlass; }
 +    int oskOpacity() const { return m_oskOpacity; }
@@ -5676,7 +5747,6 @@ index 0000000..45b9ed9
 +    int m_oskKeyHeight = 48;
 +    bool m_oskTouchpad = true;
 +    int m_oskPadSpeed = 140;
-+    bool m_oskPadMode = true;
 +    bool m_oskGlass = true;
 +    int m_oskOpacity = 88;
 +    bool m_oskNumberRow = true;
@@ -6429,18 +6499,20 @@ index e8cb1b6..17c2908 100644
      base::Timer m_repeatTimer;
      uint32_t m_repeatCode = 0;
 diff --git a/src/wayland/protocols/input_method.cpp b/src/wayland/protocols/input_method.cpp
-index 5b8ab71..54192f7 100644
+index 5b8ab71..7c92dd4 100644
 --- a/src/wayland/protocols/input_method.cpp
 +++ b/src/wayland/protocols/input_method.cpp
-@@ -149,6 +149,7 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
+@@ -149,6 +149,9 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
      std::set<wl_resource *> resources;
      std::vector<TextInput *> texts;
      std::vector<Popup *> popups;
++    base::Signal<> *caretChanged = nullptr;
++    std::optional<base::Rect> lastCaret;
 +    base::Signal<bool> *textFocus = nullptr;
      TextInput *m_active = nullptr;
      Method *method = nullptr;
      wl_resource *grab = nullptr;
-@@ -257,7 +258,10 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
+@@ -257,7 +260,10 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
              previous->detached();
          }
          restart = restart || m_active != t;
@@ -6451,7 +6523,7 @@ index 5b8ab71..54192f7 100644
          sendState(restart);
      }
  
-@@ -324,6 +328,8 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
+@@ -324,6 +330,8 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
              return;
          releaseForwarded(!focusChanged);
          m_active = nullptr;
@@ -6460,16 +6532,29 @@ index 5b8ab71..54192f7 100644
          ++generation;
          forwarded.clear();
          if (method) {
-@@ -808,6 +814,7 @@ InputMethodManager::InputMethodManager(wl_display *display, WaylandSeat *seat,
+@@ -336,6 +344,11 @@ struct InputMethodManager::Impl : InputMethodRelay, input::SeatObserver {
+ 
+     void sendState(bool activate)
+     {
++        // The built-in keyboard also needs cursor updates without an external IME.
++        if (m_active && caretChanged && lastCaret != m_active->state().rectangle) {
++            lastCaret = m_active->state().rectangle;
++            (*caretChanged)();
++        }
+         if (!method || !m_active || !eligible(m_active))
+             return;
+         if (activate) {
+@@ -808,6 +821,8 @@ InputMethodManager::InputMethodManager(wl_display *display, WaylandSeat *seat,
                                         scene::Node *popupLayer)
      : m_impl(std::make_unique<Impl>(display, seat, popupLayer))
  {
++    m_impl->caretChanged = &caretChanged;
 +    m_impl->textFocus = &textFocusChanged;
  }
  
  void InputMethodManager::sceneChanged()
 diff --git a/src/wayland/protocols/input_method.h b/src/wayland/protocols/input_method.h
-index e19a40b..d9902d7 100644
+index e19a40b..75fa66d 100644
 --- a/src/wayland/protocols/input_method.h
 +++ b/src/wayland/protocols/input_method.h
 @@ -5,6 +5,7 @@
@@ -6480,11 +6565,12 @@ index e19a40b..d9902d7 100644
  #include <functional>
  #include <memory>
  #include <string>
-@@ -51,6 +52,7 @@ public:
+@@ -51,6 +52,8 @@ public:
  
      InputMethodRelay *relay() const;
  
 +    base::Signal<bool> textFocusChanged;
++    base::Signal<> caretChanged;
      bool hasFocusedTextInput() const;
  
      bool grabsKeyboard() const;
