@@ -1,6 +1,6 @@
 pkgname=cutefish-settings
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='CutefishOS Settings with Lapis tablet and software pages'
 arch=('aarch64')
 url='https://github.com/cutefishos/settings'

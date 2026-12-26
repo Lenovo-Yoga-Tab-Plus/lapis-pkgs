@@ -1,6 +1,72 @@
+diff --git a/src/pages/display/displaypage.cpp b/src/pages/display/displaypage.cpp
+index 204f30c..2ffc8b4 100644
+--- a/src/pages/display/displaypage.cpp
++++ b/src/pages/display/displaypage.cpp
+@@ -17,6 +17,7 @@
+ #include "base/timer.h"
+ #include "cutefish/display/night_light.h"
+ #include "cutefish/display/screen.h"
++#include "pages/input/compositorservice.h"
+ #include "ui/dialog_window.h"
+ #include "ui/label.h"
+ #include "ui/cell_layout.h"
+@@ -265,8 +266,10 @@ public:
+         m_subscriptions.push_back(m_screen.outputModel().changed.connect([this] { updateScreens(); }));
+         m_subscriptions.push_back(m_brightness.changed.connect([this] { updateBrightness(); }));
+         m_subscriptions.push_back(m_nightLight.changed.connect([this] { updateNightLight(); }));
++        m_subscriptions.push_back(m_tablet.changed.connect([this] { updateVrr(); }));
+         updateScreens();
+         updateNightLight();
++        updateVrr();
+     }
+ 
+     ~DisplayPage() override
+@@ -301,6 +304,11 @@ private:
+         m_refreshRate->setName("display:refresh");
+         m_refreshRate->onActivated = [this](int index) { outputs().setRefreshRateIndex(currentRow(), index); };
+ 
++        m_vrr = card->addChild<SwitchRow>(tr("Variable refresh rate (VRR)"));
++        m_vrr->setName("display:vrr");
++        m_vrr->onToggled = [this](bool checked) { m_tablet.call("setVrrEnabled", checked); };
++        m_vrr->setVisible(false);
++
+         m_scale = card->addChild<ComboRow>(tr("Scale"))->control();
+         m_scale->setName("display:scale");
+         m_scale->onActivated = [this](int index) {
+@@ -496,6 +504,14 @@ private:
+             m_brightnessSlider->slider()->setValue(m_brightness.value());
+     }
+ 
++    void updateVrr()
++    {
++        const bool capable = m_tablet.isAvailable() && m_tablet.boolValue("vrrCapable", false);
++        m_vrr->setVisible(capable);
++        if (capable)
++            m_vrr->setChecked(m_tablet.boolValue("vrrEnabled", true));
++    }
++
+     // Only when they change, so an open menu stays as it is.
+     void setItems(RowComboBox* box, const std::vector<std::string>& items)
+     {
+@@ -552,6 +568,7 @@ private:
+     Screen m_screen;
+     NightLight m_nightLight;
+     Brightness m_brightness;
++    CompositorService m_tablet{"org.cutefish.LapisTablet1"};
+     base::Timer m_brightnessTimer;
+     base::Timer m_temperatureTimer;
+     double m_pendingTemperature = 0;
+@@ -564,6 +581,7 @@ private:
+     RowSlider* m_brightnessSlider;
+     RowComboBox* m_resolution;
+     RowComboBox* m_refreshRate;
++    SwitchRow* m_vrr;
+     RowComboBox* m_scale;
+     RowComboBox* m_rotation;
+     Card* m_arrangement;
 diff --git a/src/pages/software/softwarepage.cpp b/src/pages/software/softwarepage.cpp
 new file mode 100644
-index 0000000..4320a84
+index 0000000..8b16dce
 --- /dev/null
 +++ b/src/pages/software/softwarepage.cpp
 @@ -0,0 +1,55 @@
@@ -60,7 +126,7 @@ index 0000000..4320a84
 +
 +} // namespace settings
 diff --git a/src/pages/touchscreen/touchscreenpage.cpp b/src/pages/touchscreen/touchscreenpage.cpp
-index c62af4a..314f7cc 100644
+index c62af4a..d3006b4 100644
 --- a/src/pages/touchscreen/touchscreenpage.cpp
 +++ b/src/pages/touchscreen/touchscreenpage.cpp
 @@ -2,14 +2,21 @@
@@ -85,7 +151,7 @@ index c62af4a..314f7cc 100644
  #include "window/page.h"
  #include "window/pagelist.h"
  
-@@ -21,44 +28,445 @@ namespace settings {
+@@ -21,44 +28,450 @@ namespace settings {
  
  namespace {
  
@@ -200,7 +266,7 @@ index c62af4a..314f7cc 100644
 +                m_tablet.call("setOskOneHand", std::string(ids[idx]));
 +        };
 +
-+        m_oskTouchpad = oskCard->addChild<SwitchRow>(tr("Touchpad Button"));
++        m_oskTouchpad = oskCard->addChild<SwitchRow>(tr("Side Touchpad"));
 +        m_oskTouchpad->onToggled = [this](bool v) { m_tablet.call("setOskTouchpad", v); };
 +
 +        m_oskPadSpeed = oskCard->addChild<SliderRow>(tr("Touchpad Speed"));
@@ -273,6 +339,9 @@ index c62af4a..314f7cc 100644
 +
 +        m_autoBright = dispCard->addChild<SwitchRow>(tr("Adaptive Auto-Brightness"));
 +        m_autoBright->onToggled = [this](bool v) { m_tablet.call("setAutoBrightness", v); };
++
++        m_vrr = dispCard->addChild<SwitchRow>(tr("Variable Refresh Rate (VRR)"));
++        m_vrr->onToggled = [this](bool v) { m_tablet.call("setVrrEnabled", v); };
 +
 +        m_dt2w = dispCard->addChild<SwitchRow>(tr("Double-Tap Screen to Wake"));
 +        m_dt2w->onToggled = [this](bool v) { m_tablet.call("setDoubleTapWake", v); };
@@ -352,9 +421,7 @@ index c62af4a..314f7cc 100644
  private:
 -    void update()
 +    void updateTablet()
-     {
--        const std::vector<std::string> devices = m_service.stringListValue("devices");
--        m_card->setVisible(!devices.empty());
++    {
 +        const bool avail = m_tablet.isAvailable();
 +        m_tabletSection->setVisible(avail);
 +        m_oskSection->setVisible(avail);
@@ -424,6 +491,7 @@ index c62af4a..314f7cc 100644
 +        m_gestureBottom->setCurrentIndex(gestureIndex(m_tablet.stringValue("gestureBottom", "overview")));
 +
 +        m_autoBright->setChecked(m_tablet.boolValue("autoBrightness", true));
++        m_vrr->setChecked(m_tablet.boolValue("vrrEnabled", true));
 +        m_dt2w->setChecked(m_tablet.boolValue("doubleTapWake", false));
 +
 +        const std::string cabc = m_tablet.stringValue("cabcMode", "off");
@@ -455,7 +523,9 @@ index c62af4a..314f7cc 100644
 +    }
 +
 +    void updateTouchDevices()
-+    {
+     {
+-        const std::vector<std::string> devices = m_service.stringListValue("devices");
+-        m_card->setVisible(!devices.empty());
 +        const std::vector<std::string> devices = m_touch.stringListValue("devices");
 +        m_devicesSection->setVisible(!devices.empty());
          if (devices != m_devices) {
@@ -532,6 +602,7 @@ index c62af4a..314f7cc 100644
 +
 +    Section* m_displaySection = nullptr;
 +    SwitchRow* m_autoBright = nullptr;
++    SwitchRow* m_vrr = nullptr;
 +    SwitchRow* m_dt2w = nullptr;
 +    RowComboBox* m_cabc = nullptr;
 +
@@ -552,7 +623,7 @@ index c62af4a..314f7cc 100644
  };
  
  } // namespace
-@@ -67,8 +475,9 @@ static const PageRegistration registration(
+@@ -67,8 +480,9 @@ static const PageRegistration registration(
          "touchscreen",
          [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TouchscreenPage>(window); },
          [](SettingsWindow&, AvailabilityCallback callback) {

@@ -284,6 +284,200 @@ index 6a5399a..7d5a3dd 100644
                                  "/lib/*/security/pam_fprintd.so",
                                  "/lib/security/pam_fprintd.so"}) {
          glob_t found {};
+diff --git a/src/backend/drm/drm_backend.cpp b/src/backend/drm/drm_backend.cpp
+index 0144af7..d7593d2 100644
+--- a/src/backend/drm/drm_backend.cpp
++++ b/src/backend/drm/drm_backend.cpp
+@@ -535,6 +535,7 @@ bool DrmBackend::createOutputs()
+                     CF_INFO(cfDrm).printf("Mode: %dx%d@%.0f", connector.mode.hdisplay,
+                                           connector.mode.vdisplay, refreshRate(connector.mode));
+                     auto output = std::make_unique<DrmOutput>(this, std::move(config));
++                    output->setVrrEnabled(m_vrrEnabled);
+                     const DrmBackend *rendering = m_renderBackend ? m_renderBackend : this;
+                     if (AmdgpuBoost *boost = rendering->m_boost.get())
+                         output->compositorFrameDrawn = [boost] { boost->compositorFrame(); };
+@@ -784,6 +785,24 @@ void DrmBackend::expectAnimation()
+         m_boost->expectAnimation();
+ }
+ 
++bool DrmBackend::supportsVrr() const
++{
++    for (DrmOutput *output : allOutputs()) {
++        if (output && output->supportsVrr())
++            return true;
++    }
++    return false;
++}
++
++void DrmBackend::setVrrEnabled(bool enabled)
++{
++    m_vrrEnabled = enabled;
++    for (DrmOutput *output : allOutputs()) {
++        if (output)
++            output->setVrrEnabled(enabled);
++    }
++}
++
+ void DrmBackend::onSessionActiveChanged(bool active)
+ {
+     if (m_boost)
+diff --git a/src/backend/drm/drm_backend.h b/src/backend/drm/drm_backend.h
+index 37e06a1..1dd9872 100644
+--- a/src/backend/drm/drm_backend.h
++++ b/src/backend/drm/drm_backend.h
+@@ -91,6 +91,9 @@ public:
+     }
+ 
+     void expectAnimation();
++    bool supportsVrr() const;
++    bool vrrEnabled() const { return m_vrrEnabled; }
++    void setVrrEnabled(bool enabled);
+ 
+     base::Signal<> outputsInvalidated;
+     void invalidateOutputsLater();
+@@ -115,6 +118,7 @@ private:
+     std::vector<std::unique_ptr<DrmBackend>> m_retiredDevices;
+ 
+     bool m_monotonicPresentationClock = false;
++    bool m_vrrEnabled = false;
+     int m_fd = -1;
+     int m_deviceId = -1;
+     std::string m_devicePath;
+diff --git a/src/backend/drm/drm_output.cpp b/src/backend/drm/drm_output.cpp
+index 204870d..b982f7a 100644
+--- a/src/backend/drm/drm_output.cpp
++++ b/src/backend/drm/drm_output.cpp
+@@ -267,6 +267,22 @@ bool DrmOutput::supportsColorTransform() const
+     return m_scanout && m_scanout->supportsColorTransform();
+ }
+ 
++bool DrmOutput::supportsVrr() const
++{
++    return m_scanout && m_scanout->supportsVrr();
++}
++
++void DrmOutput::setVrrEnabled(bool enabled)
++{
++    m_vrrEnabled = enabled;
++    if (m_scanout && m_scanout->setVrrEnabled(enabled)) {
++        if (m_enabled && m_sessionActive && m_sessionActive()) {
++            m_forceFrame = true;
++            scheduleFrame(Reason::Scene);
++        }
++    }
++}
++
+ void DrmOutput::setColorTransform(const render::ColorTransform &transform)
+ {
+     const bool changed = transform != m_colorTransform;
+@@ -397,6 +413,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
+     m_scanout = std::make_unique<ScanoutController>(m_device, std::move(scanoutConfig));
+ 
+     m_scanout->setColorTransform(m_colorTransform);
++    m_scanout->setVrrEnabled(m_vrrEnabled);
+ 
+     m_cursor = DrmCursor::create(m_device, m_config.crtcId);
+     m_scanout->setHardwareCursor(m_cursor != nullptr);
+@@ -660,6 +677,7 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
+         output->m_scanout->m_config.modeSize = output->size();
+         output->m_scanout->m_activePlanes = {output->m_config.planeId};
+         output->m_scanout->m_colorPending = false;
++        output->m_scanout->m_vrrPending = false;
+         output->m_scanoutFrame.planes = {item->buffer->primary};
+         output->m_scanoutFrame.composited = std::move(item->buffer);
+         output->m_scanoutFrame.secure =
+diff --git a/src/backend/drm/drm_output.h b/src/backend/drm/drm_output.h
+index 6f84f3b..2ccfa0c 100644
+--- a/src/backend/drm/drm_output.h
++++ b/src/backend/drm/drm_output.h
+@@ -226,6 +226,10 @@ public:
+     // gamma LUT gets it blended instead.
+     void setColorTransform(const render::ColorTransform &transform);
+ 
++    bool supportsVrr() const;
++    bool vrrEnabled() const { return m_vrrEnabled; }
++    void setVrrEnabled(bool enabled);
++
+     bool setCursorImage(const render::CursorImage &image) override;
+     void hideCursor() override;
+     void moveCursor(const base::PointF &position) override;
+@@ -366,6 +370,7 @@ private:
+     render::SyncFence m_lastReleaseFence;
+     bool m_directScanoutEnabled = true;
+     render::ColorTransform m_colorTransform;
++    bool m_vrrEnabled = false;
+     // Full repaints still owed after a blended tint ends, one per buffer the
+     // GBM surface may still hold tinted.
+     int m_untintedRepaints = 0;
+diff --git a/src/backend/drm/scanout_controller.cpp b/src/backend/drm/scanout_controller.cpp
+index d1bf0b0..f1ae1d2 100644
+--- a/src/backend/drm/scanout_controller.cpp
++++ b/src/backend/drm/scanout_controller.cpp
+@@ -80,6 +80,21 @@ bool ScanoutController::supportsColorTransform() const
+                 || (properties.id("GAMMA_LUT") && properties.value("GAMMA_LUT_SIZE") > 1));
+ }
+ 
++bool ScanoutController::supportsVrr() const
++{
++    return m_config.connectorProperties.value("vrr_capable") != 0
++            && m_config.crtcProperties.id("VRR_ENABLED") != 0;
++}
++
++bool ScanoutController::setVrrEnabled(bool enabled)
++{
++    if (!supportsVrr() || enabled == m_vrrEnabled)
++        return false;
++    m_vrrEnabled = enabled;
++    m_vrrPending = true;
++    return true;
++}
++
+ bool ScanoutController::setColorTransform(const render::ColorTransform &transform)
+ {
+     if (transform == m_color.transform || !supportsColorTransform())
+@@ -324,6 +339,10 @@ AtomicRequest ScanoutController::buildRequest(const std::vector<PlaneContent> &p
+     }
+     if (modeset && !off)
+         request.add(m_config.crtcId, m_config.crtcProperties.id("DEGAMMA_LUT"), 0);
++    if (!off && supportsVrr() && (modeset || m_vrrPending)) {
++        request.add(m_config.crtcId, m_config.crtcProperties.id("VRR_ENABLED"),
++                    m_vrrEnabled ? 1 : 0);
++    }
+ 
+     std::vector<uint32_t> used;
+     for (const PlaneContent &content : planes) {
+@@ -408,6 +427,7 @@ bool ScanoutController::commit(const std::vector<PlaneContent> &planes, bool mod
+         m_colorRejected = true;
+     }
+     m_colorPending = false;
++    m_vrrPending = false;
+ 
+     m_activePlanes.clear();
+     for (const PlaneContent &content : planes) {
+diff --git a/src/backend/drm/scanout_controller.h b/src/backend/drm/scanout_controller.h
+index b932960..22fcc80 100644
+--- a/src/backend/drm/scanout_controller.h
++++ b/src/backend/drm/scanout_controller.h
+@@ -98,6 +98,10 @@ public:
+     // untinted.
+     bool setColorTransform(const render::ColorTransform &transform);
+ 
++    bool supportsVrr() const;
++    bool vrrEnabled() const { return m_vrrEnabled; }
++    bool setVrrEnabled(bool enabled);
++
+     // Cached on the buffer; zero when this device cannot scan it out.
+     uint32_t framebufferFor(render::ScanoutBuffer &buffer, uint32_t *format, uint64_t *modifier);
+ 
+@@ -134,6 +138,8 @@ private:
+     ColorPipeline m_color;
+     bool m_colorPending = false;
+     bool m_colorRejected = false;
++    bool m_vrrEnabled = false;
++    bool m_vrrPending = false;
+     uint64_t m_testFailures = 0;
+     uint64_t m_importFailures = 0;
+ };
 diff --git a/src/backend/input/libinput_backend.cpp b/src/backend/input/libinput_backend.cpp
 index b85cd4e..8ffda23 100644
 --- a/src/backend/input/libinput_backend.cpp
@@ -437,7 +631,7 @@ index f0252e5..47e4688 100644
  };
  
 diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
-index 2df0a59..e1cea7b 100644
+index 2df0a59..60c832a 100644
 --- a/src/core/compositor_shell.cpp
 +++ b/src/core/compositor_shell.cpp
 @@ -75,7 +75,14 @@
@@ -489,7 +683,25 @@ index 2df0a59..e1cea7b 100644
      m_powerButton = std::make_unique<session::PowerButton>(&m_sessionController,
                                                             m_inputManager.eventSink());
      m_inputManager.setEventSink(m_powerButton.get());
-@@ -793,8 +827,23 @@ void CompositorShell::initShell()
+@@ -718,6 +752,17 @@ bool CompositorShell::init()
+ 
+     if (!initDisplay())
+         return false;
++    if (m_tabletState && m_backend) {
++        const auto syncVrr = [this] {
++            if (!m_backend || !m_tabletState)
++                return;
++            m_tabletState->setVrrCapable(m_backend->supportsVrr());
++            m_backend->setVrrEnabled(m_tabletState->vrrEnabled());
++        };
++        syncVrr();
++        m_shellSubscriptions.push_back(m_tabletState->changed.connect(syncVrr));
++        m_shellSubscriptions.push_back(m_backend->outputsInvalidated.connect(syncVrr));
++    }
+     // After the ready byte, so the session does not wait for the toolkit's start.
+     mainLoop()->post([this] { initShell(); });
+     return true;
+@@ -793,8 +838,23 @@ void CompositorShell::initShell()
                                                preferencesFile("shell"));
      shell::Dock *dockService = dock.get();
      auto *dockWindow = m_shell->addComponent(std::make_unique<shell::DockWindow>(m_shell.get(), std::move(dock)));
@@ -513,7 +725,7 @@ index 2df0a59..e1cea7b 100644
      m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
      auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
              m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
-@@ -825,6 +874,7 @@ void CompositorShell::initShell()
+@@ -825,6 +885,7 @@ void CompositorShell::initShell()
      auto *bar = m_shell->addComponent(
              std::make_unique<shell::MenuBarWindow>(m_shell.get(), std::move(menuBar)));
      bar->setWallpaper(wallpaper);
@@ -521,7 +733,7 @@ index 2df0a59..e1cea7b 100644
      bar->setLevelPopup(osd);
      osd->setBarCovered([this](const base::Rect &output) {
          return m_dockLayout.workspaceStateFor(output) == wm::WorkspaceState::Fullscreen;
-@@ -841,9 +891,175 @@ void CompositorShell::initShell()
+@@ -841,9 +902,175 @@ void CompositorShell::initShell()
      m_shellSubscriptions.push_back(screenshot->recordingChanged.connect(
              [bar, screenshot] { bar->setRecording(screenshot->isRecording()); }));
      auto *controlCenter = m_shell->addComponent(
@@ -698,7 +910,7 @@ index 2df0a59..e1cea7b 100644
      m_shellSubscriptions.push_back(controlCenter->vpnFailed.connect(
              [bar](const std::string &name, const std::string &message) { bar->vpnNotifier().vpnFailed(name, message); }));
      if (shell::DeviceUsage *usage = bar->deviceUsage()) {
-@@ -867,6 +1083,8 @@ void CompositorShell::initShell()
+@@ -867,6 +1094,8 @@ void CompositorShell::initShell()
          notifications->registerServices();
          launchpadService->registerService();
          menuBarService->registerServices();
@@ -707,7 +919,7 @@ index 2df0a59..e1cea7b 100644
      }
  }
  
-@@ -1438,6 +1656,8 @@ CompositorShell::~CompositorShell()
+@@ -1438,6 +1667,8 @@ CompositorShell::~CompositorShell()
      m_applicationsService.reset();
      m_quitAll.reset();
      m_powerButton.reset();
@@ -716,7 +928,7 @@ index 2df0a59..e1cea7b 100644
      m_acceleratorService.reset();
      m_acceleratorFilter.reset();
      m_acceleratorController.reset();
-@@ -1454,6 +1674,7 @@ CompositorShell::~CompositorShell()
+@@ -1454,6 +1685,7 @@ CompositorShell::~CompositorShell()
      m_secureScene.setPictureLoader({});
      m_wallpaper = nullptr;
      m_shell.reset();
@@ -1126,6 +1338,33 @@ index 3f6f908..bdd3859 100644
      void onPointerMotionNormalized(Timestamp timestamp, const base::PointF &position);
      // A point already in global logical coordinates, from a source other than
      // a device (computer control).
+diff --git a/src/scene/window_animation.cpp b/src/scene/window_animation.cpp
+index 52c20f0..dd87a28 100644
+--- a/src/scene/window_animation.cpp
++++ b/src/scene/window_animation.cpp
+@@ -88,9 +88,9 @@ WindowAnimation::WindowAnimation(std::function<double()> clock)
+ int WindowAnimation::duration(Type type, const base::RectF &from, const base::RectF &to, Style style)
+ {
+     if (style == Style::Launchpad && type == Type::Open)
+-        return 360;
++        return 240;
+     if (style == Style::Launchpad && type == Type::Close)
+-        return 160;
++        return 170;
+     if (style == Style::Popup && type == Type::Open)
+         return 100;
+     if (style == Style::Popup && type == Type::Close)
+@@ -116,8 +116,8 @@ WindowAnimation::Sample WindowAnimation::sample(Type type, const base::RectF &fr
+ {
+     const double t = std::clamp(progress, 0.0, 1.0);
+     if (style == Style::Launchpad && (type == Type::Open || type == Type::Close)) {
+-        const double eased = type == Type::Open ? easeOut(t, 4) : t + .6 * t * (1 - t);
+-        const float opacity = type == Type::Open ? easeOut(t / .6, 3) : 1 - t;
++        const double eased = type == Type::Open ? easeOut(t, 3) : easeOut(t, 2);
++        const float opacity = type == Type::Open ? easeOut(t / .65, 2) : 1 - easeOut(t, 2);
+         return {base::RectF(from.topLeft() + (to.topLeft() - from.topLeft()) * eased,
+                        from.size() + (to.size() - from.size()) * eased),
+                 opacity, t};
 diff --git a/src/shell/components.cmake b/src/shell/components.cmake
 index c7c1621..304084a 100644
 --- a/src/shell/components.cmake
@@ -2267,10 +2506,10 @@ index 0000000..0d25c71
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_keyboard.h b/src/shell/lapis_keyboard.h
 new file mode 100644
-index 0000000..93b9d78
+index 0000000..4056839
 --- /dev/null
 +++ b/src/shell/lapis_keyboard.h
-@@ -0,0 +1,1600 @@
+@@ -0,0 +1,1681 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis Tablet On-Screen Keyboard (v2) for CutefishOS:
 +// - Customizable tactile key-click sound & volume level (no vibration)
@@ -2314,6 +2553,9 @@ index 0000000..93b9d78
 +#include "ui/painter.h"
 +#include "ui/theme.h"
 +#include "wayland/protocols/input_method.h"
++#include "wm/window.h"
++#include "wm/window_state.h"
++#include "wm/wm_event.h"
 +
 +namespace cutefish::shell {
 +
@@ -2915,6 +3157,8 @@ index 0000000..93b9d78
 +    std::chrono::steady_clock::time_point lastShiftTap {};
 +    int32_t rawTouchId = -1;
 +    LapisKey *rawKey = nullptr;
++    uint64_t shiftedWindowId = 0;
++    base::Rect shiftedOrigBounds {};
 +    ui::RectF rawGeo;
 +    ui::PointF rawStart;
 +    bool rawSwiped = false;
@@ -3201,11 +3445,66 @@ index 0000000..93b9d78
 +            refresh();
 +    }
 +
++    void restoreShiftedWindow()
++    {
++        if (shiftedWindowId == 0 || !shell || !shell->windowManager()) {
++            shiftedWindowId = 0;
++            return;
++        }
++        wm::Window *win = shell->windowManager()->windowById(shiftedWindowId);
++        const base::Rect orig = shiftedOrigBounds;
++        shiftedWindowId = 0;
++        shiftedOrigBounds = {};
++        if (win && win->stateType() == wm::WindowStateType::Normal && !orig.isEmpty()) {
++            wm::SetBoundsWMEvent ev(orig);
++            win->state()->onEvent(ev);
++        }
++    }
++
++    void shiftNormalWindowAboveOsk(const base::Rect &area, int oskTopY)
++    {
++        if (!shell || !shell->windowManager() || !shell->windowManager()->activation())
++            return;
++        wm::Window *win = shell->windowManager()->activation()->activeWindow();
++        if (!win || win->isShellWindow() || win->isPopup() || !win->isVisible()
++            || win->stateType() != wm::WindowStateType::Normal) {
++            restoreShiftedWindow();
++            return;
++        }
++        if (shiftedWindowId != 0 && shiftedWindowId != win->id())
++            restoreShiftedWindow();
++
++        const base::Rect baseBounds = (shiftedWindowId == win->id()) ? shiftedOrigBounds : win->bounds();
++        if (baseBounds.bottom() <= oskTopY) {
++            if (shiftedWindowId == win->id())
++                restoreShiftedWindow();
++            return;
++        }
++        if (shiftedWindowId != win->id()) {
++            shiftedWindowId = win->id();
++            shiftedOrigBounds = baseBounds;
++        }
++        const int topLimit = area.y() + 34;
++        const int availableH = std::max(160, oskTopY - topLimit);
++        base::Rect target = baseBounds;
++        const int dy = target.bottom() - oskTopY;
++        const int newY = std::max(topLimit, target.y() - dy);
++        target.moveTop(newY);
++        if (target.bottom() > oskTopY && win->isResizable())
++            target.setHeight(std::min(target.height(), availableH));
++        if (target != win->bounds()) {
++            wm::SetBoundsWMEvent ev(target);
++            win->state()->onEvent(ev);
++        }
++    }
++
 +    void position()
 +    {
 +        const auto *out = shell->output({});
 +        if (!expanded || !out || out->bounds.width() < 320 || out->bounds.height() < 240) {
 +            stopRepeat();
++            panel.clearExclusiveZone();
++            restoreShiftedWindow();
 +            panel.hide();
 +            return;
 +        }
@@ -3244,6 +3543,18 @@ index 0000000..93b9d78
 +                originY = std::clamp(state->oskFloatY(), area.y(), maxY);
 +        }
 +        panel.setGeometry({originX, originY, w, h});
++        if (state && state->oskFloating()) {
++            panel.clearExclusiveZone();
++            restoreShiftedWindow();
++        } else if (upper) {
++            panel.setOutput(out->name);
++            panel.setExclusiveZone(wm::ScreenEdge::Top, h + 38, false);
++            restoreShiftedWindow();
++        } else {
++            panel.setOutput(out->name);
++            panel.setExclusiveZone(wm::ScreenEdge::Bottom, h + 8, false);
++            shiftNormalWindowAboveOsk(area, originY);
++        }
 +        if (state && state->oskGlass()) {
 +            panel.setBackgroundBlur(base::Rect(0, 0, w, h), 16, panel::panelGlass());
 +        } else {
@@ -3532,6 +3843,8 @@ index 0000000..93b9d78
 +    ~LapisKeyboard() override
 +    {
 +        stopRepeat();
++        panel.clearExclusiveZone();
++        restoreShiftedWindow();
 +        closeHaptic();
 +    }
 +
@@ -3853,6 +4166,13 @@ index 0000000..93b9d78
 +            });
 +        }
 +        subscriptions.push_back(shell->outputsChanged.connect([this] { update.start(); }));
++        if (shell->windowManager()) {
++            subscriptions.push_back(shell->windowManager()->activeWindowChanged.connect(
++                    [this](wm::Window *) {
++                        if (expanded)
++                            update.start();
++                    }));
++        }
 +        if (ime) {
 +            subscriptions.push_back(ime->textFocusChanged.connect([this](bool active) {
 +                open(active, /*manual=*/false);
@@ -4371,10 +4691,10 @@ index 0000000..3949a94
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_state.h b/src/shell/lapis_tablet_state.h
 new file mode 100644
-index 0000000..8f543c0
+index 0000000..45b9ed9
 --- /dev/null
 +++ b/src/shell/lapis_tablet_state.h
-@@ -0,0 +1,843 @@
+@@ -0,0 +1,864 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis (Lenovo Yoga Tab Plus TB520FU) native tablet state & org.cutefish.LapisTablet1 D-Bus service.
 +#pragma once
@@ -4437,6 +4757,7 @@ index 0000000..8f543c0
 +        m_textActionsX = int(m_settings.intValue("Keyboard/textActionsX", -1));
 +        m_textActionsY = int(m_settings.intValue("Keyboard/textActionsY", -1));
 +        m_autoBrightness = m_settings.boolValue("Display/autoBrightness", true);
++        m_vrrEnabled = m_settings.boolValue("Display/vrrEnabled", true);
 +        m_flashlightLevel = std::clamp(int(m_settings.intValue("Hardware/flashlightLevel", 45)), 10, 100);
 +        m_gameMode = m_settings.boolValue("Tablet/gameMode", false);
 +        m_readingMode = m_settings.boolValue("Tablet/readingMode", false);
@@ -4495,6 +4816,8 @@ index 0000000..8f543c0
 +        obj.addProperty("oskSoundVolume", [this] { return int32_t(m_oskSoundVolume); });
 +        obj.addProperty("oskSplit", [this] { return m_oskSplit; });
 +        obj.addProperty("autoBrightness", [this] { return m_autoBrightness; });
++        obj.addProperty("vrrEnabled", [this] { return m_vrrEnabled; });
++        obj.addProperty("vrrCapable", [this] { return m_vrrCapable; });
 +        obj.addProperty("flashlight", [this] { return m_flashlight; });
 +        obj.addProperty("flashlightLevel", [this] { return int32_t(m_flashlightLevel); });
 +        obj.addProperty("dolbyEnabled", [this] { return m_dolbyEnabled; });
@@ -4549,6 +4872,7 @@ index 0000000..8f543c0
 +        obj.addMethod("setOskSoundVolume", [this](int32_t v) { setOskSoundVolume(v); });
 +        obj.addMethod("setOskSplit", [this](bool v) { setOskSplit(v); });
 +        obj.addMethod("setAutoBrightness", [this](bool v) { setAutoBrightness(v); });
++        obj.addMethod("setVrrEnabled", [this](bool v) { setVrrEnabled(v); });
 +        obj.addMethod("setFlashlight", [this](bool v) { setFlashlight(v); });
 +        obj.addMethod("toggleFlashlight", [this] { setFlashlight(!m_flashlight); });
 +        obj.addMethod("setFlashlightLevel", [this](int32_t v) { setFlashlightLevel(v); });
@@ -4651,6 +4975,8 @@ index 0000000..8f543c0
 +    int oskSoundVolume() const { return m_oskSoundVolume; }
 +    bool oskSplit() const { return m_oskSplit; }
 +    bool autoBrightness() const { return m_autoBrightness; }
++    bool vrrEnabled() const { return m_vrrEnabled; }
++    bool vrrCapable() const { return m_vrrCapable; }
 +    bool flashlight() const { return m_flashlight; }
 +    int flashlightLevel() const { return m_flashlightLevel; }
 +    bool dolbyEnabled() const { return m_dolbyEnabled; }
@@ -4802,6 +5128,19 @@ index 0000000..8f543c0
 +    void setOskFloating(bool floating)
 +    {
 +        setBool(m_oskFloating, floating, "Keyboard/floating");
++    }
++
++    void setVrrEnabled(bool enabled)
++    {
++        setBool(m_vrrEnabled, enabled, "Display/vrrEnabled");
++    }
++
++    void setVrrCapable(bool capable)
++    {
++        if (m_vrrCapable == capable)
++            return;
++        m_vrrCapable = capable;
++        emitChanged();
 +    }
 +
 +    void setAutoBrightness(bool enabled)
@@ -5183,6 +5522,8 @@ index 0000000..8f543c0
 +    int m_textActionsX = -1;
 +    int m_textActionsY = -1;
 +    bool m_autoBrightness = true;
++    bool m_vrrEnabled = true;
++    bool m_vrrCapable = false;
 +    bool m_flashlight = false;
 +    int m_flashlightLevel = 45;
 +    bool m_dolbyEnabled = true;
@@ -5502,6 +5843,73 @@ index 0000000..2f197d1
 +};
 +
 +} // namespace cutefish::shell
+diff --git a/src/shell/launchpad/launchpad_view.cpp b/src/shell/launchpad/launchpad_view.cpp
+index 4e818ff..dac56e9 100644
+--- a/src/shell/launchpad/launchpad_view.cpp
++++ b/src/shell/launchpad/launchpad_view.cpp
+@@ -34,7 +34,7 @@ using Clock = std::chrono::steady_clock;
+ using cutefish::i18n::tr;
+ 
+ static const ui::Color kWhite {255, 255, 255, 255};
+-static constexpr std::chrono::milliseconds kSlideDuration {300};
++static constexpr std::chrono::milliseconds kSlideDuration {260};
+ static constexpr std::chrono::milliseconds kSettleDuration {270};
+ static constexpr double kFlickThreshold = 10;
+ static constexpr double kFlickVelocity = 400;
+@@ -551,7 +551,7 @@ bool LaunchpadView::settling() const
+ 
+ void LaunchpadView::slideTo(int page)
+ {
+-    m_slide.start(m_shown ? window() : nullptr, m_contentX, pageX(page), kSlideDuration, easing::inOutQuad,
++    m_slide.start(m_shown ? window() : nullptr, m_contentX, pageX(page), kSlideDuration, easing::outCubic,
+                   [this](double x) { setContentX(x); });
+ }
+ 
+diff --git a/src/shell/launchpad/launchpad_window.cpp b/src/shell/launchpad/launchpad_window.cpp
+index 05604cd..e59173f 100644
+--- a/src/shell/launchpad/launchpad_window.cpp
++++ b/src/shell/launchpad/launchpad_window.cpp
+@@ -63,12 +63,16 @@ void LaunchpadWindow::updateGeometry()
+     const Shell::Output *output = m_shell->output({});
+     if (!output)
+         return;
++    const base::Rect dock = m_dock && m_dock->primaryGeometry ? m_dock->primaryGeometry() : base::Rect();
++    const bool geometryChanged = (output->bounds != m_lastOutputBounds) || (dock != m_lastDockBounds);
++    m_lastOutputBounds = output->bounds;
++    m_lastDockBounds = dock;
++
+     m_window->setOutput(output->name);
+     m_window->setGeometry(output->bounds);
+     m_wallpaper->setSurfaceSize(output->pixelSize);
+ 
+     LaunchpadMetrics::Margins margins;
+-    const base::Rect dock = m_dock && m_dock->primaryGeometry ? m_dock->primaryGeometry() : base::Rect();
+     if (!dock.isEmpty()) {
+         switch (m_dock->settings().direction()) {
+         case DockSettings::Left:
+@@ -83,7 +87,8 @@ void LaunchpadWindow::updateGeometry()
+         }
+     }
+     m_view->setMargins(margins);
+-    m_view->preloadIcons();
++    if (geometryChanged)
++        m_view->preloadIcons();
+ 
+     base::Rect available = m_shell->workArea(*output);
+     available.translate(-output->bounds.x(), -output->bounds.y());
+diff --git a/src/shell/launchpad/launchpad_window.h b/src/shell/launchpad/launchpad_window.h
+index f8f4d91..83807c0 100644
+--- a/src/shell/launchpad/launchpad_window.h
++++ b/src/shell/launchpad/launchpad_window.h
+@@ -46,6 +46,8 @@ private:
+     std::unique_ptr<LaunchpadWallpaper> m_wallpaper;
+     std::unique_ptr<ShellWindow> m_window;
+     LaunchpadView *m_view = nullptr;
++    base::Rect m_lastOutputBounds;
++    base::Rect m_lastDockBounds;
+     std::vector<base::Subscription> m_subscriptions;
+     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+ };
 diff --git a/src/shell/menubar/menu_bar_window.cpp b/src/shell/menubar/menu_bar_window.cpp
 index c23a7c6..9df260f 100644
 --- a/src/shell/menubar/menu_bar_window.cpp
