@@ -5,7 +5,7 @@ Summary:        Sensor-core iio-sensor-proxy for the Lenovo Yoga Tab Plus
 License:        GPL-3.0-or-later
 URL:            https://gitlab.freedesktop.org/hadess/iio-sensor-proxy
 ExclusiveArch:  aarch64
-Source0:        https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/%{version}/iio-sensor-proxy-%{version}.tar.gz
+Source0:        https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/%{version}/iio-sensor-proxy-%{version}.tar.bz2
 
 BuildRequires:  meson
 BuildRequires:  ninja-build

@@ -109,14 +109,6 @@ verify_source_sha256() {
     fi
 
     if [ -z "$expected" ]; then
-        case "$(basename "$dest_file")" in
-            iio-sensor-proxy-3.9.tar.gz)
-                expected="af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4"
-                ;;
-        esac
-    fi
-
-    if [ -z "$expected" ]; then
         echo "Refusing to use $source_url without a SHA-256 pin" >&2
         exit 1
     fi

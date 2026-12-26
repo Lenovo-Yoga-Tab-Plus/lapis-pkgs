@@ -10,12 +10,12 @@ license=('GPL-3.0-only')
 # Arch already has libssc; do not ship a second copy of the library.
 depends=('iio-sensor-proxy' 'libssc' 'glib2' 'libgbinder' 'libgudev' 'polkit')
 makedepends=('meson' 'ninja' 'gcc' 'pkgconf' 'patch')
-source=("https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${pkgver}/iio-sensor-proxy-${pkgver}.tar.gz"
+source=("https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${pkgver}/iio-sensor-proxy-${pkgver}.tar.bz2"
         'claim-before-open.patch'
         'lapis-sensor-proxy.conf'
         'lapis-gyro.c'
         'waydroid-sensord.c')
-sha256sums=('af5edd307dcfa52dc3a242d13b7cc756e90a71640caf332efbad960e21649ae4'
+sha256sums=('19a4ae99b1b8af603fc789841025f9747bf445418d69ec7389e75adb6c8186bf'
             'SKIP'
             'SKIP'
             '4f177c0c1c9520e7f4e814537181d8ee27460e1bad757cb843269a8401ecafc3'
