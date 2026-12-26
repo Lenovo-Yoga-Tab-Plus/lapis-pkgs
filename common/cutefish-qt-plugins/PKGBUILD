@@ -23,12 +23,13 @@ prepare() {
 
 build() {
   cd "$srcdir/qt-plugins"
+  export PATH="/usr/lib/qt6/bin:$PATH"
   cmake -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR=lib \
-    -DBUILD_TESTING=OFF \
-    
+    -DQT_PATHS_EXECUTABLE=/usr/lib/qt6/bin/qtpaths6 \
+    -DBUILD_TESTING=OFF
   cmake --build build
 }
 
