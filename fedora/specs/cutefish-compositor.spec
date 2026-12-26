@@ -6,7 +6,7 @@
 
 Name:           cutefish-compositor
 Version:        1.0
-Release:        2.git.1883b4a%{?dist}
+Release:        3.git.1883b4a%{?dist}
 Summary:        CutefishOS Wayland compositor with Lapis tablet integration
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/cutefish-compositor

@@ -616,13 +616,16 @@ class CutefishPenPeer:
         invocation.return_value(None)
 
     def _call_float(self, method: str, params=None) -> None:
-        try:
-            self.bus.call_sync(
-                "org.lapis.PenFloat", "/org/lapis/PenFloat", "org.lapis.PenFloat", method,
-                params, None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None,
-            )
-        except GLib.Error as exc:
-            log(f"pen float {method}: {exc.message}")
+        def _done(bus, res):
+            try:
+                bus.call_finish(res)
+            except GLib.Error as exc:
+                log(f"pen float {method}: {exc.message}")
+
+        self.bus.call(
+            "org.lapis.PenFloat", "/org/lapis/PenFloat", "org.lapis.PenFloat", method,
+            params, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None, _done,
+        )
 
 
 def acquire_instance_lock():

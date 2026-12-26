@@ -1,6 +1,6 @@
 pkgname=lapis-cutefish-apps
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Native CutefishToolkit Lapis tablet control apps'
 arch=('aarch64')
 url='https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs'

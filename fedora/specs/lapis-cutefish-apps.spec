@@ -4,7 +4,7 @@
 
 Name:           lapis-cutefish-apps
 Version:        1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Native CutefishToolkit Lapis tablet control apps
 License:        GPL-3.0-or-later
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs

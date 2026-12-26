@@ -4691,7 +4691,7 @@ index 0000000..3949a94
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_state.h b/src/shell/lapis_tablet_state.h
 new file mode 100644
-index 0000000..45b9ed9
+index 0000000..b3ea443
 --- /dev/null
 +++ b/src/shell/lapis_tablet_state.h
 @@ -0,0 +1,864 @@
@@ -4757,7 +4757,7 @@ index 0000000..45b9ed9
 +        m_textActionsX = int(m_settings.intValue("Keyboard/textActionsX", -1));
 +        m_textActionsY = int(m_settings.intValue("Keyboard/textActionsY", -1));
 +        m_autoBrightness = m_settings.boolValue("Display/autoBrightness", true);
-+        m_vrrEnabled = m_settings.boolValue("Display/vrrEnabled", true);
++        m_vrrEnabled = m_settings.boolValue("Display/vrrEnabled", false);
 +        m_flashlightLevel = std::clamp(int(m_settings.intValue("Hardware/flashlightLevel", 45)), 10, 100);
 +        m_gameMode = m_settings.boolValue("Tablet/gameMode", false);
 +        m_readingMode = m_settings.boolValue("Tablet/readingMode", false);
@@ -5522,7 +5522,7 @@ index 0000000..45b9ed9
 +    int m_textActionsX = -1;
 +    int m_textActionsY = -1;
 +    bool m_autoBrightness = true;
-+    bool m_vrrEnabled = true;
++    bool m_vrrEnabled = false;
 +    bool m_vrrCapable = false;
 +    bool m_flashlight = false;
 +    int m_flashlightLevel = 45;
