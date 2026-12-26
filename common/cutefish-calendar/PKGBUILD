@@ -1,13 +1,13 @@
 pkgname=cutefish-calendar
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='CutefishOS calendar'
 arch=('aarch64')
 url='https://github.com/cutefishos/calendar'
 license=('GPL-3.0-or-later')
 depends=('cutefish-toolkit' 'cutefish-framework' 'libical')
 makedepends=('git' 'cmake' 'ninja')
-_commit=ff8b1050666b5ba050cfc8bba4495e449e98c305
+_commit=8a61133b670160ec7247908455305533ff6d268a
 source=(
   "git+https://github.com/cutefishos/calendar.git#commit=${_commit}"
 )
