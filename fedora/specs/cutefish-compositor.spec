@@ -12,6 +12,7 @@ License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/cutefish-compositor
 ExclusiveArch:  aarch64
 Source0:        cutefish-compositor-%{commit}.tar.gz
+Requires:       python3-gobject
 
 %description
 CutefishOS Wayland compositor with Lapis tablet integration (commit 1883b4a).
@@ -22,7 +23,6 @@ for fscript in scripts/fetch-*.sh; do
     [ -f "$fscript" ] && bash "$fscript"
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-tablet-compositor.patch
-patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-waydroid-close.patch
 
 %build
 cmake -B build -G Ninja \

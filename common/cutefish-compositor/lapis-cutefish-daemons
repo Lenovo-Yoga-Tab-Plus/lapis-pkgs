@@ -676,8 +676,21 @@ def main() -> int:
     loop = GLib.MainLoop()
     stopping = False
 
+    def reap_float() -> bool:
+        nonlocal float_proc
+        if float_proc is not None:
+            rc = float_proc.poll()
+            if rc is not None:
+                log(f"pen floating icon exited (rc={rc})")
+                float_proc = None
+                return False
+        return float_proc is not None
+
+    if float_proc is not None:
+        GLib.timeout_add_seconds(5, reap_float)
+
     def stop(*_a):
-        nonlocal stopping
+        nonlocal stopping, float_proc
         if stopping:
             return
         stopping = True
@@ -685,8 +698,13 @@ def main() -> int:
         if float_proc is not None and float_proc.poll() is None:
             try:
                 float_proc.terminate()
-            except OSError:
-                pass
+                float_proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                try:
+                    float_proc.kill()
+                except OSError:
+                    pass
+        float_proc = None
         stop_session_target()
         loop.quit()
 

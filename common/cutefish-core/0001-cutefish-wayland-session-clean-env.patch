@@ -2,7 +2,7 @@ diff --git a/session/cutefish-wayland-session b/session/cutefish-wayland-session
 index 62ae35e..f4b7b52 100755
 --- a/session/cutefish-wayland-session
 +++ b/session/cutefish-wayland-session
-@@ -5,5 +5,11 @@ export XDG_SESSION_DESKTOP=Cutefish
+@@ -5,5 +5,13 @@ export XDG_SESSION_DESKTOP=Cutefish
  export DESKTOP_SESSION=Cutefish
  export XDG_SESSION_TYPE=wayland
  export WAYLAND_DISPLAY=cutefish-0
@@ -13,6 +13,8 @@ index 62ae35e..f4b7b52 100755
 +systemctl --user unset-environment QT_QPA_PLATFORM CASK_FULL_SESSION CASK_SESSION_UID CASK_SESSION_VERSION DENIAL_SHELL_PROFILE DENIAL_SOCKET 2>/dev/null || true
 +systemctl --user import-environment XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP DESKTOP_SESSION XDG_SESSION_TYPE WAYLAND_DISPLAY 2>/dev/null || true
 +/usr/bin/cutefish-session "$@"
-+# When Cutefish exits, stop the graphical session target so the next
-+# desktop (e.g. GNOME) can start without "A graphical session is already running!"
++# When Cutefish exits, stop the graphical session target and clean up
++# background Cutefish daemons so re-entering or switching desktops is clean.
 +systemctl --user stop cutefish-session.target graphical-session.target 2>/dev/null || true
++pkill -u "$(id -u)" -x cutefish-calendar-reminders 2>/dev/null || true
++pkill -u "$(id -u)" -x cutefish-clock-alarms 2>/dev/null || true

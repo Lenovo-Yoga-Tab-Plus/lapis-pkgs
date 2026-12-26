@@ -2267,7 +2267,7 @@ index 0000000..0d25c71
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_keyboard.h b/src/shell/lapis_keyboard.h
 new file mode 100644
-index 0000000..8569b47
+index 0000000..93b9d78
 --- /dev/null
 +++ b/src/shell/lapis_keyboard.h
 @@ -0,0 +1,1600 @@
@@ -2987,8 +2987,6 @@ index 0000000..8569b47
 +    {
 +        if (state && state->oskSoundEnabled())
 +            sound.play(action, state->oskSoundVolume());
-+        if (state && state->oskHaptic())
-+            pulseHaptic();
 +    }
 +
 +    void pulseHaptic()
@@ -3238,10 +3236,12 @@ index 0000000..8569b47
 +            originX = area.x() + area.width() - w - 8;
 +        int originY = area.y() + (upper ? 38 : area.height() - h - 8);
 +        if (state && state->oskFloating()) {
++            const int maxX = std::max(area.x(), area.x() + area.width() - w);
++            const int maxY = std::max(area.y(), area.y() + area.height() - h);
 +            if (state->oskFloatX() >= 0)
-+                originX = std::clamp(state->oskFloatX(), area.x(), area.x() + area.width() - w);
++                originX = std::clamp(state->oskFloatX(), area.x(), maxX);
 +            if (state->oskFloatY() >= 0)
-+                originY = std::clamp(state->oskFloatY(), area.y(), area.y() + area.height() - h);
++                originY = std::clamp(state->oskFloatY(), area.y(), maxY);
 +        }
 +        panel.setGeometry({originX, originY, w, h});
 +        if (state && state->oskGlass()) {

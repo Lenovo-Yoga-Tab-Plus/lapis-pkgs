@@ -5,18 +5,17 @@ pkgdesc='CutefishOS Wayland compositor with Lapis tablet integration'
 arch=('aarch64')
 url='https://github.com/cutefishos/cutefish-compositor'
 license=('GPL-3.0-or-later')
-depends=('cutefish-toolkit' 'cutefish-framework' 'cutefish-core' 'libdrm' 'libinput' 'seatd' 'pam' 'libxkbcommon' 'libxcb' 'xcb-util' 'pipewire' 'xorg-xwayland' 'python')
+depends=('cutefish-toolkit' 'cutefish-framework' 'cutefish-core' 'libdrm' 'libinput' 'seatd' 'pam' 'libxkbcommon' 'libxcb' 'xcb-util' 'pipewire' 'xorg-xwayland' 'python' 'python-gobject')
 makedepends=('git' 'cmake' 'ninja' 'wayland-protocols')
 _commit=1883b4aa81e84036cb26bf4577b60557da2b3b0d
 source=(
   "git+https://github.com/cutefishos/cutefish-compositor.git#commit=${_commit}"
   'lapis-tablet-compositor.patch'
-  'lapis-waydroid-close.patch'
   'lapis-cutefish-daemons'
   'lapis-cutefish-daemons.desktop'
   'cutefish-session.target'
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/cutefish-compositor"
@@ -24,7 +23,6 @@ prepare() {
     [ -f "$fscript" ] && bash "$fscript"
   done
   patch --batch --forward -p1 -i "$srcdir/lapis-tablet-compositor.patch"
-  patch --batch --forward -p1 -i "$srcdir/lapis-waydroid-close.patch"
 }
 
 build() {
@@ -43,5 +41,12 @@ package() {
   DESTDIR="$pkgdir" cmake --install build
   install -Dm755 "$srcdir/lapis-cutefish-daemons" "$pkgdir/usr/bin/lapis-cutefish-daemons"
   install -Dm644 "$srcdir/lapis-cutefish-daemons.desktop" "$pkgdir/etc/xdg/autostart/lapis-cutefish-daemons.desktop"
-  install -Dm644 "$srcdir/cutefish-session.target" "$pkgdir/usr/lib/systemd/user/cutefish-session.target" 
+  install -Dm644 "$srcdir/cutefish-session.target" "$pkgdir/usr/lib/systemd/user/cutefish-session.target"
+  # Arch/EndeavourOS uses system-auth (not Fedora's password-auth).
+  install -Dm644 /dev/stdin "$pkgdir/etc/pam.d/cutefish-auth" <<'EOF'
+#%PAM-1.0
+auth     requisite  pam_nologin.so
+auth     include    system-auth
+account  include    system-auth
+EOF
 }

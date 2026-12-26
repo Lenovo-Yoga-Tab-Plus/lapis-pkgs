@@ -13,7 +13,9 @@ Requires:       cutefish-compositor
 Requires:       cutefish-icon-theme
 Requires:       cutefish-wallpapers
 Requires:       cutefish-qt-plugins
+Requires:       xdg-desktop-portal
 Requires:       xdg-desktop-portal-cutefish
+Requires:       xdg-desktop-portal-gtk
 Requires:       cutefish-terminal
 Requires:       cutefish-filemanager
 Requires:       cutefish-settings
@@ -34,13 +36,17 @@ Requires:       PackageKit
 Requires:       polkit
 Requires:       gsettings-desktop-schemas
 Requires:       bluez
+Requires:       fprintd
 Requires:       gnome-keyring
 Requires:       NetworkManager
 Requires:       pipewire
+Requires:       pipewire-pulseaudio
+Requires:       pipewire-utils
 Requires:       wireplumber
 Requires:       upower
 Requires:       ppd-service
 Requires:       udisks2
+Requires:       xdg-user-dirs
 Requires:       sound-theme-freedesktop
 
 %description

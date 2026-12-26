@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..4320a84
 --- /dev/null
 +++ b/src/pages/software/softwarepage.cpp
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,55 @@
 +// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 +// SPDX-License-Identifier: BSD-3-Clause
 +
@@ -29,6 +29,10 @@ index 0000000..4320a84
 +    if (pid == 0) {
 +        setsid();
 +        execlp("gnome-software", "gnome-software", nullptr);
++        execlp("plasma-discover", "plasma-discover", nullptr);
++        execlp("pamac-manager", "pamac-manager", nullptr);
++        execlp("bauh", "bauh", nullptr);
++        execlp("cutefish-terminal", "cutefish-terminal", nullptr);
 +        _exit(127);
 +    }
 +}
