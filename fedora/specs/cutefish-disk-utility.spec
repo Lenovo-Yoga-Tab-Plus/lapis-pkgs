@@ -19,7 +19,7 @@ CutefishOS disk utility (commit 130a2a8).
 %prep
 %autosetup -n disk-utility-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

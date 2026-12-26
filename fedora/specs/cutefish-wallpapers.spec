@@ -19,7 +19,7 @@ CutefishOS wallpapers (commit d0e37fb).
 %prep
 %autosetup -n wallpapers-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

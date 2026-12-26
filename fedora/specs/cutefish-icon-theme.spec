@@ -19,7 +19,7 @@ CutefishOS icon theme (commit e8cd78d).
 %prep
 %autosetup -n icons-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

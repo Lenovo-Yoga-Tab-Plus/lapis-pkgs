@@ -19,7 +19,7 @@ CutefishOS system monitor (commit 30991b8).
 %prep
 %autosetup -n system-monitor-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

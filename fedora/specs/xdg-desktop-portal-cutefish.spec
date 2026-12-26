@@ -19,7 +19,7 @@ XDG Desktop Portal backend for CutefishOS (commit 00b5828).
 %prep
 %autosetup -n xdg-desktop-portal-cutefish-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

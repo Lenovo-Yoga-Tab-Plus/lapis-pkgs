@@ -19,7 +19,7 @@ CutefishOS file manager (commit 1cb9d9d).
 %prep
 %autosetup -n filemanager-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-filemanager.patch
 

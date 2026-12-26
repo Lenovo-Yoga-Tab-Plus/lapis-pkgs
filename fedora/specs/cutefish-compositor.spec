@@ -20,7 +20,7 @@ CutefishOS Wayland compositor with Lapis tablet integration (commit 1883b4a).
 %prep
 %autosetup -n cutefish-compositor-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-tablet-compositor.patch
 

@@ -19,7 +19,7 @@ Qt6 platform theme plugin for CutefishOS (commit cd204c6).
 %prep
 %autosetup -n qt-plugins-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

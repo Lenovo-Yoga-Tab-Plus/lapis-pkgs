@@ -19,7 +19,7 @@ CutefishOS calendar (commit ff8b105).
 %prep
 %autosetup -n calendar-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

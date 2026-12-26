@@ -19,7 +19,7 @@ CutefishOS terminal emulator (commit ac49a4d).
 %prep
 %autosetup -n terminal-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

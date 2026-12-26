@@ -18,7 +18,7 @@ sha256sums=('SKIP' 'SKIP')
 prepare() {
   cd "$srcdir/cutefish-core"
   for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
   patch --batch --forward -p1 -i "$srcdir/0001-cutefish-wayland-session-clean-env.patch"
 }

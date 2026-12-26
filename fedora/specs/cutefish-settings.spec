@@ -19,7 +19,7 @@ CutefishOS Settings with Lapis tablet and software pages (commit 2b1163e).
 %prep
 %autosetup -n settings-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-tablet-settings.patch
 

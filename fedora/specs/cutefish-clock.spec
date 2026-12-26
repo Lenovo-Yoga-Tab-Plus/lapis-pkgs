@@ -19,7 +19,7 @@ CutefishOS clock (commit 1c19161).
 %prep
 %autosetup -n clock-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

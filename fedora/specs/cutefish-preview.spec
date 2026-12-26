@@ -19,7 +19,7 @@ CutefishOS file previewer (commit 80fbd68).
 %prep
 %autosetup -n preview-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

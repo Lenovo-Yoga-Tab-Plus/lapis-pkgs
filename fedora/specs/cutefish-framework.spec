@@ -19,7 +19,7 @@ CutefishOS shared desktop framework (commit 9c61873).
 %prep
 %autosetup -n cutefish-framework-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

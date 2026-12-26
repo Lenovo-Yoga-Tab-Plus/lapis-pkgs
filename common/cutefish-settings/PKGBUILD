@@ -17,7 +17,7 @@ sha256sums=('SKIP' 'SKIP')
 prepare() {
   cd "$srcdir/settings"
   for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
   patch --batch --forward -p1 -i "$srcdir/lapis-tablet-settings.patch"
 }

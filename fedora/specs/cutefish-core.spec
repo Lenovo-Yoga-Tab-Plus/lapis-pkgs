@@ -19,7 +19,7 @@ CutefishOS core session and desktop services (commit ebdbff8).
 %prep
 %autosetup -n cutefish-core-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/0001-cutefish-wayland-session-clean-env.patch
 

@@ -16,7 +16,7 @@ sha256sums=('SKIP')
 prepare() {
   cd "$srcdir/qt-plugins"
   for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
 
 }

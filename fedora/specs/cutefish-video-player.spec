@@ -19,7 +19,7 @@ CutefishOS video player (commit 6d8b46a).
 %prep
 %autosetup -n video-player-%{commit}
 for fscript in scripts/fetch-*.sh; do
-    [ -f "$fscript" ] && bash "$fscript"
+    if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 
 

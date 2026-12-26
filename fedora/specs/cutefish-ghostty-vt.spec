@@ -32,7 +32,9 @@ export PATH="$PWD/zig-tool:$PATH"
 export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
 mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
 SYS_DIR="$PWD/zigdeps"
-[ -d "$PWD/zigdeps/p" ] && SYS_DIR="$PWD/zigdeps/p"
+if [ -d "$PWD/zigdeps/p" ]; then
+  SYS_DIR="$PWD/zigdeps/p"
+fi
 DESTDIR="$PWD/stage" zig build --prefix %{_prefix} \
   --prefix-lib-dir "%{_lib}/cutefish-ghostty-vt" \
   --prefix-include-dir "include/cutefish-ghostty-vt" \
@@ -44,8 +46,10 @@ DESTDIR="$PWD/stage" zig build --prefix %{_prefix} \
 export PATH="$PWD/zig-tool:$PATH"
 export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
 SYS_DIR="$PWD/zigdeps"
-[ -d "$PWD/zigdeps/p" ] && SYS_DIR="$PWD/zigdeps/p"
-DESTDIR="%{buildroot}" DESTDIR="$PWD/stage" zig build --prefix %{_prefix} \
+if [ -d "$PWD/zigdeps/p" ]; then
+  SYS_DIR="$PWD/zigdeps/p"
+fi
+DESTDIR="%{buildroot}" zig build --prefix %{_prefix} \
   --prefix-lib-dir "%{_lib}/cutefish-ghostty-vt" \
   --prefix-include-dir "include/cutefish-ghostty-vt" \
   --system "$SYS_DIR" \
