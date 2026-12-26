@@ -7,6 +7,8 @@ __pycache__/
 *.log
 
 **/src/
+!common/cutefish-tweaks/src/
+!common/lapis-cutefish-apps/src/
 **/pkg/
 *.pkg.tar.*
 linux-*.tar.xz

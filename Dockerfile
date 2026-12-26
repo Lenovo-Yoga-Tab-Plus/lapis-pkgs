@@ -23,7 +23,7 @@ RUN set -eux; \
       libpng libjpeg-turbo zlib libwebp libtiff libheif libjxl librsvg \
       abseil-cpp highway lcms2 openjpeg2 pipewire libva \
       libarchive bzip2 fuse3 libmtp smbclient libssh libzip pcre2 \
-      qt6-base qt6-declarative ffmpeg mpv acl; \
+      qt6-base qt6-declarative qt6-tools ffmpeg mpv acl; \
     pacman -Scc --noconfirm --disable-sandbox
 
 RUN useradd -m builder
