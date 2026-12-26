@@ -10,7 +10,9 @@ license=('GPL-3.0-only')
 # Arch already has libssc; do not ship a second copy of the library.
 depends=('iio-sensor-proxy' 'libssc' 'glib2' 'libgbinder' 'libgudev' 'polkit')
 makedepends=('meson' 'ninja' 'gcc' 'pkgconf' 'patch')
-source=("https://gitlab.freedesktop.org/hadess/iio-sensor-proxy/-/archive/${pkgver}/iio-sensor-proxy-${pkgver}.tar.bz2"
+# Mirror of upstream 3.9 tarball on Fedora's lookaside cache; gitlab.freedesktop.org
+# serves an anti-bot HTML page to GitHub Actions runners on archive URLs.
+source=("https://src.fedoraproject.org/repo/pkgs/iio-sensor-proxy/iio-sensor-proxy-${pkgver}.tar.bz2/sha512/397f8a6cf6757d18e6a1d1744abf88617636566a302c189e13d3079ccbed470899d1963378eb50483c585b3aabbe67691cfe5580b030337781c7e3dbf3f69695/iio-sensor-proxy-${pkgver}.tar.bz2"
         'claim-before-open.patch'
         'lapis-sensor-proxy.conf'
         'lapis-gyro.c'
