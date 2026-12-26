@@ -344,7 +344,7 @@ index 37e06a1..1dd9872 100644
      int m_deviceId = -1;
      std::string m_devicePath;
 diff --git a/src/backend/drm/drm_output.cpp b/src/backend/drm/drm_output.cpp
-index 204870d..133b920 100644
+index 204870d..1f3cba6 100644
 --- a/src/backend/drm/drm_output.cpp
 +++ b/src/backend/drm/drm_output.cpp
 @@ -92,6 +92,11 @@ DrmOutput::DrmOutput(DrmDeviceApi *device, Config config, std::function<bool()>
@@ -354,7 +354,7 @@ index 204870d..133b920 100644
 +    m_vrrPeakMode = m_config.mode;
 +    updateDfpsVrrModes();
 +    m_vrrIdleTimer.setSingleShot(true);
-+    m_vrrIdleTimer.setInterval(std::chrono::milliseconds(500));
++    m_vrrIdleTimer.setInterval(std::chrono::milliseconds(2000));
 +    m_vrrIdleTimer.onTimeout = [this] { enterDfpsVrrIdle(); };
      m_scheduler.setMaxPendingFrames(2);
  }
@@ -501,36 +501,43 @@ index 204870d..133b920 100644
      m_scheduler.suspend();
      for (const uint64_t frame : dropOutstandingFrames())
          frameDiscarded(frame);
-@@ -898,6 +1007,19 @@ void DrmOutput::scheduleFrame(Reason reason)
+@@ -898,6 +1007,17 @@ void DrmOutput::scheduleFrame(Reason reason)
  {
      if (m_retiring || m_blanked)
          return;
 +    if (m_vrrEnabled && hasDfpsVrr() && m_enabled) {
++        const bool sustained = m_vrrBurstFrames >= 4;
 +        if (m_vrrInIdle) {
-+            const auto now = std::chrono::steady_clock::now();
-+            const bool burst = m_vrrLastRenderTime.time_since_epoch().count() != 0
-+                    && (now - m_vrrLastRenderTime) < std::chrono::milliseconds(250);
-+            if ((burst || reason == Reason::Startup || reason == Reason::Resume) && m_events.empty()) {
++            if ((sustained || reason == Reason::Startup || reason == Reason::Resume) && m_events.empty()) {
 +                applySeamlessRefreshMode(m_vrrPeakMode, false);
 +                m_vrrIdleTimer.start();
 +            }
-+        } else {
++        } else if (sustained || reason == Reason::Startup || reason == Reason::Resume) {
 +            m_vrrIdleTimer.start();
 +        }
 +    }
      if (reason == Reason::Startup || reason == Reason::Resume)
          m_forceFrame = true;
      m_scheduler.request(reason, m_fullRepaintQuery && m_fullRepaintQuery());
-@@ -1013,6 +1135,7 @@ bool DrmOutput::renderAttempt(uint64_t frame, bool modeset, bool allowPromotion,
+@@ -1013,6 +1133,16 @@ bool DrmOutput::renderAttempt(uint64_t frame, bool modeset, bool allowPromotion,
      m_renderer->framePeriod =
              std::chrono::duration<double, std::milli>(m_scheduler.period()).count();
      ++m_frameCount;
-+    m_vrrLastRenderTime = std::chrono::steady_clock::now();
++    {
++        const auto now = std::chrono::steady_clock::now();
++        if (m_vrrLastRenderTime.time_since_epoch().count() != 0
++            && (now - m_vrrLastRenderTime) < std::chrono::milliseconds(100)) {
++            ++m_vrrBurstFrames;
++        } else {
++            m_vrrBurstFrames = 1;
++        }
++        m_vrrLastRenderTime = now;
++    }
      if (std::find(m_outstanding.begin(), m_outstanding.end(), frame) == m_outstanding.end())
          m_outstanding.push_back(frame);
      if (!prepared && m_prepareCallback)
 diff --git a/src/backend/drm/drm_output.h b/src/backend/drm/drm_output.h
-index 6f84f3b..3d2a920 100644
+index 6f84f3b..79fead9 100644
 --- a/src/backend/drm/drm_output.h
 +++ b/src/backend/drm/drm_output.h
 @@ -226,6 +226,10 @@ public:
@@ -555,7 +562,7 @@ index 6f84f3b..3d2a920 100644
      // Hands the buffers of a retired frame back, with the fence that says when
      // the display actually stopped reading them.
      void retire(SubmittedFrame &frame, const render::SyncFence &fence);
-@@ -366,6 +374,12 @@ private:
+@@ -366,6 +374,13 @@ private:
      render::SyncFence m_lastReleaseFence;
      bool m_directScanoutEnabled = true;
      render::ColorTransform m_colorTransform;
@@ -563,6 +570,7 @@ index 6f84f3b..3d2a920 100644
 +    drmModeModeInfo m_vrrPeakMode = {};
 +    std::optional<drmModeModeInfo> m_vrrIdleMode;
 +    bool m_vrrInIdle = false;
++    uint32_t m_vrrBurstFrames = 0;
 +    std::chrono::steady_clock::time_point m_vrrLastRenderTime {};
 +    base::Timer m_vrrIdleTimer {core::mainLoop()};
      // Full repaints still owed after a blended tint ends, one per buffer the
