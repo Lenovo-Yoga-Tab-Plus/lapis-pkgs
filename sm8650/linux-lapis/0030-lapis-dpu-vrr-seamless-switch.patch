@@ -1,0 +1,194 @@
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+index dbbaa2fbf..7cc387e14 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder.c
+@@ -17,6 +17,7 @@
+ #include <drm/drm_file.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_framebuffer.h>
++#include <drm/drm_vblank.h>
+ 
+ #include "msm_drv.h"
+ #include "dpu_kms.h"
+@@ -1151,6 +1152,101 @@ void dpu_encoder_cleanup_wb_job(struct drm_encoder *drm_enc,
+ 	}
+ }
+ 
++static void _dpu_encoder_disable_avr_sync(struct dpu_encoder_virt *dpu_enc)
++{
++	struct drm_encoder *drm_enc = &dpu_enc->base;
++	struct drm_crtc *crtc = drm_enc->crtc;
++	struct dpu_encoder_phys *master = dpu_enc->cur_master;
++	struct dpu_hw_ctl *master_ctl;
++	bool had_avr = false;
++	bool vblank_got = false;
++	unsigned int min_fps = 0;
++	unsigned int timeout_ms;
++	unsigned long lock_flags;
++	int i, ret;
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (phys && (phys->avr_enabled || phys->avr_disable_pending)) {
++			had_avr = true;
++			if (phys->avr_min_fps &&
++			    (!min_fps || phys->avr_min_fps < min_fps))
++				min_fps = phys->avr_min_fps;
++		}
++	}
++
++	if (!had_avr || !master || !master->hw_ctl)
++		return;
++
++	master_ctl = master->hw_ctl;
++	if (crtc && drm_crtc_vblank_get(crtc) == 0)
++		vblank_got = true;
++
++	if (master_ctl->ops.clear_pending_flush)
++		master_ctl->ops.clear_pending_flush(master_ctl);
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (!phys || !phys->hw_intf)
++			continue;
++
++		if (phys->hw_intf->ops.avr_ctrl) {
++			spin_lock_irqsave(phys->enc_spinlock, lock_flags);
++			phys->hw_intf->ops.avr_ctrl(phys->hw_intf, false);
++			spin_unlock_irqrestore(phys->enc_spinlock, lock_flags);
++		}
++
++		if (phys->hw_ctl && phys->hw_ctl->ops.update_pending_flush_intf &&
++		    (phys == master || phys->hw_ctl == master_ctl))
++			phys->hw_ctl->ops.update_pending_flush_intf(
++				phys->hw_ctl, phys->hw_intf->idx);
++
++		phys->avr_enabled = false;
++		phys->avr_disable_pending = true;
++	}
++
++	if (master_ctl->ops.trigger_flush)
++		master_ctl->ops.trigger_flush(master_ctl);
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (!phys || !phys->hw_intf || !phys->hw_intf->ops.avr_trigger)
++			continue;
++		spin_lock_irqsave(phys->enc_spinlock, lock_flags);
++		phys->hw_intf->ops.avr_trigger(phys->hw_intf);
++		spin_unlock_irqrestore(phys->enc_spinlock, lock_flags);
++	}
++
++	timeout_ms = min_fps ?
++		max_t(unsigned int, 100, (2000U / min_fps) + 20U) : 100;
++	if (master_ctl->ops.get_flush_register) {
++		ret = wait_event_timeout(master->pending_kickoff_wq,
++			master_ctl->ops.get_flush_register(master_ctl) == 0,
++			msecs_to_jiffies(timeout_ms));
++		if (ret <= 0)
++			DPU_ERROR_ENC(dpu_enc, "avr disable flush timeout: %x\n",
++				      master_ctl->ops.get_flush_register(master_ctl));
++	}
++
++	if (master_ctl->ops.clear_pending_flush)
++		master_ctl->ops.clear_pending_flush(master_ctl);
++
++	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
++		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
++
++		if (phys)
++			phys->avr_disable_pending = false;
++	}
++
++	msm_dsi_manager_setup_avr(drm_enc, false);
++
++	if (vblank_got)
++		drm_crtc_vblank_put(crtc);
++}
++
+ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
+ 					     struct drm_crtc_state *crtc_state,
+ 					     struct drm_connector_state *conn_state)
+@@ -1277,6 +1373,9 @@ static void dpu_encoder_virt_atomic_mode_set(struct drm_encoder *drm_enc,
+ 			phys->ops.atomic_mode_set(phys, crtc_state, conn_state);
+ 	}
+ 
++	if (seamless)
++		_dpu_encoder_disable_avr_sync(dpu_enc);
++
+ 	dpu_enc->seamless_mode_switch = seamless;
+ }
+ 
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+index 8f5e28b96..d82a15ef6 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys.h
+@@ -202,6 +202,7 @@ struct dpu_encoder_phys {
+ 	u32 avr_min_fps;
+ 	bool avr_enabled;
+ 	bool avr_disable_pending;
++	bool avr_skip_kickoff;
+ };
+ 
+ static inline int dpu_encoder_phys_inc_pending(struct dpu_encoder_phys *phys)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index 8601519d5..2496807df 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -539,7 +539,17 @@ static void dpu_encoder_phys_vid_enable(struct dpu_encoder_phys *phys_enc)
+ 	dpu_encoder_helper_phys_setup_cdm(phys_enc, fmt, CDM_CDWN_OUTPUT_HDMI);
+ 
+ 	dpu_encoder_phys_vid_setup_timing_engine(phys_enc);
+-	dpu_encoder_phys_vid_update_avr(phys_enc, true);
++	if (phys_enc->enable_state == DPU_ENC_DISABLED) {
++		phys_enc->avr_skip_kickoff = false;
++		dpu_encoder_phys_vid_update_avr(phys_enc, true);
++	} else {
++		/*
++		 * Seamless mode switch: AVR was disarmed before the DSI porch
++		 * switch. Keep AVR off for this timing flush; the next frame's
++		 * prepare_for_kickoff() will re-enable it cleanly if wanted.
++		 */
++		phys_enc->avr_skip_kickoff = true;
++	}
+ 
+ 	/*
+ 	 * For single flush cases (dual-ctl or pp-split), skip setting the
+@@ -652,7 +662,10 @@ static void dpu_encoder_phys_vid_prepare_for_kickoff(
+ 
+ 	drm_enc = phys_enc->parent;
+ 
+-	dpu_encoder_phys_vid_update_avr(phys_enc, false);
++	if (phys_enc->avr_skip_kickoff)
++		phys_enc->avr_skip_kickoff = false;
++	else
++		dpu_encoder_phys_vid_update_avr(phys_enc, false);
+ 
+ 	ctl = phys_enc->hw_ctl;
+ 	if (!ctl->ops.wait_reset_status)
+@@ -758,6 +771,7 @@ static void dpu_encoder_phys_vid_disable(struct dpu_encoder_phys *phys_enc)
+ 		if (dpu_encoder_phys_vid_is_master(phys_enc))
+ 			msm_dsi_manager_setup_avr(phys_enc->parent, false);
+ 	}
++	phys_enc->avr_skip_kickoff = false;
+ 
+ 	dpu_encoder_helper_phys_cleanup(phys_enc);
+ 	phys_enc->enable_state = DPU_ENC_DISABLED;
+diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36532.c b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+index 577b98a5c..9ed836709 100644
+--- a/drivers/gpu/drm/panel/panel-novatek-nt36532.c
++++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
+@@ -1374,6 +1374,10 @@ unsigned int nt36532_vrr_min_fps(struct drm_panel *panel,
+ 	if (!ctx->panel_info->stage_120_after_kickoff)
+ 		return 0;
+ 
++	/* Keep fixed refresh while stylus is active for low-latency pen scan. */
++	if (READ_ONCE(ctx->pen_present))
++		return 0;
++
+ 	index = nt36532_find_mode(ctx, mode);
+ 	if (index < 0)
+ 		return 0;

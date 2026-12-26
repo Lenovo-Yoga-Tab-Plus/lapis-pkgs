@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=41
+pkgrel=42
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -48,6 +48,7 @@ source=(
   '0027-lapis-apm-calibration.patch'
   '0028-lapis-soundwire-tx.patch'
   '0029-lapis-geni-uart-suspend-irq.patch'
+  '0030-lapis-dpu-vrr-seamless-switch.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -80,6 +81,7 @@ sha256sums=(
   'e6ed805e04d304555928e3da5b66911c45b655e6a61f6968f2c5922eec158872'
   '0719278e9d1de1c2ebe1f03679decf7abcd7d5d3ca9d4008eb88bf77c05fd4b9'
   '1574ae66b0b0727fd6e6651590492a99841602fe6a16275fabfa82ff9cb697b3'
+  '7b454e936dce317852707f35577cf27ee9254235c7f98436e8c79b2c917d91f4'
 )
 
 prepare() {
@@ -113,6 +115,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0027-lapis-apm-calibration.patch"
   patch -Np1 -i "$srcdir/0028-lapis-soundwire-tx.patch"
   patch -Np1 -i "$srcdir/0029-lapis-geni-uart-suspend-irq.patch"
+  patch -Np1 -i "$srcdir/0030-lapis-dpu-vrr-seamless-switch.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
