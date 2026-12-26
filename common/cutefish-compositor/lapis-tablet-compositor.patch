@@ -344,21 +344,111 @@ index 37e06a1..1dd9872 100644
      int m_deviceId = -1;
      std::string m_devicePath;
 diff --git a/src/backend/drm/drm_output.cpp b/src/backend/drm/drm_output.cpp
-index 204870d..b982f7a 100644
+index 204870d..133b920 100644
 --- a/src/backend/drm/drm_output.cpp
 +++ b/src/backend/drm/drm_output.cpp
-@@ -267,6 +267,22 @@ bool DrmOutput::supportsColorTransform() const
+@@ -92,6 +92,11 @@ DrmOutput::DrmOutput(DrmDeviceApi *device, Config config, std::function<bool()>
+     m_flipTimeout.setSingleShot(true);
+     m_flipTimeout.setInterval(std::chrono::seconds(1));
+     m_flipTimeout.onTimeout = [this] { onFlipTimeout(); };
++    m_vrrPeakMode = m_config.mode;
++    updateDfpsVrrModes();
++    m_vrrIdleTimer.setSingleShot(true);
++    m_vrrIdleTimer.setInterval(std::chrono::milliseconds(500));
++    m_vrrIdleTimer.onTimeout = [this] { enterDfpsVrrIdle(); };
+     m_scheduler.setMaxPendingFrames(2);
+ }
+ 
+@@ -267,6 +272,100 @@ bool DrmOutput::supportsColorTransform() const
      return m_scanout && m_scanout->supportsColorTransform();
  }
  
 +bool DrmOutput::supportsVrr() const
 +{
-+    return m_scanout && m_scanout->supportsVrr();
++    return hasDfpsVrr() || (m_scanout && m_scanout->supportsVrr());
++}
++
++void DrmOutput::updateDfpsVrrModes()
++{
++    m_vrrIdleMode.reset();
++    const double peakHz = cutefish::backend::refreshRate(m_vrrPeakMode);
++    if (peakHz <= 65.0)
++        return;
++    double bestHz = peakHz;
++    for (const drmModeModeInfo &candidate : m_config.modes) {
++        if (candidate.hdisplay != m_vrrPeakMode.hdisplay
++            || candidate.vdisplay != m_vrrPeakMode.vdisplay
++            || candidate.clock != m_vrrPeakMode.clock
++            || candidate.hsync_start != m_vrrPeakMode.hsync_start
++            || candidate.hsync_end != m_vrrPeakMode.hsync_end
++            || candidate.htotal != m_vrrPeakMode.htotal) {
++            continue;
++        }
++        const double hz = cutefish::backend::refreshRate(candidate);
++        if (hz >= 55.0 && hz < peakHz - 5.0 && hz < bestHz) {
++            bestHz = hz;
++            m_vrrIdleMode = candidate;
++        }
++    }
++}
++
++bool DrmOutput::applySeamlessRefreshMode(const drmModeModeInfo &mode, bool idle)
++{
++    if (!m_enabled || m_blanked || m_retiring || m_configuring || !m_scanout
++        || !m_sessionActive || !m_sessionActive() || !m_events.empty()
++        || m_scanoutFrame.planes.empty()) {
++        return false;
++    }
++    uint32_t newBlob = 0;
++    if (!m_device->createPropertyBlob(&mode, sizeof(mode), &newBlob))
++        return false;
++    const AtomicRequest request = m_scanout->buildRequest(
++            m_scanoutFrame.planes, true, newBlob, false, m_secureScanout);
++    if (!m_device->atomicCommit(request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr)) {
++        m_device->destroyPropertyBlob(newBlob);
++        return false;
++    }
++    destroyModeBlob();
++    m_modeBlobId = newBlob;
++    m_config.mode = mode;
++    m_vrrInIdle = idle;
++    m_scheduler.setPeriod(framePeriod(pacingRate()));
++    m_presentations.discontinuity();
++    CF_INFO(cfDrm).printf("Adaptive refresh (%s): %dx%d@%.0f Hz%s", m_config.name.c_str(),
++                          mode.hdisplay, mode.vdisplay, refreshRate(),
++                          idle ? " (idle)" : " (active)");
++    return true;
++}
++
++void DrmOutput::enterDfpsVrrIdle()
++{
++    if (!m_vrrEnabled || !hasDfpsVrr() || m_vrrInIdle || !m_enabled || m_blanked)
++        return;
++    if (!m_events.empty() || !m_outstanding.empty()) {
++        m_vrrIdleTimer.start();
++        return;
++    }
++    applySeamlessRefreshMode(*m_vrrIdleMode, true);
 +}
 +
 +void DrmOutput::setVrrEnabled(bool enabled)
 +{
 +    m_vrrEnabled = enabled;
++    if (hasDfpsVrr()) {
++        // Use stock same-page DFPS modes instead of Continuous AVR so TDDI
++        // touch/pen scanning stays synchronized to discrete panel VSYNC.
++        if (m_scanout)
++            m_scanout->setVrrEnabled(false);
++        if (enabled) {
++            if (m_enabled && !m_blanked && m_sessionActive && m_sessionActive())
++                m_vrrIdleTimer.start();
++        } else {
++            m_vrrIdleTimer.stop();
++            if (m_vrrInIdle)
++                applySeamlessRefreshMode(m_vrrPeakMode, false);
++        }
++        return;
++    }
 +    if (m_scanout && m_scanout->setVrrEnabled(enabled)) {
 +        if (m_enabled && m_sessionActive && m_sessionActive()) {
 +            m_forceFrame = true;
@@ -370,15 +460,22 @@ index 204870d..b982f7a 100644
  void DrmOutput::setColorTransform(const render::ColorTransform &transform)
  {
      const bool changed = transform != m_colorTransform;
-@@ -397,6 +413,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
+@@ -397,6 +496,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
      m_scanout = std::make_unique<ScanoutController>(m_device, std::move(scanoutConfig));
  
      m_scanout->setColorTransform(m_colorTransform);
-+    m_scanout->setVrrEnabled(m_vrrEnabled);
++    m_scanout->setVrrEnabled(m_vrrEnabled && !hasDfpsVrr());
  
      m_cursor = DrmCursor::create(m_device, m_config.crtcId);
      m_scanout->setHardwareCursor(m_cursor != nullptr);
-@@ -660,6 +677,7 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
+@@ -657,9 +757,14 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
+         output->m_target = std::move(item->target);
+         output->m_modeBlobId = std::exchange(item->blob, 0);
+         output->m_config.mode = item->mode;
++        output->m_vrrIdleTimer.stop();
++        output->m_vrrInIdle = false;
++        output->m_vrrPeakMode = item->mode;
++        output->updateDfpsVrrModes();
          output->m_scanout->m_config.modeSize = output->size();
          output->m_scanout->m_activePlanes = {output->m_config.planeId};
          output->m_scanout->m_colorPending = false;
@@ -386,8 +483,54 @@ index 204870d..b982f7a 100644
          output->m_scanoutFrame.planes = {item->buffer->primary};
          output->m_scanoutFrame.composited = std::move(item->buffer);
          output->m_scanoutFrame.secure =
+@@ -778,6 +883,8 @@ bool DrmOutput::retireForReprobe(bool connectorExists, bool keepRoute)
+     m_retiring = true;
+     m_wakeup.stop();
+     m_flipTimeout.stop();
++    m_vrrIdleTimer.stop();
++    m_vrrInIdle = false;
+     m_scheduler.suspend();
+     hideCursor();
+     if (!m_sessionActive || !m_sessionActive())
+@@ -822,6 +929,8 @@ void DrmOutput::disable()
+ {
+     m_wakeup.stop();
+     m_flipTimeout.stop();
++    m_vrrIdleTimer.stop();
++    m_vrrInIdle = false;
+     m_scheduler.suspend();
+     for (const uint64_t frame : dropOutstandingFrames())
+         frameDiscarded(frame);
+@@ -898,6 +1007,19 @@ void DrmOutput::scheduleFrame(Reason reason)
+ {
+     if (m_retiring || m_blanked)
+         return;
++    if (m_vrrEnabled && hasDfpsVrr() && m_enabled) {
++        if (m_vrrInIdle) {
++            const auto now = std::chrono::steady_clock::now();
++            const bool burst = m_vrrLastRenderTime.time_since_epoch().count() != 0
++                    && (now - m_vrrLastRenderTime) < std::chrono::milliseconds(250);
++            if ((burst || reason == Reason::Startup || reason == Reason::Resume) && m_events.empty()) {
++                applySeamlessRefreshMode(m_vrrPeakMode, false);
++                m_vrrIdleTimer.start();
++            }
++        } else {
++            m_vrrIdleTimer.start();
++        }
++    }
+     if (reason == Reason::Startup || reason == Reason::Resume)
+         m_forceFrame = true;
+     m_scheduler.request(reason, m_fullRepaintQuery && m_fullRepaintQuery());
+@@ -1013,6 +1135,7 @@ bool DrmOutput::renderAttempt(uint64_t frame, bool modeset, bool allowPromotion,
+     m_renderer->framePeriod =
+             std::chrono::duration<double, std::milli>(m_scheduler.period()).count();
+     ++m_frameCount;
++    m_vrrLastRenderTime = std::chrono::steady_clock::now();
+     if (std::find(m_outstanding.begin(), m_outstanding.end(), frame) == m_outstanding.end())
+         m_outstanding.push_back(frame);
+     if (!prepared && m_prepareCallback)
 diff --git a/src/backend/drm/drm_output.h b/src/backend/drm/drm_output.h
-index 6f84f3b..2ccfa0c 100644
+index 6f84f3b..3d2a920 100644
 --- a/src/backend/drm/drm_output.h
 +++ b/src/backend/drm/drm_output.h
 @@ -226,6 +226,10 @@ public:
@@ -401,11 +544,27 @@ index 6f84f3b..2ccfa0c 100644
      bool setCursorImage(const render::CursorImage &image) override;
      void hideCursor() override;
      void moveCursor(const base::PointF &position) override;
-@@ -366,6 +370,7 @@ private:
+@@ -324,6 +328,10 @@ private:
+     void destroyModeBlob();
+     void releaseScanoutBuffers();
+     void clearPromotions();
++    bool hasDfpsVrr() const { return m_vrrIdleMode.has_value(); }
++    void updateDfpsVrrModes();
++    void enterDfpsVrrIdle();
++    bool applySeamlessRefreshMode(const drmModeModeInfo &mode, bool idle);
+     // Hands the buffers of a retired frame back, with the fence that says when
+     // the display actually stopped reading them.
+     void retire(SubmittedFrame &frame, const render::SyncFence &fence);
+@@ -366,6 +374,12 @@ private:
      render::SyncFence m_lastReleaseFence;
      bool m_directScanoutEnabled = true;
      render::ColorTransform m_colorTransform;
 +    bool m_vrrEnabled = false;
++    drmModeModeInfo m_vrrPeakMode = {};
++    std::optional<drmModeModeInfo> m_vrrIdleMode;
++    bool m_vrrInIdle = false;
++    std::chrono::steady_clock::time_point m_vrrLastRenderTime {};
++    base::Timer m_vrrIdleTimer {core::mainLoop()};
      // Full repaints still owed after a blended tint ends, one per buffer the
      // GBM surface may still hold tinted.
      int m_untintedRepaints = 0;
@@ -4691,7 +4850,7 @@ index 0000000..3949a94
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_state.h b/src/shell/lapis_tablet_state.h
 new file mode 100644
-index 0000000..b3ea443
+index 0000000..45b9ed9
 --- /dev/null
 +++ b/src/shell/lapis_tablet_state.h
 @@ -0,0 +1,864 @@
@@ -4757,7 +4916,7 @@ index 0000000..b3ea443
 +        m_textActionsX = int(m_settings.intValue("Keyboard/textActionsX", -1));
 +        m_textActionsY = int(m_settings.intValue("Keyboard/textActionsY", -1));
 +        m_autoBrightness = m_settings.boolValue("Display/autoBrightness", true);
-+        m_vrrEnabled = m_settings.boolValue("Display/vrrEnabled", false);
++        m_vrrEnabled = m_settings.boolValue("Display/vrrEnabled", true);
 +        m_flashlightLevel = std::clamp(int(m_settings.intValue("Hardware/flashlightLevel", 45)), 10, 100);
 +        m_gameMode = m_settings.boolValue("Tablet/gameMode", false);
 +        m_readingMode = m_settings.boolValue("Tablet/readingMode", false);
@@ -5522,7 +5681,7 @@ index 0000000..b3ea443
 +    int m_textActionsX = -1;
 +    int m_textActionsY = -1;
 +    bool m_autoBrightness = true;
-+    bool m_vrrEnabled = false;
++    bool m_vrrEnabled = true;
 +    bool m_vrrCapable = false;
 +    bool m_flashlight = false;
 +    int m_flashlightLevel = 45;
@@ -5844,7 +6003,7 @@ index 0000000..2f197d1
 +
 +} // namespace cutefish::shell
 diff --git a/src/shell/launchpad/launchpad_view.cpp b/src/shell/launchpad/launchpad_view.cpp
-index 4e818ff..dac56e9 100644
+index 4e818ff..4937102 100644
 --- a/src/shell/launchpad/launchpad_view.cpp
 +++ b/src/shell/launchpad/launchpad_view.cpp
 @@ -34,7 +34,7 @@ using Clock = std::chrono::steady_clock;
@@ -5856,7 +6015,42 @@ index 4e818ff..dac56e9 100644
  static constexpr std::chrono::milliseconds kSettleDuration {270};
  static constexpr double kFlickThreshold = 10;
  static constexpr double kFlickVelocity = 400;
-@@ -551,7 +551,7 @@ bool LaunchpadView::settling() const
+@@ -79,7 +79,15 @@ static std::string newFolderName(const LaunchpadModel &model)
+ class LaunchpadView::Page final : public ui::View
+ {
+ public:
+-    Page() { setName("launchpad-page"); }
++    Page()
++    {
++        setName("launchpad-page");
++        // Keep each page cached in its own SkSurface layer so horizontal
++        // swipes composite pre-rasterized textures instead of redrawing all
++        // icons and labels every frame.
++        setLayered(true);
++        setKeepsLayerOnResize(true);
++    }
+ };
+ 
+ class LaunchpadView::Pages final : public ui::View
+@@ -530,11 +538,14 @@ void LaunchpadView::setContentX(double x)
+ void LaunchpadView::placePages()
+ {
+     const double width = geometry().width;
++    const ui::RectF full = localRect();
++    const double scale = window() ? std::max(1.0, window()->scale()) : 1.0;
+     for (size_t i = 0; i < m_pages.size(); ++i) {
+         Page *page = m_pages[i];
+-        page->setGeometry(localRect());
+-        const double offset = std::round((pageX(int(i)) - m_contentX) * 64) / 64;
+-        page->setVisible(std::abs(offset) < width);
++        if (page->geometry() != full)
++            page->setGeometry(full);
++        const double offset = std::round((pageX(int(i)) - m_contentX) * scale) / scale;
++        page->setVisible(std::abs(offset) <= width * 1.05);
+         page->setTransform({{offset, 0}, 1});
+     }
+ }
+@@ -551,7 +562,7 @@ bool LaunchpadView::settling() const
  
  void LaunchpadView::slideTo(int page)
  {
@@ -5865,10 +6059,65 @@ index 4e818ff..dac56e9 100644
                    [this](double x) { setContentX(x); });
  }
  
+diff --git a/src/shell/launchpad/launchpad_wallpaper.cpp b/src/shell/launchpad/launchpad_wallpaper.cpp
+index 946166b..726f170 100644
+--- a/src/shell/launchpad/launchpad_wallpaper.cpp
++++ b/src/shell/launchpad/launchpad_wallpaper.cpp
+@@ -91,17 +91,21 @@ static std::optional<ui::Color> averageColor(const ui::Bitmap &image)
+                       uint8_t(blue * 255 / alpha), 255};
+ }
+ 
+-static ui::Image toImage(const ui::Bitmap &bitmap)
++static ui::Image toDimmedImage(const ui::Bitmap &bitmap, double dimmer)
+ {
+     ui::Image image(bitmap.width(), bitmap.height());
+     uint32_t *out = image.bits();
++    const double keep = 1.0 - dimmer;
+     for (int y = 0; y < bitmap.height(); ++y) {
+         const auto *line = reinterpret_cast<const uint32_t *>(bitmap.constScanLine(y));
+         for (int x = 0; x < bitmap.width(); ++x) {
+             const uint32_t p = line[x];
+             const uint32_t a = p >> 24;
+-            const auto channel = [a](uint32_t value) {
+-                return a == 0 ? 0u : std::min(255u, (value * 255 + a / 2) / a);
++            const auto channel = [a, keep](uint32_t value) {
++                if (a == 0)
++                    return 0u;
++                const uint32_t unpremul = std::min(255u, (value * 255 + a / 2) / a);
++                return uint32_t(std::lround(unpremul * keep));
+             };
+             *out++ = a << 24 | channel((p >> 16) & 0xff) << 16 | channel((p >> 8) & 0xff) << 8
+                     | channel(p & 0xff);
+@@ -197,7 +201,6 @@ void LaunchpadWallpaper::paint(ui::Painter &painter, const ui::RectF &bounds) co
+         return;
+     }
+     painter.drawImage(m_image, bounds);
+-    painter.fillRect(bounds, ui::Color {0, 0, 0, 102});
+ }
+ 
+ LaunchpadWallpaper::Result *LaunchpadWallpaper::shrink(const ui::Bitmap &decode, const base::Size &target)
+@@ -214,7 +217,7 @@ LaunchpadWallpaper::Result *LaunchpadWallpaper::shrink(const ui::Bitmap &decode,
+                     .converted(ui::Bitmap::Format::Argb32Premultiplied);
+     LaunchpadWallpaper::blur(image);
+     result->average = averageColor(image);
+-    result->image = toImage(image);
++    result->image = toDimmedImage(image, kDimmer);
+     return result;
+ }
+ 
 diff --git a/src/shell/launchpad/launchpad_window.cpp b/src/shell/launchpad/launchpad_window.cpp
-index 05604cd..e59173f 100644
+index 05604cd..3dec2cf 100644
 --- a/src/shell/launchpad/launchpad_window.cpp
 +++ b/src/shell/launchpad/launchpad_window.cpp
+@@ -30,7 +30,7 @@ LaunchpadWindow::LaunchpadWindow(Shell *shell, std::unique_ptr<Launchpad> launch
+     auto view = std::make_unique<LaunchpadView>(*m_launchpad, *m_wallpaper, shell->badges());
+     m_view = view.get();
+     m_window->setContentView(std::move(view));
+-    m_window->window()->setBackgroundColor(ui::Color {0, 0, 0, 0});
++    m_window->window()->setBackgroundColor(ui::Color {0, 0, 0, 255});
+     m_window->window()->onActiveChanged = [this] { activeChanged(); };
+     m_window->onCloseRequested = [this] { m_launchpad->hide(); };
+ 
 @@ -63,12 +63,16 @@ void LaunchpadWindow::updateGeometry()
      const Shell::Output *output = m_shell->output({});
      if (!output)

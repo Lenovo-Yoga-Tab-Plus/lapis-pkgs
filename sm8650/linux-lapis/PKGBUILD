@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=43
+pkgrel=44
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -50,6 +50,7 @@ source=(
   '0029-lapis-geni-uart-suspend-irq.patch'
   '0030-lapis-dpu-vrr-seamless-switch.patch'
   '0031-lapis-touch-watchdog.patch'
+  '0032-lapis-nt36532-disable-continuous-avr.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -84,6 +85,7 @@ sha256sums=(
   '1574ae66b0b0727fd6e6651590492a99841602fe6a16275fabfa82ff9cb697b3'
   '7b454e936dce317852707f35577cf27ee9254235c7f98436e8c79b2c917d91f4'
   '03cd61c3efd3e73e131093fd9a51e6ced61bae29113979b349540cf0d322f2fc'
+  'f4527bbb1467caf37d8095b7dd9ae67cc199a9a969d46394b509f3a3ea029ffb'
 )
 
 prepare() {
@@ -119,6 +121,7 @@ prepare() {
   patch -Np1 -i "$srcdir/0029-lapis-geni-uart-suspend-irq.patch"
   patch -Np1 -i "$srcdir/0030-lapis-dpu-vrr-seamless-switch.patch"
   patch -Np1 -i "$srcdir/0031-lapis-touch-watchdog.patch"
+  patch -Np1 -i "$srcdir/0032-lapis-nt36532-disable-continuous-avr.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"
