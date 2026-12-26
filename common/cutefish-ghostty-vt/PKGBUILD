@@ -33,7 +33,7 @@ build() {
   mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
   local sys_dir="$PWD/zigdeps"
   [ -d "$PWD/zigdeps/p" ] && sys_dir="$PWD/zigdeps/p"
-  zig build --prefix /usr \
+  DESTDIR="$srcdir/stage" zig build --prefix /usr \
     --prefix-lib-dir "lib/cutefish-ghostty-vt" \
     --prefix-include-dir "include/cutefish-ghostty-vt" \
     --system "$sys_dir" \
@@ -54,6 +54,7 @@ package() {
     -Dcpu=baseline \
     -Doptimize=ReleaseFast
   rm -f "$pkgdir/usr/lib/cutefish-ghostty-vt"/libghostty-vt.so*
+  rm -rf "$pkgdir/usr/lib/cutefish-ghostty-vt/cmake" "$pkgdir/usr/lib/cutefish-ghostty-vt/pkgconfig"
   rm -rf "$pkgdir/usr/share/pkgconfig" "$pkgdir/usr/lib/pkgconfig" "$pkgdir/usr/lib/cmake"
   install -d "$pkgdir/usr/lib/pkgconfig"
   cat > "$pkgdir/usr/lib/pkgconfig/cutefish-ghostty-vt.pc" <<EOF

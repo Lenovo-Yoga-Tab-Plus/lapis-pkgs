@@ -33,7 +33,7 @@ export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
 mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
 SYS_DIR="$PWD/zigdeps"
 [ -d "$PWD/zigdeps/p" ] && SYS_DIR="$PWD/zigdeps/p"
-zig build --prefix %{_prefix} \
+DESTDIR="$PWD/stage" zig build --prefix %{_prefix} \
   --prefix-lib-dir "%{_lib}/cutefish-ghostty-vt" \
   --prefix-include-dir "include/cutefish-ghostty-vt" \
   --system "$SYS_DIR" \
@@ -45,13 +45,14 @@ export PATH="$PWD/zig-tool:$PATH"
 export ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache"
 SYS_DIR="$PWD/zigdeps"
 [ -d "$PWD/zigdeps/p" ] && SYS_DIR="$PWD/zigdeps/p"
-DESTDIR="%{buildroot}" zig build --prefix %{_prefix} \
+DESTDIR="%{buildroot}" DESTDIR="$PWD/stage" zig build --prefix %{_prefix} \
   --prefix-lib-dir "%{_lib}/cutefish-ghostty-vt" \
   --prefix-include-dir "include/cutefish-ghostty-vt" \
   --system "$SYS_DIR" \
   -Dcpu=baseline \
   -Doptimize=ReleaseFast
 rm -f %{buildroot}%{_libdir}/cutefish-ghostty-vt/libghostty-vt.so*
+rm -rf %{buildroot}%{_libdir}/cutefish-ghostty-vt/cmake %{buildroot}%{_libdir}/cutefish-ghostty-vt/pkgconfig
 rm -rf %{buildroot}%{_prefix}/share/pkgconfig %{buildroot}%{_libdir}/pkgconfig %{buildroot}%{_libdir}/cmake
 mkdir -p %{buildroot}%{_libdir}/pkgconfig
 cat > %{buildroot}%{_libdir}/pkgconfig/cutefish-ghostty-vt.pc <<'PCEOF'
