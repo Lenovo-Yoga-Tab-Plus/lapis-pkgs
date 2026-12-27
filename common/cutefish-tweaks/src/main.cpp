@@ -1511,7 +1511,7 @@ private:
 
         pTab->addSection("Tablet Modes");
         auto* cModes = pTab->addCard();
-        cModes->addSwitchRow("Game Mode", "Hide the dock until an edge swipe",
+        m_swGameMode = cModes->addSwitchRow("Game Mode", "Disables system gestures. Hold both volume buttons for 3 seconds to toggle.",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setGameMode", v); }); });
         cModes->addSwitchRow("Reading Mode", "Hide the dock while reading",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setReadingMode", v); }); });
@@ -1840,6 +1840,7 @@ private:
                                              ? "Connected (Auto-Rotate & OSK paused)"
                                              : "Not connected");
             m_swAutoRotate->setChecked(propOr(*map, "autoRotate", true));
+            m_swGameMode->setChecked(propOr(*map, "gameMode", false));
             m_swGestures->setChecked(propOr(*map, "edgeGestures", true));
             m_swOskAuto->setChecked(propOr(*map, "oskAutoShow", true));
             m_swOskHideKb->setChecked(propOr(*map, "oskHideWithPhysicalKeyboard", true));
@@ -2103,6 +2104,7 @@ private:
     TweakRow* m_rowOri = nullptr;
     TweakRow* m_rowPhysKb = nullptr;
     Switch* m_swAutoRotate = nullptr;
+    Switch* m_swGameMode = nullptr;
     Switch* m_swGestures = nullptr;
     Switch* m_swOskAuto = nullptr;
     Switch* m_swOskHideKb = nullptr;

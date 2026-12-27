@@ -350,7 +350,7 @@ index 204870d..ecf9ee7 100644
 @@ -267,6 +267,44 @@ bool DrmOutput::supportsColorTransform() const
      return m_scanout && m_scanout->supportsColorTransform();
  }
-
+ 
 +bool DrmOutput::supportsVrr() const
 +{
 +    // Legacy Yoga kernels advertise 48–144 even on the pen page. The
@@ -402,10 +402,10 @@ index 204870d..ecf9ee7 100644
      withdrawSecurePresentation();
 @@ -397,6 +436,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
      m_scanout = std::make_unique<ScanoutController>(m_device, std::move(scanoutConfig));
-
+ 
      m_scanout->setColorTransform(m_colorTransform);
 +    updateVrr();
-
+ 
      m_cursor = DrmCursor::create(m_device, m_config.crtcId);
      m_scanout->setHardwareCursor(m_cursor != nullptr);
 @@ -660,6 +700,7 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
@@ -423,7 +423,7 @@ index 6f84f3b..fba0841 100644
 @@ -226,6 +226,11 @@ public:
      // gamma LUT gets it blended instead.
      void setColorTransform(const render::ColorTransform &transform);
-
+ 
 +    bool supportsVrr() const;
 +    bool vrrEnabled() const { return m_vrrEnabled; }
 +    void setVrrEnabled(bool enabled);
@@ -671,7 +671,7 @@ index f0252e5..47e4688 100644
  };
  
 diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
-index 2df0a59..60c832a 100644
+index 2df0a59..2bb7042 100644
 --- a/src/core/compositor_shell.cpp
 +++ b/src/core/compositor_shell.cpp
 @@ -75,7 +75,14 @@
@@ -689,7 +689,32 @@ index 2df0a59..60c832a 100644
  #include "shell/menubar/device_usage.h"
  #include "shell/menubar/menu_bar.h"
  #include "shell/menubar/menu_bar_window.h"
-@@ -635,6 +642,33 @@ bool CompositorShell::init()
+@@ -97,6 +104,7 @@
+ #include "wayland/protocols/wl_output.h"
+ #include "wayland/protocols/wp_presentation.h"
+ #include "wayland/protocols/xdg_activation.h"
++#include "wayland/protocols/xdg_shell.h"
+ #include "wayland/security_delegate.h"
+ #include "wayland/server.h"
+ #include "wayland/shell_control_channel.h"
+@@ -531,10 +539,16 @@ void CompositorShell::initAccelerators()
+     }
+ 
+     // AppRuntime checks the process is the user's before signalling.
++    // Waydroid apps share a single hwcomposer client inside its LXC container;
++    // signalling it restarts Android's composer HAL into a blank Waydroid window.
+     m_windowManager.setTerminateProcess([](int64_t pid) {
++        if (wayland::isWaydroidContainerProcess(pid))
++            return;
+         callAppRuntime("quitByPid", pid);
+     });
+     m_windowManager.setForceQuitProcess([](int64_t pid) {
++        if (wayland::isWaydroidContainerProcess(pid))
++            return;
+         callAppRuntime("forceQuitByPid", pid);
+     });
+ 
+@@ -635,6 +649,33 @@ bool CompositorShell::init()
      if (!m_options.noDrm && !m_options.login)
          m_deskPreferences = std::make_unique<wm::DeskPreferences>(m_windowManager.desks());
  
@@ -723,7 +748,7 @@ index 2df0a59..60c832a 100644
      m_powerButton = std::make_unique<session::PowerButton>(&m_sessionController,
                                                             m_inputManager.eventSink());
      m_inputManager.setEventSink(m_powerButton.get());
-@@ -718,6 +752,17 @@ bool CompositorShell::init()
+@@ -718,6 +759,17 @@ bool CompositorShell::init()
  
      if (!initDisplay())
          return false;
@@ -741,7 +766,7 @@ index 2df0a59..60c832a 100644
      // After the ready byte, so the session does not wait for the toolkit's start.
      mainLoop()->post([this] { initShell(); });
      return true;
-@@ -793,8 +838,23 @@ void CompositorShell::initShell()
+@@ -793,8 +845,23 @@ void CompositorShell::initShell()
                                                preferencesFile("shell"));
      shell::Dock *dockService = dock.get();
      auto *dockWindow = m_shell->addComponent(std::make_unique<shell::DockWindow>(m_shell.get(), std::move(dock)));
@@ -765,7 +790,7 @@ index 2df0a59..60c832a 100644
      m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
      auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
              m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
-@@ -825,6 +885,7 @@ void CompositorShell::initShell()
+@@ -825,6 +892,7 @@ void CompositorShell::initShell()
      auto *bar = m_shell->addComponent(
              std::make_unique<shell::MenuBarWindow>(m_shell.get(), std::move(menuBar)));
      bar->setWallpaper(wallpaper);
@@ -773,7 +798,7 @@ index 2df0a59..60c832a 100644
      bar->setLevelPopup(osd);
      osd->setBarCovered([this](const base::Rect &output) {
          return m_dockLayout.workspaceStateFor(output) == wm::WorkspaceState::Fullscreen;
-@@ -841,9 +902,175 @@ void CompositorShell::initShell()
+@@ -841,9 +909,181 @@ void CompositorShell::initShell()
      m_shellSubscriptions.push_back(screenshot->recordingChanged.connect(
              [bar, screenshot] { bar->setRecording(screenshot->isRecording()); }));
      auto *controlCenter = m_shell->addComponent(
@@ -850,6 +875,7 @@ index 2df0a59..60c832a 100644
 +            wm::Window *active = m_windowManager.activation()->activeWindow();
 +            const std::string app = active ? active->applicationId() : std::string();
 +            const bool wantGame = m_tabletState->gameMode();
++            m_windowManager.setWaydroidGameFullscreen(wantGame);
 +            const bool wantReading = m_tabletState->readingMode()
 +                    || m_tabletState->listed(m_tabletState->readingApps(), app);
 +            const bool hide = wantGame || wantReading
@@ -858,6 +884,12 @@ index 2df0a59..60c832a 100644
 +
 +            // Game Mode: enable Do Not Disturb + Performance power profile, restore on exit.
 +            if (wantGame != modeTracker->gameActive) {
++                modeTracker->gameActive = wantGame;
++                if (wantGame) {
++                    m_tabletGestures->enterGameMode();
++                    m_gestureHandler->onGestureEnd(std::chrono::steady_clock::now(), true);
++                }
++                m_inputManager.setGestureFilter(wantGame ? nullptr : m_gestureHandler.get());
 +                if (notifications) {
 +                    auto &notifSettings = notifications->notifications().settings();
 +                    if (wantGame) {
@@ -880,7 +912,6 @@ index 2df0a59..60c832a 100644
 +                        modeTracker->prevPowerProfile.clear();
 +                    }
 +                }
-+                modeTracker->gameActive = wantGame;
 +            }
 +
 +            // Reading Mode: enable Night Light + apply reading brightness and restore on exit.
@@ -950,7 +981,7 @@ index 2df0a59..60c832a 100644
      m_shellSubscriptions.push_back(controlCenter->vpnFailed.connect(
              [bar](const std::string &name, const std::string &message) { bar->vpnNotifier().vpnFailed(name, message); }));
      if (shell::DeviceUsage *usage = bar->deviceUsage()) {
-@@ -867,6 +1094,8 @@ void CompositorShell::initShell()
+@@ -867,6 +1107,8 @@ void CompositorShell::initShell()
          notifications->registerServices();
          launchpadService->registerService();
          menuBarService->registerServices();
@@ -959,7 +990,7 @@ index 2df0a59..60c832a 100644
      }
  }
  
-@@ -1438,6 +1667,8 @@ CompositorShell::~CompositorShell()
+@@ -1438,6 +1680,8 @@ CompositorShell::~CompositorShell()
      m_applicationsService.reset();
      m_quitAll.reset();
      m_powerButton.reset();
@@ -968,7 +999,7 @@ index 2df0a59..60c832a 100644
      m_acceleratorService.reset();
      m_acceleratorFilter.reset();
      m_acceleratorController.reset();
-@@ -1454,6 +1685,7 @@ CompositorShell::~CompositorShell()
+@@ -1454,6 +1698,7 @@ CompositorShell::~CompositorShell()
      m_secureScene.setPictureLoader({});
      m_wallpaper = nullptr;
      m_shell.reset();
@@ -1347,6 +1378,40 @@ index c0d3912..1d8632e 100644
      void setAccentColor(int index);
      void setLook(const std::string &id);
      void setCaptionPointSize(double points);
+diff --git a/src/display/display_runtime.cpp b/src/display/display_runtime.cpp
+index 983cfe5..231ec9a 100644
+--- a/src/display/display_runtime.cpp
++++ b/src/display/display_runtime.cpp
+@@ -26,7 +26,9 @@
+ #include "scene/screen_transition_node.h"
+ #include "wayland/protocols/wl_output.h"
+ #include "wayland/server_util.h"
++#include "wm/activation.h"
+ #include "wm/window.h"
++#include "wm/window_state.h"
+ #include "wm/window_manager.h"
+ #include <algorithm>
+ #include <cassert>
+@@ -636,11 +638,17 @@ void DisplayRuntime::bindFrames()
+             return scene::proposeOverlays(*scene.root(), size, maxOverlays,
+                                           model->scale.value());
+         });
+-        output->setBeginFrameCallback([this, model](double frameTime) {
++        output->setBeginFrameCallback([this, model, output](double frameTime) {
+             compositor.frameStarted(frameTime);
++            // As in KWin Automatic, evaluate the active window on this
++            // output for each presentation. Shell repaints do not opt in.
++            const auto *active = windowManager.activation()->activeWindow();
++            const bool vrrChanged = output->setFullscreenForVrr(
++                    active && active->state()->isFullscreen()
++                    && active->bounds().intersects(logicalBounds(*model)));
+             // An output with nothing new that owes no client a frame draws and
+             // flips nothing.
+-            return scene.hasDamage(renderContext(*model, 0))
++            return vrrChanged || scene.hasDamage(renderContext(*model, 0))
+                     || compositor.awaitsFrame(base::Rect(model->position, model->logicalSize()))
+                     || (capturePending && capturePending(model->name));
+         });
 diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
 index 1b43d13..f8c5379 100644
 --- a/src/input/input_manager.cpp
@@ -4292,10 +4357,10 @@ index 0000000..764cd93
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_gestures.h b/src/shell/lapis_tablet_gestures.h
 new file mode 100644
-index 0000000..3949a94
+index 0000000..993ac32
 --- /dev/null
 +++ b/src/shell/lapis_tablet_gestures.h
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,524 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Native tablet touch gestures (screen-edge swipes + 3/4-finger continuous gestures) for Cutefish.
 +#pragma once
@@ -4312,6 +4377,7 @@ index 0000000..3949a94
 +#include "input/event_sink.h"
 +#include "input/seat.h"
 +#include "shell/lapis_tablet_state.h"
++#include "shell/lapis_volume_chord.h"
 +#include "wm/desks/desks_controller.h"
 +#include "wm/overview/overview_controller.h"
 +#include "wm/touch_screen_edge.h"
@@ -4331,7 +4397,17 @@ index 0000000..3949a94
 +        , m_desks(desks)
 +        , m_overview(overview)
 +        , m_state(state)
++        , m_volume(core::mainLoop())
 +    {
++        m_volume.down = [this](uint32_t key) {
++            return m_seat && m_seat->pressedKeys().contains(key);
++        };
++        m_volume.blocked = [this] { return !m_state || (isBlocked && isBlocked()); };
++        m_volume.send = [this](uint32_t key, bool pressed) {
++            if (m_next)
++                m_next->onKey(std::chrono::steady_clock::now(), key, pressed);
++        };
++        m_volume.toggle = [this] { m_state->setGameMode(!m_state->gameMode()); };
 +    }
 +
 +    void setNext(input::EventSink *next) { m_next = next; }
@@ -4367,15 +4443,26 @@ index 0000000..3949a94
 +    }
 +    bool onKey(input::Timestamp t, uint32_t code, bool pressed) override
 +    {
++        if (m_state && m_seat && m_volume.key(code, pressed))
++            return true;
 +        return m_next && m_next->onKey(t, code, pressed);
 +    }
 +    bool onSecureKey(input::Timestamp t, uint32_t code, bool pressed) override
 +    {
++        m_volume.cancel();
 +        return m_next && m_next->onSecureKey(t, code, pressed);
++    }
++
++    void enterGameMode()
++    {
++        // Finish shell animations without firing an edge action on release.
++        finishGestures(std::chrono::steady_clock::now());
 +    }
 +
 +    bool onTouchDown(input::Timestamp timestamp, int32_t id, const base::PointF &location) override
 +    {
++        if (m_state && m_state->gameMode())
++            return m_next && m_next->onTouchDown(timestamp, id, location);
 +        if (onTouch)
 +            onTouch(location);
 +
@@ -4444,6 +4531,8 @@ index 0000000..3949a94
 +
 +    bool onTouchMotion(input::Timestamp timestamp, int32_t id, const base::PointF &location) override
 +    {
++        if (m_state && m_state->gameMode())
++            return m_next && m_next->onTouchMotion(timestamp, id, location);
 +        if (onTouch)
 +            onTouch(location);
 +
@@ -4551,6 +4640,8 @@ index 0000000..3949a94
 +
 +    bool onTouchUp(input::Timestamp timestamp, int32_t id) override
 +    {
++        if (m_state && m_state->gameMode())
++            return m_next && m_next->onTouchUp(timestamp, id);
 +        auto it = m_points.find(id);
 +        base::PointF lastLoc = it != m_points.end() ? it->second.current : base::PointF();
 +        if (it != m_points.end())
@@ -4649,14 +4740,7 @@ index 0000000..3949a94
 +
 +    void onTouchCancel(input::Timestamp timestamp) override
 +    {
-+        if (m_mode == Mode::ThreeFingerOverview && m_overview)
-+            m_overview->endSwipe(toMs(timestamp));
-+        if (m_mode == Mode::ThreeFingerDesk && m_desks)
-+            m_desks->endSwipeAnimation(toMs(timestamp));
-+        m_points.clear();
-+        resetState();
-+        if (onTouchEnded)
-+            onTouchEnded();
++        finishGestures(timestamp);
 +        if (m_next)
 +            m_next->onTouchCancel(timestamp);
 +    }
@@ -4683,8 +4767,6 @@ index 0000000..3949a94
 +    {
 +        if (!m_state)
 +            return false;
-+        if (m_state->gameMode())
-+            return true;
 +        if (!focusedAppId)
 +            return false;
 +        return m_state->listed(m_state->protectedApps(), focusedAppId());
@@ -4755,6 +4837,20 @@ index 0000000..3949a94
 +            m_next->onTouchCancel(std::chrono::steady_clock::now());
 +    }
 +
++    void finishGestures(input::Timestamp timestamp)
++    {
++        if (m_mode == Mode::ThreeFingerOverview && m_overview)
++            m_overview->endSwipe(toMs(timestamp));
++        if (m_mode == Mode::ThreeFingerDesk && m_desks)
++            m_desks->endSwipeAnimation(toMs(timestamp));
++        m_points.clear();
++        m_touchCountAtDown = 0;
++        m_lastTwoFingerTapMs = 0;
++        resetState();
++        if (onTouchEnded)
++            onTouchEnded();
++    }
++
 +    void resetState()
 +    {
 +        m_mode = Mode::None;
@@ -4769,6 +4865,7 @@ index 0000000..3949a94
 +    wm::DesksController *m_desks;
 +    wm::OverviewController *m_overview;
 +    LapisTabletState *m_state;
++    LapisVolumeChord m_volume;
 +    input::EventSink *m_next = nullptr;
 +
 +    std::map<int32_t, TouchPoint> m_points;
@@ -5938,6 +6035,102 @@ index 0000000..2f197d1
 +};
 +
 +} // namespace cutefish::shell
+diff --git a/src/shell/lapis_volume_chord.h b/src/shell/lapis_volume_chord.h
+new file mode 100644
+index 0000000..1eba48b
+--- /dev/null
++++ b/src/shell/lapis_volume_chord.h
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <chrono>
++#include <cstdint>
++#include <functional>
++#include <linux/input-event-codes.h>
++#include <utility>
++
++#include "base/timer.h"
++
++namespace cutefish::shell {
++
++// The seat updates its pressed keys before forwarding an event. Use those
++// keys as the source of truth, including when a device is disconnected.
++class LapisVolumeChord
++{
++public:
++    explicit LapisVolumeChord(base::EventLoop *loop) : m_timer(loop)
++    {
++        m_timer.setSingleShot(true);
++        m_timer.onTimeout = [this] {
++            if (blocked()) {
++                cancel();
++                return;
++            }
++            if (m_pending) {
++                if (down(m_pending))
++                    sendPress();
++                else
++                    m_pending = 0;
++            } else if (down(KEY_VOLUMEUP) && down(KEY_VOLUMEDOWN)) {
++                toggle();
++            }
++        };
++    }
++
++    std::function<bool(uint32_t)> down;
++    std::function<bool()> blocked;
++    std::function<void(uint32_t, bool)> send;
++    std::function<void()> toggle;
++
++    bool key(uint32_t code, bool pressed)
++    {
++        if (code != KEY_VOLUMEUP && code != KEY_VOLUMEDOWN)
++            return false;
++        if (!pressed) {
++            m_timer.stop();
++            // A quick single tap still produces one complete key pair.
++            if (m_pending == code)
++                sendPress();
++            release();
++        } else if (down(code == KEY_VOLUMEUP ? KEY_VOLUMEDOWN : KEY_VOLUMEUP)) {
++            // End any volume autorepeat before timing the simultaneous hold.
++            cancel();
++            m_timer.start(std::chrono::seconds(3));
++        } else {
++            cancel();
++            m_pending = code;
++            m_timer.start(std::chrono::milliseconds(150));
++        }
++        return true;
++    }
++
++    void cancel()
++    {
++        m_timer.stop();
++        m_pending = 0;
++        release();
++    }
++
++private:
++    void sendPress()
++    {
++        m_sent = std::exchange(m_pending, 0);
++        send(m_sent, true);
++    }
++
++    void release()
++    {
++        if (m_sent)
++            send(std::exchange(m_sent, 0), false);
++    }
++
++    base::Timer m_timer;
++    uint32_t m_pending = 0;
++    uint32_t m_sent = 0;
++};
++
++} // namespace cutefish::shell
 diff --git a/src/shell/launchpad/launchpad_view.cpp b/src/shell/launchpad/launchpad_view.cpp
 index 4e818ff..4937102 100644
 --- a/src/shell/launchpad/launchpad_view.cpp
@@ -6433,14 +6626,15 @@ index e19a40b..75fa66d 100644
  
      bool grabsKeyboard() const;
 diff --git a/src/wayland/protocols/xdg_shell.cpp b/src/wayland/protocols/xdg_shell.cpp
-index 7b44ef0..6280065 100644
+index 7b44ef0..699bcd4 100644
 --- a/src/wayland/protocols/xdg_shell.cpp
 +++ b/src/wayland/protocols/xdg_shell.cpp
-@@ -14,14 +14,17 @@
+@@ -14,14 +14,18 @@
  #include <unistd.h>
  
  #include <algorithm>
 +#include <fstream>
++#include <iterator>
  #include <memory>
  #include <optional>
 +#include <string_view>
@@ -6454,7 +6648,7 @@ index 7b44ef0..6280065 100644
  #include "base/strings.h"
  #include "input/seat.h"
  #include "wayland/protocols/window_hints.h"
-@@ -41,6 +44,36 @@ using cutefish::wm::ResizeEdge;
+@@ -41,6 +45,23 @@ using cutefish::wm::ResizeEdge;
  using cutefish::wm::ShellSurface;
  using cutefish::wm::WindowStateType;
  
@@ -6467,31 +6661,18 @@ index 7b44ef0..6280065 100644
 +    // using the peer PID supplied by Wayland before stopping Android.
 +    pid_t pid = 0;
 +    wl_client_get_credentials(client, &pid, nullptr, nullptr);
-+    if (pid <= 0)
++    if (!isWaydroidContainerProcess(pid))
 +        return false;
 +
-+    std::ifstream groups("/proc/" + std::to_string(pid) + "/cgroup");
-+    constexpr std::string_view group = "/lxc.payload.waydroid";
-+    for (std::string line; std::getline(groups, line);) {
-+        if (!line.starts_with("0::"))
-+            continue;
-+        const auto position = line.find(group, 3);
-+        if (position == std::string::npos)
-+            return false;
-+        const auto end = position + group.size();
-+        if (end != line.size() && line[end] != '/')
-+            return false;
-+        // The full Android desktop owns the session. Individual Android
-+        // app windows continue to close through xdg_toplevel.
-+        return base::Process::startDetached("/usr/bin/waydroid", {"session", "stop"}) > 0;
-+    }
-+    return false;
++    // The full Android desktop owns the session. Individual Android
++    // app windows continue to close through xdg_toplevel.
++    return base::Process::startDetached("/usr/bin/waydroid", {"session", "stop"}) > 0;
 +}
 +
  void xdg_positioner_destroy(wl_client*, wl_resource* resource)
  {
      wl_resource_destroy(resource);
-@@ -395,9 +428,13 @@ public:
+@@ -395,9 +416,13 @@ public:
                  return sendSurfaceConfigure(xdgSurface, serialTracker);
              });
  
@@ -6507,6 +6688,98 @@ index 7b44ef0..6280065 100644
          });
  
          surfaceData->shellSurface->setPingCallback([token = m_token] {
+@@ -407,12 +432,21 @@ public:
+             }
+         });
+ 
+-        surfaceData->shellSurface->setKillCallback([toplevel] {
++        surfaceData->shellSurface->setKillCallback([toplevel, token = m_token] {
++            wl_client *client = wl_resource_get_client(toplevel);
++            if (auto *data = *token; data && data->shellSurface
++                    && stopWaydroidFullUi(client, data->shellSurface->applicationId()))
++                return;
+             pid_t pid = 0;
+-            wl_client_get_credentials(wl_resource_get_client(toplevel), &pid, nullptr, nullptr);
++            wl_client_get_credentials(client, &pid, nullptr, nullptr);
+             // An in-process client, as in the tests, has the compositor's own pid.
+             if (pid <= 0 || pid == getpid())
+                 return;
++            if (isWaydroidContainerProcess(pid)) {
++                xdg_toplevel_send_close(toplevel);
++                wl_client_flush(client);
++                return;
++            }
+             CF_INFO(cfWayland) << "Killing unresponsive client" << pid;
+             kill(pid, SIGKILL);
+         });
+@@ -1006,4 +1040,42 @@ wl_global* createXdgShellGlobal(wl_display* display, WaylandXdgShell* shell)
+                             &bindXdgShell);
+ }
+ 
++bool isWaydroidCgroupContent(std::string_view cgroupContent)
++{
++    constexpr std::string_view group = "/lxc.payload.waydroid";
++    size_t start = 0;
++    while (start <= cgroupContent.size()) {
++        const size_t newline = cgroupContent.find('\n', start);
++        std::string_view line = newline == std::string_view::npos
++                ? cgroupContent.substr(start)
++                : cgroupContent.substr(start, newline - start);
++        if (!line.empty() && line.back() == '\r')
++            line.remove_suffix(1);
++        if (line.starts_with("0::")) {
++            const size_t position = line.find(group, 3);
++            if (position != std::string_view::npos) {
++                const size_t end = position + group.size();
++                if (end == line.size() || line[end] == '/')
++                    return true;
++            }
++        }
++        if (newline == std::string_view::npos)
++            break;
++        start = newline + 1;
++    }
++    return false;
++}
++
++bool isWaydroidContainerProcess(int64_t pid)
++{
++    if (pid <= 0)
++        return false;
++    std::ifstream groups("/proc/" + std::to_string(pid) + "/cgroup");
++    if (!groups)
++        return false;
++    std::string content((std::istreambuf_iterator<char>(groups)),
++                        std::istreambuf_iterator<char>());
++    return isWaydroidCgroupContent(content);
++}
++
+ } // namespace cutefish::wayland
+diff --git a/src/wayland/protocols/xdg_shell.h b/src/wayland/protocols/xdg_shell.h
+index b363726..e55fdf0 100644
+--- a/src/wayland/protocols/xdg_shell.h
++++ b/src/wayland/protocols/xdg_shell.h
+@@ -12,6 +12,7 @@
+ 
+ #include <cstdint>
+ #include <functional>
++#include <string_view>
+ #include <vector>
+ 
+ #include "base/geometry.h"
+@@ -92,6 +93,12 @@ ParentlessPopupResult adoptParentlessPopup(wl_resource* popupResource, wm::Shell
+                                            const base::Point& anchorOffset,
+                                            const std::function<bool(wm::ShellSurface*, const base::Rect&)>& adopt);
+ 
++// True when a cgroup listing or process belongs to Waydroid's LXC container.
++// Every Android window shares hwcomposer as its Wayland client; signalling it
++// restarts Android's composer HAL into a blank Waydroid window.
++bool isWaydroidCgroupContent(std::string_view cgroupContent);
++bool isWaydroidContainerProcess(int64_t pid);
++
+ } // namespace cutefish::wayland
+ 
+ #endif // CUTEFISH_WAYLAND_PROTOCOLS_XDG_SHELL_H_
 diff --git a/src/wm/dock_layout_manager.cpp b/src/wm/dock_layout_manager.cpp
 index 8d6d34e..b1b7419 100644
 --- a/src/wm/dock_layout_manager.cpp
@@ -6737,6 +7010,66 @@ index c699936..723d434 100644
      double m_overviewProgress = 0;
      std::vector<base::Subscription> m_managerSignals;
  };
+diff --git a/src/wm/shell_surface.cpp b/src/wm/shell_surface.cpp
+index 284cd26..e7999cc 100644
+--- a/src/wm/shell_surface.cpp
++++ b/src/wm/shell_surface.cpp
+@@ -504,6 +504,12 @@ void ShellSurface::onSurfaceCommit(compositor::Surface *surface)
+         if (!hasContents) {
+             // xdg-shell: the first commit has no buffer and asks for the initial configure.
+             if (!m_initialConfigureSent) {
++                // Waydroid calibrates Android's display from the first configure.
++                // Resizing after the dock retracts can restart the running activity.
++                if (m_manager->waydroidGameFullscreen() && !m_transientParentShell && !m_modal
++                        && m_initialStateType == WindowStateType::Maximized
++                        && (m_applicationId == "Waydroid" || m_applicationId.starts_with("waydroid.")))
++                    m_initialStateType = WindowStateType::Fullscreen;
+                 m_initialConfigureSent = true;
+                 m_initialOutput = isPositionManaged() ? m_manager->outputForNewWindow() : base::Rect();
+                 configure();
+diff --git a/src/wm/shell_surface_geometry.cpp b/src/wm/shell_surface_geometry.cpp
+index e715992..5bf0ecc 100644
+--- a/src/wm/shell_surface_geometry.cpp
++++ b/src/wm/shell_surface_geometry.cpp
+@@ -226,8 +226,16 @@ base::Size ShellSurface::configureBounds() const
+     if (m_manager->shellMetadata(m_surface) || (m_window && m_window->isShellWindow()))
+         return base::Size(0, 0);
+     const Insets insets = normalFrameInsets();
+-    base::Rect workArea = m_window ? m_manager->workAreaFor(m_window)
+-                              : m_manager->placementWorkAreaForOutput(m_initialOutput);
++    base::Rect workArea;
++    if (m_window) {
++        workArea = m_manager->workAreaFor(m_window);
++    } else if (m_initialStateType == WindowStateType::Maximized) {
++        workArea = m_manager->maximizedWorkAreaForOutput(m_initialOutput);
++        if (workArea.isEmpty())
++            workArea = m_manager->maximizedWorkAreaForOutput(m_manager->outputBoundsFor(nullptr));
++    } else {
++        workArea = m_manager->placementWorkAreaForOutput(m_initialOutput);
++    }
+     if (workArea.isEmpty())
+         workArea = m_manager->workAreaFor(nullptr);
+     return insets.inset(workArea.size());
+@@ -252,13 +260,17 @@ base::Size ShellSurface::initialSizeForState(WindowStateType stateType) const
+ 
+     switch (stateType) {
+     case WindowStateType::Maximized: {
+-        base::Rect workArea = m_manager->workAreaForOutput(m_initialOutput);
++        base::Rect workArea = m_manager->maximizedWorkAreaForOutput(m_initialOutput);
++        if (workArea.isEmpty())
++            workArea = m_manager->maximizedWorkAreaForOutput(m_manager->outputBoundsFor(m_window));
+         if (workArea.isEmpty())
+             workArea = m_manager->workAreaFor(nullptr);
+         return insets.inset(workArea.size());
+     }
+     case WindowStateType::Fullscreen:
+-        return m_manager->outputBoundsFor(m_window).size();
++        return (!m_initialOutput.isEmpty() ? m_initialOutput
++                                           : m_manager->outputBoundsFor(m_window))
++                .size();
+     case WindowStateType::Normal:
+     case WindowStateType::Minimized:
+     case WindowStateType::PrimarySnapped:
 diff --git a/src/wm/touch_screen_edge.h b/src/wm/touch_screen_edge.h
 new file mode 100644
 index 0000000..68fd985
@@ -6775,7 +7108,7 @@ index 0000000..68fd985
 +
 +#endif // CUTEFISH_WM_TOUCH_SCREEN_EDGE_H_
 diff --git a/src/wm/window_manager.cpp b/src/wm/window_manager.cpp
-index 54aceb9..2a3a58f 100644
+index 54aceb9..005aeaf 100644
 --- a/src/wm/window_manager.cpp
 +++ b/src/wm/window_manager.cpp
 @@ -37,6 +37,7 @@
@@ -6786,7 +7119,32 @@ index 54aceb9..2a3a58f 100644
  #include "wm/shell_surface.h"
  #include "wm/show_desktop_controller.h"
  #include "wm/stacking.h"
-@@ -1570,6 +1571,23 @@ bool WindowManager::isPopupAt(const base::PointF &location) const
+@@ -439,6 +440,24 @@ base::Rect WindowManager::placementWorkAreaForOutput(const base::Rect &outputBou
+             .intersected(m_outputBounds);
+ }
+ 
++base::Rect WindowManager::maximizedWorkAreaForOutput(const base::Rect &outputBounds) const
++{
++    if (!m_exclusiveZones.hasYieldingZone())
++        return workAreaForOutput(outputBounds);
++    if (m_displayManager && m_displayManager->applied()) {
++        for (const auto &logical : m_displayManager->applied()->logicalDisplays) {
++            if (logical.bounds == outputBounds) {
++                return m_exclusiveZones.apply(logical.workArea, logical.waylandName,
++                                              logical.primary, true);
++            }
++        }
++    }
++    if (outputBounds != m_outputBounds)
++        return base::Rect();
++    return m_exclusiveZones.apply(m_outputBounds, std::string(), true, true)
++            .intersected(m_outputBounds);
++}
++
+ void WindowManager::setDockHidden(const Window *dock, bool hidden)
+ {
+     if (hidden)
+@@ -1570,6 +1589,23 @@ bool WindowManager::isPopupAt(const base::PointF &location) const
                                                                &surfaceLocation));
  }
  
@@ -6810,7 +7168,7 @@ index 54aceb9..2a3a58f 100644
  Window *WindowManager::resizeHandleAt(const base::PointF &location, bool touch, ResizeEdge *edge) const
  {
      *edge = ResizeEdge::None;
-@@ -1804,13 +1822,15 @@ bool WindowManager::onTouchDown(input::Timestamp timestamp, int32_t id, const ba
+@@ -1804,13 +1840,15 @@ bool WindowManager::onTouchDown(input::Timestamp timestamp, int32_t id, const ba
      }
  
      ResizeEdge edge = ResizeEdge::None;
@@ -6833,13 +7191,16 @@ index 54aceb9..2a3a58f 100644
  
      if (Window *window = frameAt(location)) {
 diff --git a/src/wm/window_manager.h b/src/wm/window_manager.h
-index b2a95df..7adddcc 100644
+index b2a95df..c476f73 100644
 --- a/src/wm/window_manager.h
 +++ b/src/wm/window_manager.h
-@@ -277,6 +277,12 @@ public:
+@@ -277,6 +277,15 @@ public:
  
      Window *resizeHandleAt(const base::PointF &location, bool touch, ResizeEdge *edge) const;
  
++    void setWaydroidGameFullscreen(bool enabled) { m_waydroidGameFullscreen = enabled; }
++    bool waydroidGameFullscreen() const { return m_waydroidGameFullscreen; }
++
 +    // When tablet edge gestures are on, a finger in the screen-edge band
 +    // reveals the dock or runs a gesture. It must not resize or move a window.
 +    void setReserveTouchScreenEdges(bool reserve) { m_reserveTouchScreenEdges = reserve; }
@@ -6849,14 +7210,56 @@ index b2a95df..7adddcc 100644
      // Callbacks are re-entrant, so a held pointer must be re-checked before use.
      bool hasWindow(const Window *window) const;
  
-@@ -437,6 +443,7 @@ private:
+@@ -300,6 +309,7 @@ public:
+     base::Rect workAreaForOutput(const base::Rect &outputBounds) const;
+     base::Rect restingWorkAreaForOutput(const base::Rect &outputBounds) const;
+     base::Rect placementWorkAreaForOutput(const base::Rect &outputBounds) const;
++    base::Rect maximizedWorkAreaForOutput(const base::Rect &outputBounds) const;
+     base::Rect boundsForNewWindow(const Window *window, base::Rect bounds) const;
+     // `position` is in global coordinates.
+     void moveWindowTo(Window *window, const base::Point &position);
+@@ -437,6 +447,8 @@ private:
      // Their releases are consumed too, or a client would see a release without a press.
      std::set<uint32_t> m_consumedButtons;
      std::map<int32_t, Window *> m_frameTouches;
++    bool m_waydroidGameFullscreen = false;
 +    bool m_reserveTouchScreenEdges = false;
      std::function<void(int64_t pid)> m_terminateProcess;
      std::function<bool(Window *)> m_applicationQuit;
      std::function<std::string(const Window *)> m_applicationResolver;
+diff --git a/src/wm/window_state.cpp b/src/wm/window_state.cpp
+index 1e4903b..2821941 100644
+--- a/src/wm/window_state.cpp
++++ b/src/wm/window_state.cpp
+@@ -329,9 +329,14 @@ void WindowState::updateBoundsFromState(WindowStateType previous)
+                                                                              : SnapType::Secondary,
+                                    workArea));
+         break;
+-    case WindowStateType::Maximized:
+-        setBoundsDirect(workArea);
++    case WindowStateType::Maximized: {
++        base::Rect maximizedArea =
++                manager->maximizedWorkAreaForOutput(manager->outputBoundsFor(m_window));
++        if (maximizedArea.isEmpty())
++            maximizedArea = workArea;
++        setBoundsDirect(maximizedArea);
+         break;
++    }
+     case WindowStateType::Fullscreen:
+         setBoundsDirect(manager->outputBoundsFor(m_window));
+         break;
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 1327844..9b246f6 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -17,6 +17,7 @@ function(cutefish_add_test name)
+ endfunction()
+ 
+ cutefish_add_test(main_loop_test cutefish-toolkit-host)
++cutefish_add_test(lapis_volume_chord_test)
+ cutefish_add_test(core_test)
+ target_sources(core_test PRIVATE ${PROJECT_SOURCE_DIR}/src/core/compositor_options.cpp)
+ target_compile_definitions(core_test PRIVATE
 diff --git a/tests/decoration_test.cpp b/tests/decoration_test.cpp
 index 4375526..56a33b5 100644
 --- a/tests/decoration_test.cpp
@@ -7065,6 +7468,242 @@ index ddad505..c6d56df 100644
  TEST_F(DockLayoutTest, PointerAtTheEdgeRevealsAfterTheDelay)
  {
      layout.setBehavior(DockAutoHideBehavior::Always);
+diff --git a/tests/drm_output_test.cpp b/tests/drm_output_test.cpp
+index a7e888a..4af8f29 100644
+--- a/tests/drm_output_test.cpp
++++ b/tests/drm_output_test.cpp
+@@ -115,6 +115,8 @@ protected:
+     std::shared_ptr<ScanoutStorage> storage;
+     base::Subscription repaintNeeded;
+ 
++    virtual void addModes(Output::Config &) {}
++
+     void SetUp() override
+     {
+         PresentationProtocolTest::SetUp();
+@@ -158,6 +160,7 @@ protected:
+         primary.type = DRM_PLANE_TYPE_OVERLAY;
+         primary.properties.insert("zpos", 100, 1);
+         config.planes.push_back(primary);
++        addModes(config);
+         initialConfig = config;
+         device.maxCursor = {};
+         device.commitFilter = [&](const auto &commit) {
+@@ -392,6 +395,115 @@ protected:
+     }
+ };
+ 
++class AdaptiveRefreshTest : public DrmOutputTest
++{
++protected:
++    void addModes(Output::Config &config) override
++    {
++        config.connectorProperties.insert("vrr_capable", 25, 1);
++        config.crtcProperties.insert("VRR_ENABLED", 26, 0);
++    }
++};
++
++TEST_F(AdaptiveRefreshTest, NativeVrrOnlyForFullscreenWithPolicyEnabled)
++{
++    ASSERT_TRUE(drm->supportsVrr());
++    ASSERT_TRUE(drm->enable());
++    flip(0);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    EXPECT_FALSE(drm->setFullscreenForVrr(false));
++    drm->setVrrEnabled(true);
++    ASSERT_TRUE(waitEvents(2));
++    flip(1);
++    EXPECT_TRUE(drm->setFullscreenForVrr(true));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(3));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
++    flip(2);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    EXPECT_TRUE(drm->setFullscreenForVrr(false));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(4));
++    bool found = false;
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26, &found), 0u);
++    EXPECT_TRUE(found);
++    flip(3);
++}
++
++class LapisPanelTest : public AdaptiveRefreshTest
++{
++    void addModes(Output::Config &config) override
++    {
++        AdaptiveRefreshTest::addModes(config);
++        config.name = "DSI-1";
++        config.edid = "Yoga Tab Plus";
++        auto idle = config.mode;
++        idle.vtotal = 25;
++        config.modes = {config.mode, idle};
++    }
++};
++
++TEST_F(LapisPanelTest, IgnoreLegacyContinuousAvrAndKeepSelectedTiming)
++{
++    EXPECT_FALSE(drm->supportsVrr());
++    drm->setVrrEnabled(true);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    ASSERT_TRUE(drm->enable());
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
++    flip(0);
++    EXPECT_FALSE(test::runUntil([&] { return drm->mode().vtotal != 20; },
++                                std::chrono::milliseconds(2200)));
++}
++
++class LapisTrialTest : public AdaptiveRefreshTest
++{
++protected:
++    void addModes(Output::Config &config) override
++    {
++        AdaptiveRefreshTest::addModes(config);
++        config.name = "DSI-1";
++        config.edid.resize(128);
++        config.edid.replace(59, 13, "Yoga Tab Plus");
++        config.edid[75] = char(0xfd);
++        config.edid[77] = 120;
++        config.edid[78] = char(144);
++        config.mode.htotal = 50;
++        config.mode.clock = 144;
++    }
++};
++
++TEST_F(LapisTrialTest, NativeVrrForFullscreenOnly)
++{
++    ASSERT_TRUE(drm->supportsVrr());
++    drm->setVrrEnabled(true);
++    ASSERT_TRUE(drm->enable());
++    flip(0);
++    EXPECT_TRUE(drm->setFullscreenForVrr(true));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(2));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
++    flip(1);
++    EXPECT_TRUE(drm->setFullscreenForVrr(false));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(3));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
++    flip(2);
++}
++
++class LapisPenPageTest : public LapisTrialTest
++{
++    void addModes(Output::Config &config) override
++    {
++        LapisTrialTest::addModes(config);
++        config.mode.clock = 120;
++    }
++};
++
++TEST_F(LapisPenPageTest, KeepPenTimingFixed)
++{
++    EXPECT_FALSE(drm->supportsVrr());
++}
++
+ TEST_F(DrmOutputTest, ProbedCursorIsThePreviousMastersCursorPlane)
+ {
+     auto config = initialConfig;
+diff --git a/tests/lapis_volume_chord_test.cpp b/tests/lapis_volume_chord_test.cpp
+new file mode 100644
+index 0000000..011efa5
+--- /dev/null
++++ b/tests/lapis_volume_chord_test.cpp
+@@ -0,0 +1,93 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "shell/lapis_volume_chord.h"
++#include "base/event_loop.h"
++#include <gtest/gtest.h>
++#include <set>
++#include <thread>
++#include <vector>
++
++namespace {
++using namespace std::chrono_literals;
++
++class VolumeChordTest : public testing::Test
++{
++protected:
++    cutefish::base::EventLoop loop;
++    cutefish::shell::LapisVolumeChord chord{&loop};
++    std::set<int> held;
++    std::vector<int> events;
++    bool locked = false;
++    int toggles = 0;
++
++    VolumeChordTest()
++    {
++        chord.down = [this](int key) { return held.contains(key); };
++        chord.blocked = [this] { return locked; };
++        chord.send = [this](int key, bool down) { events.push_back(down ? key : -key); };
++        chord.toggle = [this] { ++toggles; };
++    }
++
++    void key(int code, bool down)
++    {
++        if (down)
++            held.insert(code);
++        else
++            held.erase(code);
++        EXPECT_TRUE(chord.key(code, down));
++    }
++
++    void wait(std::chrono::milliseconds duration)
++    {
++        std::this_thread::sleep_for(duration);
++        loop.dispatch();
++    }
++};
++
++TEST_F(VolumeChordTest, BothOrdersToggleOncePerContinuousHold)
++{
++    for (int first : {KEY_VOLUMEUP, KEY_VOLUMEDOWN}) {
++        const int second = first == KEY_VOLUMEUP ? KEY_VOLUMEDOWN : KEY_VOLUMEUP;
++        int before = toggles;
++        key(first, true);
++        key(second, true);
++        wait(2900ms);
++        EXPECT_EQ(before, toggles);
++        wait(130ms);
++        EXPECT_EQ(before + 1, toggles);
++        wait(50ms);
++        key(first, false);
++        key(second, false);
++        EXPECT_EQ(before + 1, toggles);
++        EXPECT_TRUE(events.empty());
++    }
++}
++
++TEST_F(VolumeChordTest, EarlyReleaseAndLockCancelTheHold)
++{
++    key(KEY_VOLUMEUP, true);
++    key(KEY_VOLUMEDOWN, true);
++    key(KEY_VOLUMEUP, false);
++    wait(3030ms);
++    EXPECT_EQ(0, toggles);
++    key(KEY_VOLUMEUP, true);
++    locked = true;
++    wait(3030ms);
++    EXPECT_EQ(0, toggles);
++    EXPECT_TRUE(events.empty());
++}
++
++TEST_F(VolumeChordTest, TapsAndRepeatsArePaired)
++{
++    EXPECT_FALSE(chord.key(KEY_A, true));
++    key(KEY_VOLUMEDOWN, true);
++    key(KEY_VOLUMEDOWN, false);
++    key(KEY_VOLUMEUP, true);
++    wait(180ms);
++    EXPECT_EQ((std::vector<int>{KEY_VOLUMEDOWN, -KEY_VOLUMEDOWN, KEY_VOLUMEUP}), events);
++    key(KEY_VOLUMEDOWN, true);
++    key(KEY_VOLUMEDOWN, false);
++    key(KEY_VOLUMEUP, false);
++    EXPECT_EQ((std::vector<int>{KEY_VOLUMEDOWN, -KEY_VOLUMEDOWN, KEY_VOLUMEUP, -KEY_VOLUMEUP}), events);
++    EXPECT_EQ(0, toggles);
++}
++} // namespace
 diff --git a/tests/shell/controlcenter_layout_test.cpp b/tests/shell/controlcenter_layout_test.cpp
 index 6f09ead..d9d5aec 100644
 --- a/tests/shell/controlcenter_layout_test.cpp
@@ -7303,174 +7942,102 @@ index 38021ff..3aa2151 100644
      int darkRequested = -1;
      int scans = 0;
      int brightnessValue = 63;
-diff --git a/tests/drm_output_test.cpp b/tests/drm_output_test.cpp
-index a7e888a..4af8f29 100644
---- a/tests/drm_output_test.cpp
-+++ b/tests/drm_output_test.cpp
-@@ -115,6 +115,8 @@ protected:
-     std::shared_ptr<ScanoutStorage> storage;
-     base::Subscription repaintNeeded;
-
-+    virtual void addModes(Output::Config &) {}
-+
-     void SetUp() override
-     {
-         PresentationProtocolTest::SetUp();
-@@ -158,6 +160,7 @@ protected:
-         primary.type = DRM_PLANE_TYPE_OVERLAY;
-         primary.properties.insert("zpos", 100, 1);
-         config.planes.push_back(primary);
-+        addModes(config);
-         initialConfig = config;
-         device.maxCursor = {};
-         device.commitFilter = [&](const auto &commit) {
-@@ -392,6 +395,115 @@ protected:
-     }
- };
-
-+class AdaptiveRefreshTest : public DrmOutputTest
+diff --git a/tests/shell_surface_test.cpp b/tests/shell_surface_test.cpp
+index b8ae66d..6f7d5e4 100644
+--- a/tests/shell_surface_test.cpp
++++ b/tests/shell_surface_test.cpp
+@@ -67,6 +67,48 @@ TEST_F(ShellSurfaceTest, TheInitialConfigureCarriesARequestedMaximizedState)
+     EXPECT_EQ(kOutput.size(), recorder->last().size);
+ }
+ 
++TEST_F(ShellSurfaceTest, WaydroidGameUsesFullOutputFromFirstConfigure)
 +{
-+protected:
-+    void addModes(Output::Config &config) override
-+    {
-+        config.connectorProperties.insert("vrr_capable", 25, 1);
-+        config.crtcProperties.insert("VRR_ENABLED", 26, 0);
-+    }
-+};
-+
-+TEST_F(AdaptiveRefreshTest, NativeVrrOnlyForFullscreenWithPolicyEnabled)
-+{
-+    ASSERT_TRUE(drm->supportsVrr());
-+    ASSERT_TRUE(drm->enable());
-+    flip(0);
-+    EXPECT_FALSE(drm->setFullscreenForVrr(true));
-+    EXPECT_FALSE(drm->setFullscreenForVrr(false));
-+    drm->setVrrEnabled(true);
-+    ASSERT_TRUE(waitEvents(2));
-+    flip(1);
-+    EXPECT_TRUE(drm->setFullscreenForVrr(true));
-+    drm->warmUp();
-+    ASSERT_TRUE(waitEvents(3));
-+    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
-+    flip(2);
-+    EXPECT_FALSE(drm->setFullscreenForVrr(true));
-+    EXPECT_TRUE(drm->setFullscreenForVrr(false));
-+    drm->warmUp();
-+    ASSERT_TRUE(waitEvents(4));
-+    bool found = false;
-+    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26, &found), 0u);
-+    EXPECT_TRUE(found);
-+    flip(3);
++    manager.setWorkArea(base::Rect(0, 32, kOutput.width(), kOutput.height() - 99));
++    manager.setWaydroidGameFullscreen(true);
++    Recorder *recorder = nullptr;
++    ShellSurface *shell = makeShell(&recorder);
++    shell->setToplevel();
++    shell->maximize();
++    shell->setApplicationId("waydroid.com.pubg.krmobile");
++    shell->rootSurface()->commit();
++    ASSERT_EQ(1u, recorder->configures.size());
++    EXPECT_EQ(WindowStateType::Fullscreen, recorder->last().stateType);
++    EXPECT_EQ(kOutput.size(), recorder->last().size);
++    ASSERT_TRUE(shell->acknowledgeConfigure(recorder->serials.back()));
++    attach(shell->rootSurface(), kOutput.size());
++    shell->rootSurface()->commit();
++    ASSERT_NE(nullptr, shell->window());
++    EXPECT_EQ(kOutput, shell->window()->bounds());
++    EXPECT_EQ(WindowStateType::Fullscreen, shell->window()->stateType());
++    shell->setFullscreen(false);
++    EXPECT_NE(WindowStateType::Fullscreen, shell->window()->stateType());
 +}
 +
-+class LapisPanelTest : public AdaptiveRefreshTest
++TEST_F(ShellSurfaceTest, GameFullscreenOnlyPromotesMaximizedWaydroidInGameMode)
 +{
-+    void addModes(Output::Config &config) override
-+    {
-+        AdaptiveRefreshTest::addModes(config);
-+        config.name = "DSI-1";
-+        config.edid = "Yoga Tab Plus";
-+        auto idle = config.mode;
-+        idle.vtotal = 25;
-+        config.modes = {config.mode, idle};
-+    }
-+};
-+
-+TEST_F(LapisPanelTest, IgnoreLegacyContinuousAvrAndKeepSelectedTiming)
-+{
-+    EXPECT_FALSE(drm->supportsVrr());
-+    drm->setVrrEnabled(true);
-+    EXPECT_FALSE(drm->setFullscreenForVrr(true));
-+    ASSERT_TRUE(drm->enable());
-+    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
-+    flip(0);
-+    EXPECT_FALSE(test::runUntil([&] { return drm->mode().vtotal != 20; },
-+                                std::chrono::milliseconds(2200)));
++    auto initial = [&](const char *id, bool maximize) {
++        Recorder *recorder = nullptr;
++        ShellSurface *shell = makeShell(&recorder);
++        shell->setToplevel();
++        shell->setApplicationId(id);
++        if (maximize)
++            shell->maximize();
++        shell->rootSurface()->commit();
++        return recorder->last().stateType;
++    };
++    EXPECT_EQ(WindowStateType::Maximized, initial("waydroid.game", true));
++    manager.setWaydroidGameFullscreen(true);
++    EXPECT_EQ(WindowStateType::Fullscreen, initial("Waydroid", true));
++    EXPECT_EQ(WindowStateType::Normal, initial("waydroid.game", false));
++    EXPECT_EQ(WindowStateType::Maximized, initial("waydroidish", true));
 +}
 +
-+class LapisTrialTest : public AdaptiveRefreshTest
-+{
-+protected:
-+    void addModes(Output::Config &config) override
-+    {
-+        AdaptiveRefreshTest::addModes(config);
-+        config.name = "DSI-1";
-+        config.edid.resize(128);
-+        config.edid.replace(59, 13, "Yoga Tab Plus");
-+        config.edid[75] = char(0xfd);
-+        config.edid[77] = 120;
-+        config.edid[78] = char(144);
-+        config.mode.htotal = 50;
-+        config.mode.clock = 144;
-+    }
-+};
-+
-+TEST_F(LapisTrialTest, NativeVrrForFullscreenOnly)
-+{
-+    ASSERT_TRUE(drm->supportsVrr());
-+    drm->setVrrEnabled(true);
-+    ASSERT_TRUE(drm->enable());
-+    flip(0);
-+    EXPECT_TRUE(drm->setFullscreenForVrr(true));
-+    drm->warmUp();
-+    ASSERT_TRUE(waitEvents(2));
-+    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
-+    flip(1);
-+    EXPECT_TRUE(drm->setFullscreenForVrr(false));
-+    drm->warmUp();
-+    ASSERT_TRUE(waitEvents(3));
-+    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
-+    flip(2);
-+}
-+
-+class LapisPenPageTest : public LapisTrialTest
-+{
-+    void addModes(Output::Config &config) override
-+    {
-+        LapisTrialTest::addModes(config);
-+        config.mode.clock = 120;
-+    }
-+};
-+
-+TEST_F(LapisPenPageTest, KeepPenTimingFixed)
-+{
-+    EXPECT_FALSE(drm->supportsVrr());
-+}
-+
- TEST_F(DrmOutputTest, ProbedCursorIsThePreviousMastersCursorPlane)
+ TEST_F(ShellSurfaceTest, TheInitialConfigureCarriesARequestedFullscreenState)
  {
-     auto config = initialConfig;
-diff --git a/src/display/display_runtime.cpp b/src/display/display_runtime.cpp
-index 983cfe5..231ec9a 100644
---- a/src/display/display_runtime.cpp
-+++ b/src/display/display_runtime.cpp
-@@ -26,7 +26,9 @@
- #include "scene/screen_transition_node.h"
- #include "wayland/protocols/wl_output.h"
- #include "wayland/server_util.h"
-+#include "wm/activation.h"
- #include "wm/window.h"
-+#include "wm/window_state.h"
- #include "wm/window_manager.h"
- #include <algorithm>
- #include <cassert>
-@@ -636,11 +638,17 @@ void DisplayRuntime::bindFrames()
-             return scene::proposeOverlays(*scene.root(), size, maxOverlays,
-                                           model->scale.value());
-         });
--        output->setBeginFrameCallback([this, model](double frameTime) {
-+        output->setBeginFrameCallback([this, model, output](double frameTime) {
-             compositor.frameStarted(frameTime);
-+            // As in KWin Automatic, evaluate the active window on this
-+            // output for each presentation. Shell repaints do not opt in.
-+            const auto *active = windowManager.activation()->activeWindow();
-+            const bool vrrChanged = output->setFullscreenForVrr(
-+                    active && active->state()->isFullscreen()
-+                    && active->bounds().intersects(logicalBounds(*model)));
-             // An output with nothing new that owes no client a frame draws and
-             // flips nothing.
--            return scene.hasDamage(renderContext(*model, 0))
-+            return vrrChanged || scene.hasDamage(renderContext(*model, 0))
-                     || compositor.awaitsFrame(base::Rect(model->position, model->logicalSize()))
-                     || (capturePending && capturePending(model->name));
-         });
+     Recorder *recorder = nullptr;
+@@ -911,3 +953,25 @@ TEST_F(ShellSurfaceTest, TheShellSurfaceMayBeDestroyedFromInsideAnActivationConf
+ 
+     EXPECT_EQ(1u, manager.windows().size());
+ }
++
++TEST_F(ShellSurfaceTest, InitialMaximizedConfigureExcludesYieldingDockZone)
++{
++    int topBar = 0;
++    int dock = 0;
++    manager.setExclusiveZone(&topBar, ScreenEdge::Top, 32);
++    manager.setExclusiveZone(&dock, ScreenEdge::Bottom, 67, {}, true);
++
++    Recorder *recorder = nullptr;
++    ShellSurface *shell = makeShell(&recorder);
++    shell->setToplevel();
++    shell->maximize();
++
++    // Empty initial commit asks for the initial configure before the window maps.
++    shell->rootSurface()->commit();
++
++    ASSERT_EQ(1u, recorder->configures.size());
++    EXPECT_EQ(WindowStateType::Maximized, recorder->configures.back().stateType);
++    const base::Size expected(kOutput.width(), kOutput.height() - 32);
++    EXPECT_EQ(expected, recorder->configures.back().size);
++    EXPECT_EQ(expected, recorder->configures.back().bounds);
++}
+diff --git a/tests/xdg_shell_protocol_test.cpp b/tests/xdg_shell_protocol_test.cpp
+index 3e8536a..f930372 100644
+--- a/tests/xdg_shell_protocol_test.cpp
++++ b/tests/xdg_shell_protocol_test.cpp
+@@ -2636,3 +2636,15 @@ TEST_F(XdgShellProtocolTest, AClientsOpacityCombinesWithTheWindowManagers)
+         cutefish_window_hints_v1_destroy(hints);
+     });
+ }
++
++TEST(WaydroidCgroupTest, MatchesOnlyWaydroidPayloadContainer)
++{
++    EXPECT_TRUE(wayland::isWaydroidCgroupContent("0::/lxc.payload.waydroid\n"));
++    EXPECT_TRUE(wayland::isWaydroidCgroupContent("0::/lxc.payload.waydroid/system\n"));
++    EXPECT_TRUE(wayland::isWaydroidCgroupContent(
++            "1:name=systemd:/user.slice\n0::/lxc.payload.waydroid\n"));
++    EXPECT_FALSE(wayland::isWaydroidCgroupContent("0::/lxc.payload.waydroid2\n"));
++    EXPECT_FALSE(wayland::isWaydroidCgroupContent("0::/user.slice/user-1000.slice\n"));
++    EXPECT_FALSE(wayland::isWaydroidCgroupContent("1::/lxc.payload.waydroid\n"));
++    EXPECT_FALSE(wayland::isWaydroidCgroupContent(""));
++}

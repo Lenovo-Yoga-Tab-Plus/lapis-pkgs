@@ -4,7 +4,7 @@
 
 Name:           cutefish-tweaks
 Version:        1.0
-Release:        1%{?dist}
+Release:        2%{?dist}
 Summary:        Native CutefishToolkit tweaker for CutefishOS and Lapis
 License:        GPL-3.0-or-later
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
