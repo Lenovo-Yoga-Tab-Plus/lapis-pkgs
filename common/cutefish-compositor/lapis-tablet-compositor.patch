@@ -344,138 +344,71 @@ index 37e06a1..1dd9872 100644
      int m_deviceId = -1;
      std::string m_devicePath;
 diff --git a/src/backend/drm/drm_output.cpp b/src/backend/drm/drm_output.cpp
-index 204870d..1f3cba6 100644
+index 204870d..ecf9ee7 100644
 --- a/src/backend/drm/drm_output.cpp
 +++ b/src/backend/drm/drm_output.cpp
-@@ -92,6 +92,11 @@ DrmOutput::DrmOutput(DrmDeviceApi *device, Config config, std::function<bool()>
-     m_flipTimeout.setSingleShot(true);
-     m_flipTimeout.setInterval(std::chrono::seconds(1));
-     m_flipTimeout.onTimeout = [this] { onFlipTimeout(); };
-+    m_vrrPeakMode = m_config.mode;
-+    updateDfpsVrrModes();
-+    m_vrrIdleTimer.setSingleShot(true);
-+    m_vrrIdleTimer.setInterval(std::chrono::milliseconds(2000));
-+    m_vrrIdleTimer.onTimeout = [this] { enterDfpsVrrIdle(); };
-     m_scheduler.setMaxPendingFrames(2);
- }
- 
-@@ -267,6 +272,100 @@ bool DrmOutput::supportsColorTransform() const
+@@ -267,6 +267,44 @@ bool DrmOutput::supportsColorTransform() const
      return m_scanout && m_scanout->supportsColorTransform();
  }
- 
+
 +bool DrmOutput::supportsVrr() const
 +{
-+    return hasDfpsVrr() || (m_scanout && m_scanout->supportsVrr());
++    // Legacy Yoga kernels advertise 48–144 even on the pen page. The
++    // guarded trial publishes a 120–144 range in its EDID limits descriptor.
++    const auto &edid = m_config.edid;
++    if (m_config.name.starts_with("DSI-") && edid.find("Yoga Tab Plus") != std::string::npos) {
++        if (edid.size() < 128 || uint8_t(edid[75]) != 0xfd || uint8_t(edid[77]) != 120
++            || uint8_t(edid[78]) != 144 || std::lround(refreshRate()) != 144)
++            return false;
++    }
++    return m_scanout && m_scanout->supportsVrr();
 +}
 +
-+void DrmOutput::updateDfpsVrrModes()
++bool DrmOutput::updateVrr()
 +{
-+    m_vrrIdleMode.reset();
-+    const double peakHz = cutefish::backend::refreshRate(m_vrrPeakMode);
-+    if (peakHz <= 65.0)
-+        return;
-+    double bestHz = peakHz;
-+    for (const drmModeModeInfo &candidate : m_config.modes) {
-+        if (candidate.hdisplay != m_vrrPeakMode.hdisplay
-+            || candidate.vdisplay != m_vrrPeakMode.vdisplay
-+            || candidate.clock != m_vrrPeakMode.clock
-+            || candidate.hsync_start != m_vrrPeakMode.hsync_start
-+            || candidate.hsync_end != m_vrrPeakMode.hsync_end
-+            || candidate.htotal != m_vrrPeakMode.htotal) {
-+            continue;
-+        }
-+        const double hz = cutefish::backend::refreshRate(candidate);
-+        if (hz >= 55.0 && hz < peakHz - 5.0 && hz < bestHz) {
-+            bestHz = hz;
-+            m_vrrIdleMode = candidate;
-+        }
-+    }
-+}
-+
-+bool DrmOutput::applySeamlessRefreshMode(const drmModeModeInfo &mode, bool idle)
-+{
-+    if (!m_enabled || m_blanked || m_retiring || m_configuring || !m_scanout
-+        || !m_sessionActive || !m_sessionActive() || !m_events.empty()
-+        || m_scanoutFrame.planes.empty()) {
++    const bool adaptive = m_vrrEnabled && m_fullscreenForVrr && !m_secureScanout
++            && supportsVrr();
++    if (!m_scanout || !m_scanout->setVrrEnabled(adaptive))
 +        return false;
-+    }
-+    uint32_t newBlob = 0;
-+    if (!m_device->createPropertyBlob(&mode, sizeof(mode), &newBlob))
-+        return false;
-+    const AtomicRequest request = m_scanout->buildRequest(
-+            m_scanoutFrame.planes, true, newBlob, false, m_secureScanout);
-+    if (!m_device->atomicCommit(request, DRM_MODE_ATOMIC_ALLOW_MODESET, nullptr)) {
-+        m_device->destroyPropertyBlob(newBlob);
-+        return false;
-+    }
-+    destroyModeBlob();
-+    m_modeBlobId = newBlob;
-+    m_config.mode = mode;
-+    m_vrrInIdle = idle;
-+    m_scheduler.setPeriod(framePeriod(pacingRate()));
-+    m_presentations.discontinuity();
-+    CF_INFO(cfDrm).printf("Adaptive refresh (%s): %dx%d@%.0f Hz%s", m_config.name.c_str(),
-+                          mode.hdisplay, mode.vdisplay, refreshRate(),
-+                          idle ? " (idle)" : " (active)");
++    m_scheduler.setMaxPendingFrames(adaptive ? 1 : 2);
 +    return true;
 +}
 +
-+void DrmOutput::enterDfpsVrrIdle()
++bool DrmOutput::setFullscreenForVrr(bool fullscreen)
 +{
-+    if (!m_vrrEnabled || !hasDfpsVrr() || m_vrrInIdle || !m_enabled || m_blanked)
-+        return;
-+    if (!m_events.empty() || !m_outstanding.empty()) {
-+        m_vrrIdleTimer.start();
-+        return;
-+    }
-+    applySeamlessRefreshMode(*m_vrrIdleMode, true);
++    m_fullscreenForVrr = fullscreen;
++    return updateVrr();
 +}
 +
 +void DrmOutput::setVrrEnabled(bool enabled)
 +{
-+    m_vrrEnabled = enabled;
-+    if (hasDfpsVrr()) {
-+        // Use stock same-page DFPS modes instead of Continuous AVR so TDDI
-+        // touch/pen scanning stays synchronized to discrete panel VSYNC.
-+        if (m_scanout)
-+            m_scanout->setVrrEnabled(false);
-+        if (enabled) {
-+            if (m_enabled && !m_blanked && m_sessionActive && m_sessionActive())
-+                m_vrrIdleTimer.start();
-+        } else {
-+            m_vrrIdleTimer.stop();
-+            if (m_vrrInIdle)
-+                applySeamlessRefreshMode(m_vrrPeakMode, false);
-+        }
++    if (m_vrrEnabled == enabled)
 +        return;
-+    }
-+    if (m_scanout && m_scanout->setVrrEnabled(enabled)) {
-+        if (m_enabled && m_sessionActive && m_sessionActive()) {
-+            m_forceFrame = true;
-+            scheduleFrame(Reason::Scene);
-+        }
-+    }
++    m_vrrEnabled = enabled;
++    if (m_enabled && m_sessionActive && m_sessionActive() && supportsVrr())
++        warmUp();
 +}
 +
  void DrmOutput::setColorTransform(const render::ColorTransform &transform)
  {
      const bool changed = transform != m_colorTransform;
-@@ -397,6 +496,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
+@@ -296,6 +334,7 @@ void DrmOutput::setSecureScanout(bool secure)
+     if (m_secureScanout == secure)
+         return;
+     m_secureScanout = secure;
++    updateVrr();
+     // What is on screen was composed under the old policy, so nothing is secure
+     // until a new frame is presented.
+     withdrawSecurePresentation();
+@@ -397,6 +436,7 @@ bool DrmOutput::init(render::EglRenderer *renderer, std::unique_ptr<render::EglR
      m_scanout = std::make_unique<ScanoutController>(m_device, std::move(scanoutConfig));
- 
+
      m_scanout->setColorTransform(m_colorTransform);
-+    m_scanout->setVrrEnabled(m_vrrEnabled && !hasDfpsVrr());
- 
++    updateVrr();
+
      m_cursor = DrmCursor::create(m_device, m_config.crtcId);
      m_scanout->setHardwareCursor(m_cursor != nullptr);
-@@ -657,9 +757,14 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
-         output->m_target = std::move(item->target);
-         output->m_modeBlobId = std::exchange(item->blob, 0);
-         output->m_config.mode = item->mode;
-+        output->m_vrrIdleTimer.stop();
-+        output->m_vrrInIdle = false;
-+        output->m_vrrPeakMode = item->mode;
-+        output->updateDfpsVrrModes();
+@@ -660,6 +700,7 @@ bool DrmOutput::configure(const std::vector<Configuration> &configuration, bool
          output->m_scanout->m_config.modeSize = output->size();
          output->m_scanout->m_activePlanes = {output->m_config.planeId};
          output->m_scanout->m_colorPending = false;
@@ -483,96 +416,36 @@ index 204870d..1f3cba6 100644
          output->m_scanoutFrame.planes = {item->buffer->primary};
          output->m_scanoutFrame.composited = std::move(item->buffer);
          output->m_scanoutFrame.secure =
-@@ -778,6 +883,8 @@ bool DrmOutput::retireForReprobe(bool connectorExists, bool keepRoute)
-     m_retiring = true;
-     m_wakeup.stop();
-     m_flipTimeout.stop();
-+    m_vrrIdleTimer.stop();
-+    m_vrrInIdle = false;
-     m_scheduler.suspend();
-     hideCursor();
-     if (!m_sessionActive || !m_sessionActive())
-@@ -822,6 +929,8 @@ void DrmOutput::disable()
- {
-     m_wakeup.stop();
-     m_flipTimeout.stop();
-+    m_vrrIdleTimer.stop();
-+    m_vrrInIdle = false;
-     m_scheduler.suspend();
-     for (const uint64_t frame : dropOutstandingFrames())
-         frameDiscarded(frame);
-@@ -898,6 +1007,17 @@ void DrmOutput::scheduleFrame(Reason reason)
- {
-     if (m_retiring || m_blanked)
-         return;
-+    if (m_vrrEnabled && hasDfpsVrr() && m_enabled) {
-+        const bool sustained = m_vrrBurstFrames >= 4;
-+        if (m_vrrInIdle) {
-+            if ((sustained || reason == Reason::Startup || reason == Reason::Resume) && m_events.empty()) {
-+                applySeamlessRefreshMode(m_vrrPeakMode, false);
-+                m_vrrIdleTimer.start();
-+            }
-+        } else if (sustained || reason == Reason::Startup || reason == Reason::Resume) {
-+            m_vrrIdleTimer.start();
-+        }
-+    }
-     if (reason == Reason::Startup || reason == Reason::Resume)
-         m_forceFrame = true;
-     m_scheduler.request(reason, m_fullRepaintQuery && m_fullRepaintQuery());
-@@ -1013,6 +1133,16 @@ bool DrmOutput::renderAttempt(uint64_t frame, bool modeset, bool allowPromotion,
-     m_renderer->framePeriod =
-             std::chrono::duration<double, std::milli>(m_scheduler.period()).count();
-     ++m_frameCount;
-+    {
-+        const auto now = std::chrono::steady_clock::now();
-+        if (m_vrrLastRenderTime.time_since_epoch().count() != 0
-+            && (now - m_vrrLastRenderTime) < std::chrono::milliseconds(100)) {
-+            ++m_vrrBurstFrames;
-+        } else {
-+            m_vrrBurstFrames = 1;
-+        }
-+        m_vrrLastRenderTime = now;
-+    }
-     if (std::find(m_outstanding.begin(), m_outstanding.end(), frame) == m_outstanding.end())
-         m_outstanding.push_back(frame);
-     if (!prepared && m_prepareCallback)
 diff --git a/src/backend/drm/drm_output.h b/src/backend/drm/drm_output.h
-index 6f84f3b..79fead9 100644
+index 6f84f3b..fba0841 100644
 --- a/src/backend/drm/drm_output.h
 +++ b/src/backend/drm/drm_output.h
-@@ -226,6 +226,10 @@ public:
+@@ -226,6 +226,11 @@ public:
      // gamma LUT gets it blended instead.
      void setColorTransform(const render::ColorTransform &transform);
- 
+
 +    bool supportsVrr() const;
 +    bool vrrEnabled() const { return m_vrrEnabled; }
 +    void setVrrEnabled(bool enabled);
++    bool setFullscreenForVrr(bool fullscreen);
 +
      bool setCursorImage(const render::CursorImage &image) override;
      void hideCursor() override;
      void moveCursor(const base::PointF &position) override;
-@@ -324,6 +328,10 @@ private:
+@@ -324,6 +329,7 @@ private:
      void destroyModeBlob();
      void releaseScanoutBuffers();
      void clearPromotions();
-+    bool hasDfpsVrr() const { return m_vrrIdleMode.has_value(); }
-+    void updateDfpsVrrModes();
-+    void enterDfpsVrrIdle();
-+    bool applySeamlessRefreshMode(const drmModeModeInfo &mode, bool idle);
++    bool updateVrr();
      // Hands the buffers of a retired frame back, with the fence that says when
      // the display actually stopped reading them.
      void retire(SubmittedFrame &frame, const render::SyncFence &fence);
-@@ -366,6 +374,13 @@ private:
+@@ -366,6 +372,8 @@ private:
      render::SyncFence m_lastReleaseFence;
      bool m_directScanoutEnabled = true;
      render::ColorTransform m_colorTransform;
 +    bool m_vrrEnabled = false;
-+    drmModeModeInfo m_vrrPeakMode = {};
-+    std::optional<drmModeModeInfo> m_vrrIdleMode;
-+    bool m_vrrInIdle = false;
-+    uint32_t m_vrrBurstFrames = 0;
-+    std::chrono::steady_clock::time_point m_vrrLastRenderTime {};
-+    base::Timer m_vrrIdleTimer {core::mainLoop()};
++    bool m_fullscreenForVrr = false;
      // Full repaints still owed after a blended tint ends, one per buffer the
      // GBM surface may still hold tinted.
      int m_untintedRepaints = 0;
@@ -2673,10 +2546,10 @@ index 0000000..0d25c71
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_keyboard.h b/src/shell/lapis_keyboard.h
 new file mode 100644
-index 0000000..fd89340
+index 0000000..764cd93
 --- /dev/null
 +++ b/src/shell/lapis_keyboard.h
-@@ -0,0 +1,1755 @@
+@@ -0,0 +1,1740 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis Tablet On-Screen Keyboard (v2) for CutefishOS:
 +// - Customizable tactile key-click sound & volume level (no vibration)
@@ -3796,46 +3669,49 @@ index 0000000..fd89340
 +        }
 +        const double dy = (h - keysTop - pad) / std::max<size_t>(1, rows.size());
 +        const double keysW = w - padW - padGap;
++        // Reserve equal flanks for three modifiers and Alt plus three arrows.
++        // Space spans the center even when the letter rows are split.
++        const double typingWidth = keysW - 2 * pad;
++        const double flank = typingWidth * 0.30;
++        const double arrowSlot = flank / 4;
 +        const double splitGap = split ? std::min(220.0, keysW * 0.18) : 0.0;
 +        double y = keysTop;
 +
 +        for (size_t rowIndex = 0; rowIndex < rows.size(); ++rowIndex) {
 +            auto &row = rows[rowIndex];
-+            double totalUnits = 0.0;
-+            for (const auto &key : row) {
-+                if (key.view->isVisible())
-+                    totalUnits += key.width;
++            if (rowIndex + 1 == rows.size()) {
++                double x = pad;
++                for (auto &key : row) {
++                    const double width = key.view == spaceBtn ? typingWidth - 2 * flank
++                            : key.isSplitRight ? arrowSlot : flank / 3;
++                    key.view->setGeometry({x + 3, y + 3, width - 6, dy - 6});
++                    x += width;
++                }
++                continue;
 +            }
-+            if (totalUnits <= 0)
++            double mainUnits = 0.0;
++            for (const auto &key : row) {
++                if (key.view->isVisible() && key.normalCode != KEY_UP)
++                    mainUnits += key.width;
++            }
++            if (mainUnits <= 0)
 +                continue;
 +            const double availW = (keysW - 2 * pad) - splitGap;
 +            double x = pad;
 +            bool gapInserted = false;
 +            const bool compactTop = rowIndex == 0 && !showNumbers;
-+            const bool arrowRow = rowIndex + 1 == rows.size() || rowIndex + 2 == rows.size();
-+            double arrowUnits = 0.0;
-+            double mainUnits = 0.0;
-+            for (const auto &key : row) {
-+                if (!key.view->isVisible())
-+                    continue;
-+                const bool arrow = key.normalCode == KEY_UP || key.normalCode == KEY_LEFT
-+                        || key.normalCode == KEY_DOWN || key.normalCode == KEY_RIGHT;
-+                if (arrowRow && arrow)
-+                    arrowUnits += key.width;
-+                else
-+                    mainUnits += key.width;
-+            }
-+            const double arrowBlock = arrowRow ? std::min(availW * 0.28, dy * 3.2) : 0.0;
++            const bool arrowRow = rowIndex + 2 == rows.size();
++            const double arrowBlock = arrowRow ? 3 * arrowSlot : 0.0;
 +            const double mainW = availW - arrowBlock;
-+            if (compactTop)
-+                x = pad;
 +            for (auto &key : row) {
 +                if (!key.view->isVisible())
 +                    continue;
-+                const bool arrow = key.normalCode == KEY_UP || key.normalCode == KEY_LEFT
-+                        || key.normalCode == KEY_DOWN || key.normalCode == KEY_RIGHT;
-+                if (arrowRow && arrow)
++                if (key.normalCode == KEY_UP) {
++                    // Align Up with Down, independent of the split gap.
++                    key.view->setGeometry({pad + typingWidth - 2 * arrowSlot + 3,
++                                           y + 3, arrowSlot - 6, dy - 6});
 +                    continue;
++                }
 +                if (split && !gapInserted && key.isSplitRight) {
 +                    x += splitGap;
 +                    gapInserted = true;
@@ -3849,24 +3725,6 @@ index 0000000..fd89340
 +                }
 +                key.view->setGeometry({x + 3, y + 3, dx - 6, dy - 6});
 +                x += dx;
-+            }
-+            if (arrowRow && arrowBlock > 0) {
-+                const double slot = arrowBlock / 3.0;
-+                const double blockX = pad + mainW;
-+                for (auto &key : row) {
-+                    if (!key.view->isVisible())
-+                        continue;
-+                    int slotIndex = -1;
-+                    if (key.normalCode == KEY_LEFT)
-+                        slotIndex = 0;
-+                    else if (key.normalCode == KEY_DOWN || key.normalCode == KEY_UP)
-+                        slotIndex = 1;
-+                    else if (key.normalCode == KEY_RIGHT)
-+                        slotIndex = 2;
-+                    if (slotIndex < 0)
-+                        continue;
-+                    key.view->setGeometry({blockX + slotIndex * slot + 3, y + 3, slot - 6, dy - 6});
-+                }
 +            }
 +            y += dy;
 +        }
@@ -4300,7 +4158,7 @@ index 0000000..fd89340
 +        }
 +        addKey("↑", "↑", KEY_UP, 1.5, true, "PgDn", KEY_PAGEDOWN, false, true);
 +
-+        // Row 5: ?123 + Ctrl + Super + Alt + Space + ← ↓ → (13.5 units)
++        // Row 5: ?123 + Ctrl + Super + Space + Alt + ← ↓ → (13.5 units)
 +        rows.emplace_back();
 +        symBtn = addKey("?123", "?123", 0, 1.4, false);
 +        symBtn->click = [this] {
@@ -4312,7 +4170,6 @@ index 0000000..fd89340
 +        };
 +        ctrlBtn = addKey("Ctrl", "Ctrl", KEY_LEFTCTRL, 1.2, false);
 +        superBtn = addKey("Super", "Super", KEY_LEFTMETA, 1.2, false);
-+        altBtn = addKey("Alt", "Alt", KEY_LEFTALT, 1.1, false);
 +        {
 +            spaceBtn = addKey("English", "English", KEY_SPACE, 5.0, false, "Space", KEY_SPACE, false, true);
 +            spaceBtn->onSwipe = [this](double dx) {
@@ -4321,6 +4178,7 @@ index 0000000..fd89340
 +                toggleLanguage();
 +            };
 +        }
++        altBtn = addKey("Alt", "Alt", KEY_LEFTALT, 1.1, true);
 +        addKey("←", "←", KEY_LEFT, 1.2, true, "←", KEY_LEFT, false, true);
 +        addKey("↓", "↓", KEY_DOWN, 1.2, true, "↓", KEY_DOWN, false, true);
 +        addKey("→", "→", KEY_RIGHT, 1.2, true, "→", KEY_RIGHT, false, true);
@@ -7445,3 +7303,174 @@ index 38021ff..3aa2151 100644
      int darkRequested = -1;
      int scans = 0;
      int brightnessValue = 63;
+diff --git a/tests/drm_output_test.cpp b/tests/drm_output_test.cpp
+index a7e888a..4af8f29 100644
+--- a/tests/drm_output_test.cpp
++++ b/tests/drm_output_test.cpp
+@@ -115,6 +115,8 @@ protected:
+     std::shared_ptr<ScanoutStorage> storage;
+     base::Subscription repaintNeeded;
+
++    virtual void addModes(Output::Config &) {}
++
+     void SetUp() override
+     {
+         PresentationProtocolTest::SetUp();
+@@ -158,6 +160,7 @@ protected:
+         primary.type = DRM_PLANE_TYPE_OVERLAY;
+         primary.properties.insert("zpos", 100, 1);
+         config.planes.push_back(primary);
++        addModes(config);
+         initialConfig = config;
+         device.maxCursor = {};
+         device.commitFilter = [&](const auto &commit) {
+@@ -392,6 +395,115 @@ protected:
+     }
+ };
+
++class AdaptiveRefreshTest : public DrmOutputTest
++{
++protected:
++    void addModes(Output::Config &config) override
++    {
++        config.connectorProperties.insert("vrr_capable", 25, 1);
++        config.crtcProperties.insert("VRR_ENABLED", 26, 0);
++    }
++};
++
++TEST_F(AdaptiveRefreshTest, NativeVrrOnlyForFullscreenWithPolicyEnabled)
++{
++    ASSERT_TRUE(drm->supportsVrr());
++    ASSERT_TRUE(drm->enable());
++    flip(0);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    EXPECT_FALSE(drm->setFullscreenForVrr(false));
++    drm->setVrrEnabled(true);
++    ASSERT_TRUE(waitEvents(2));
++    flip(1);
++    EXPECT_TRUE(drm->setFullscreenForVrr(true));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(3));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
++    flip(2);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    EXPECT_TRUE(drm->setFullscreenForVrr(false));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(4));
++    bool found = false;
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26, &found), 0u);
++    EXPECT_TRUE(found);
++    flip(3);
++}
++
++class LapisPanelTest : public AdaptiveRefreshTest
++{
++    void addModes(Output::Config &config) override
++    {
++        AdaptiveRefreshTest::addModes(config);
++        config.name = "DSI-1";
++        config.edid = "Yoga Tab Plus";
++        auto idle = config.mode;
++        idle.vtotal = 25;
++        config.modes = {config.mode, idle};
++    }
++};
++
++TEST_F(LapisPanelTest, IgnoreLegacyContinuousAvrAndKeepSelectedTiming)
++{
++    EXPECT_FALSE(drm->supportsVrr());
++    drm->setVrrEnabled(true);
++    EXPECT_FALSE(drm->setFullscreenForVrr(true));
++    ASSERT_TRUE(drm->enable());
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
++    flip(0);
++    EXPECT_FALSE(test::runUntil([&] { return drm->mode().vtotal != 20; },
++                                std::chrono::milliseconds(2200)));
++}
++
++class LapisTrialTest : public AdaptiveRefreshTest
++{
++protected:
++    void addModes(Output::Config &config) override
++    {
++        AdaptiveRefreshTest::addModes(config);
++        config.name = "DSI-1";
++        config.edid.resize(128);
++        config.edid.replace(59, 13, "Yoga Tab Plus");
++        config.edid[75] = char(0xfd);
++        config.edid[77] = 120;
++        config.edid[78] = char(144);
++        config.mode.htotal = 50;
++        config.mode.clock = 144;
++    }
++};
++
++TEST_F(LapisTrialTest, NativeVrrForFullscreenOnly)
++{
++    ASSERT_TRUE(drm->supportsVrr());
++    drm->setVrrEnabled(true);
++    ASSERT_TRUE(drm->enable());
++    flip(0);
++    EXPECT_TRUE(drm->setFullscreenForVrr(true));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(2));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 1u);
++    flip(1);
++    EXPECT_TRUE(drm->setFullscreenForVrr(false));
++    drm->warmUp();
++    ASSERT_TRUE(waitEvents(3));
++    EXPECT_EQ(propertyValue(device.commits.back().request, 7, 26), 0u);
++    flip(2);
++}
++
++class LapisPenPageTest : public LapisTrialTest
++{
++    void addModes(Output::Config &config) override
++    {
++        LapisTrialTest::addModes(config);
++        config.mode.clock = 120;
++    }
++};
++
++TEST_F(LapisPenPageTest, KeepPenTimingFixed)
++{
++    EXPECT_FALSE(drm->supportsVrr());
++}
++
+ TEST_F(DrmOutputTest, ProbedCursorIsThePreviousMastersCursorPlane)
+ {
+     auto config = initialConfig;
+diff --git a/src/display/display_runtime.cpp b/src/display/display_runtime.cpp
+index 983cfe5..231ec9a 100644
+--- a/src/display/display_runtime.cpp
++++ b/src/display/display_runtime.cpp
+@@ -26,7 +26,9 @@
+ #include "scene/screen_transition_node.h"
+ #include "wayland/protocols/wl_output.h"
+ #include "wayland/server_util.h"
++#include "wm/activation.h"
+ #include "wm/window.h"
++#include "wm/window_state.h"
+ #include "wm/window_manager.h"
+ #include <algorithm>
+ #include <cassert>
+@@ -636,11 +638,17 @@ void DisplayRuntime::bindFrames()
+             return scene::proposeOverlays(*scene.root(), size, maxOverlays,
+                                           model->scale.value());
+         });
+-        output->setBeginFrameCallback([this, model](double frameTime) {
++        output->setBeginFrameCallback([this, model, output](double frameTime) {
+             compositor.frameStarted(frameTime);
++            // As in KWin Automatic, evaluate the active window on this
++            // output for each presentation. Shell repaints do not opt in.
++            const auto *active = windowManager.activation()->activeWindow();
++            const bool vrrChanged = output->setFullscreenForVrr(
++                    active && active->state()->isFullscreen()
++                    && active->bounds().intersects(logicalBounds(*model)));
+             // An output with nothing new that owes no client a frame draws and
+             // flips nothing.
+-            return scene.hasDamage(renderContext(*model, 0))
++            return vrrChanged || scene.hasDamage(renderContext(*model, 0))
+                     || compositor.awaitsFrame(base::Rect(model->position, model->logicalSize()))
+                     || (capturePending && capturePending(model->name));
+         });
