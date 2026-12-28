@@ -6,7 +6,9 @@ Summary:        Patched libcamera with TB520FU sensor helpers, CDAF autofocus, a
 License:        LGPL-2.1-or-later AND GPL-2.0-or-later
 URL:            https://libcamera.org/
 ExclusiveArch:  aarch64
-Source0:        https://gitlab.freedesktop.org/camera/libcamera/-/archive/v%{version}/libcamera-v%{version}.tar.gz
+# Mirror of upstream v0.7.2 tarball on Fedora's lookaside cache;
+# gitlab.freedesktop.org serves an anti-bot HTML page to GitHub Actions runners.
+Source0:        https://src.fedoraproject.org/repo/pkgs/libcamera/libcamera-v%{version}.tar.bz2/sha512/b25a4df03ee193f60b5ab4675315f5857b3f779a3acc360dae2eff19af207400ca78b16295f8660fa1297019813a4b397416fa8ec8925748d5456459c04506ef/libcamera-v%{version}.tar.bz2
 
 Requires:       %{name}-ipa%{?_isa} = %{epoch}:%{version}-%{release}
 

@@ -7,7 +7,9 @@ license=('MIT')
 url=https://gitlab.freedesktop.org/pipewire/pipewire
 depends=("pipewire-pulse>=1.6.9" 'avahi' 'glib2' 'dbus')
 makedepends=('meson' 'ninja' 'patchelf' 'patch')
-source=("$url/-/archive/$pkgver/pipewire-$pkgver.tar.gz"
+# Mirror of upstream 1.6.12 tarball on Fedora's lookaside cache; gitlab.freedesktop.org
+# serves an anti-bot HTML page to GitHub Actions runners on archive URLs.
+source=("https://src.fedoraproject.org/repo/pkgs/pipewire/pipewire-${pkgver}.tar.gz/sha512/4dc757e8d7538f5d7845f85ba2267943c849f4acec4af049127f2f690b0a97b6c81802277782d548b9143511b4b24732e61bcdd867d0fc10fe7196b8eb999533/pipewire-${pkgver}.tar.gz"
         0001-pulse-drain-cached-samples.patch 0002-publish-ready-cards.patch install-module)
 sha256sums=(73dd5d5c7e67993d33de0930df5189bd5cb8883d8e3c81ab7866b1370f029eb3 897e95e598223c155702d5d0b065139031e29ab02941cc7939e76cce843f06bf c9f2af8c22a8cdf70dfac077b954cac18212c1d926a7bcdfbcc6ebe7daf86e13 309583f21ee5f6f08b41fb84c5a21f2858fc5f79eb426ed70d88453e9fbe5ca3)
 

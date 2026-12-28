@@ -12,7 +12,9 @@ Requires:       alsa-utils
 Requires:       wireplumber >= 0.5.18
 Requires:       lapis-pipewire
 BuildRequires:  patch
-Source0:        https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/0.5.19/wireplumber-0.5.19.tar.gz
+# Mirror of upstream WirePlumber 0.5.19 tarball on Fedora's lookaside cache;
+# gitlab.freedesktop.org serves an anti-bot HTML page to GitHub Actions runners.
+Source0:        https://src.fedoraproject.org/repo/pkgs/wireplumber/wireplumber-0.5.19.tar.bz2/sha512/09ec2ed03226bf4f740ed932e583580576d95a0983a907c0373be39e802799bd78cc0acd5284e240a1320f0ad77668494ff11a4f8ae16ef9d6f38adfc72d5b5f/wireplumber-0.5.19.tar.bz2
 
 %global debug_package %{nil}
 %global __os_install_post %{nil}

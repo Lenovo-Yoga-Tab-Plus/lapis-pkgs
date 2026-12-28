@@ -8,9 +8,11 @@ depends=('alsa-ucm-conf-sm8650' 'alsa-utils' 'wireplumber>=0.5.18' 'lapis-pipewi
 makedepends=('patch')
 install=lapis-sound-conf.install
 conflicts=('linux-lapis<7.4rc6-27' 'alsa-ucm-conf-sm8650<1.0-6')
+# Mirror of upstream WirePlumber 0.5.19 tarball on Fedora's lookaside cache;
+# gitlab.freedesktop.org serves an anti-bot HTML page to GitHub Actions runners.
 source=('lapis-audio.conf' 'Lenovo-TB520FU-tplg.bin' 'tb520fu-aw88461-speaker-cal.bin' 'alsa-device-ownership.patch'
-        'https://gitlab.freedesktop.org/pipewire/wireplumber/-/archive/0.5.19/wireplumber-0.5.19.tar.gz')
-sha256sums=(ac54169cbf8ae1bb6c46368b8c2d530f67ce35e957ec819ba7ecf3a253ba6e40 b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c 60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3 d137f461f34c206f7b8254b9fbf70b4c554b6538f91d7301ba1e3a1fb7d48f5f f9454eae3a5a6ca903c05ead2a7e47d7d3957fb0ffac3ebb11d92842603ae80f)
+        'https://src.fedoraproject.org/repo/pkgs/wireplumber/wireplumber-0.5.19.tar.bz2/sha512/09ec2ed03226bf4f740ed932e583580576d95a0983a907c0373be39e802799bd78cc0acd5284e240a1320f0ad77668494ff11a4f8ae16ef9d6f38adfc72d5b5f/wireplumber-0.5.19.tar.bz2')
+sha256sums=(ac54169cbf8ae1bb6c46368b8c2d530f67ce35e957ec819ba7ecf3a253ba6e40 b681bac1f68ec5dd6c47eadc75549ec62016bdd0b04738ba4e1e686aaaf0cf6c 60a9a99fed9e755cbba4c3ec4184a653d158b331cef5e09ba7e8ee7c245260b3 d137f461f34c206f7b8254b9fbf70b4c554b6538f91d7301ba1e3a1fb7d48f5f e743070200e3788b8a46b5cd35438170dea4458302cfa3bb04ab4a9495ad14a4)
 
 prepare() {
   patch -d wireplumber-0.5.19 -p1 < alsa-device-ownership.patch

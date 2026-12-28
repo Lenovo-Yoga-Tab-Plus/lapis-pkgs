@@ -25,11 +25,13 @@ makedepends=(
   'gstreamer'
   'gst-plugins-base-libs'
 )
+# Mirror of upstream v0.7.2 tarball on Fedora's lookaside cache;
+# gitlab.freedesktop.org serves an anti-bot HTML page to GitHub Actions runners.
 source=(
-  "https://gitlab.freedesktop.org/camera/libcamera/-/archive/v${pkgver}/libcamera-v${pkgver}.tar.gz"
+  "https://src.fedoraproject.org/repo/pkgs/libcamera/libcamera-v${pkgver}.tar.bz2/sha512/b25a4df03ee193f60b5ab4675315f5857b3f779a3acc360dae2eff19af207400ca78b16295f8660fa1297019813a4b397416fa8ec8925748d5456459c04506ef/libcamera-v${pkgver}.tar.bz2"
 )
 sha256sums=(
-  '64881a4bafbda02f34861153d8f0d42be9ff46f5598408f9b585b07a10c448c9'
+  '6f35dd479dd634a1ec50852fa9716c9da81a6c07af93bbf2990f7bbd829f0dfd'
 )
 
 prepare() {
