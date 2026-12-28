@@ -136,47 +136,7 @@ source_dir_for() {
     esac
 }
 
-compute_hash() {
-    local pkg_dir="$1"
-    local spec="$2"
-    python3 - "$pkg_dir" "$spec" <<'PY'
-import hashlib
-import pathlib
-import sys
-
-root = pathlib.Path(sys.argv[1])
-spec = pathlib.Path(sys.argv[2])
-ignore_dirs = {"src", "pkg", ".git"}
-ignore_suffixes = (
-    ".pkg.tar",
-    ".pkg.tar.gz",
-    ".pkg.tar.xz",
-    ".pkg.tar.zst",
-    ".src.tar",
-    ".src.tar.gz",
-    ".rpm",
-)
-
-digest = hashlib.sha256()
-digest.update(spec.read_bytes())
-digest.update(b"\0")
-
-for path in sorted(root.rglob("*")):
-    rel = path.relative_to(root)
-    if any(part in ignore_dirs for part in rel.parts):
-        continue
-    if path.is_dir():
-        continue
-    if any(path.name.endswith(suffix) for suffix in ignore_suffixes):
-        continue
-    digest.update(str(rel).encode())
-    digest.update(b"\0")
-    digest.update(path.read_bytes())
-    digest.update(b"\0")
-
-print(digest.hexdigest())
-PY
-}
+HASH_TOOL="$(dirname "${BASH_SOURCE[0]}")/package-hash.py"
 
 mapfile -t PKGS < <(grep -vE '^[[:space:]]*(#|$)' "$PACKAGES_FILE")
 
@@ -198,7 +158,7 @@ for pkg in "${PKGS[@]}"; do
         exit 1
     fi
 
-    pkg_hash="$(compute_hash "$src_dir" "$spec")"
+    pkg_hash="$(python3 "$HASH_TOOL" "$src_dir" "$spec")"
     if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "${LAPIS_FIRMWARE_ROOT}" ]; then
         firmware_hash="$(
             find "$LAPIS_FIRMWARE_ROOT" -type f -print0 |

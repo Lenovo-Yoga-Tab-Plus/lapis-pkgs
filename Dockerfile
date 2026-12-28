@@ -28,6 +28,7 @@ RUN set -eux; \
 
 RUN useradd -m builder
 
+COPY scripts/package-hash.py /usr/local/bin/package-hash.py
 COPY scripts/build-local-packages.sh /usr/local/bin/build-local-packages.sh
 RUN chmod +x /usr/local/bin/build-local-packages.sh
 

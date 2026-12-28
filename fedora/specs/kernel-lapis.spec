@@ -1,4 +1,4 @@
-%global lapis_rel 45
+%global lapis_rel 46
 %global karch arm64
 %global kver 7.4-rc6
 

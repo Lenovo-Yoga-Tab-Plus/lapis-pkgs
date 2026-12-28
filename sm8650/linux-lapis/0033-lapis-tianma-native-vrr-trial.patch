@@ -43,19 +43,34 @@ index 2496807df..bf10c7a06 100644
  
  static bool dpu_encoder_phys_vid_needs_single_flush(
 diff --git a/drivers/gpu/drm/panel/panel-novatek-nt36532.c b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
-index b9adb5195..8d5badaef 100644
+index b9adb5195..f585f4bf2 100644
 --- a/drivers/gpu/drm/panel/panel-novatek-nt36532.c
 +++ b/drivers/gpu/drm/panel/panel-novatek-nt36532.c
-@@ -58,6 +58,8 @@ struct nt36532 {
+@@ -58,6 +58,9 @@ struct nt36532 {
  	bool backlight_pending;
  	struct delayed_work pen_work;
  	bool pen_present;
 +	bool avr_fault;
 +	bool avr_fault_reported;
++	u8 avr_retries;
  	struct mipi_dsi_device *dsi[2];
  	const struct panel_info *panel_info;
  	struct drm_dsc_config dsc;
-@@ -611,7 +613,19 @@ static void lapis_edid_checksum(u8 *block)
+@@ -398,6 +401,13 @@ static int nt36532_prepare(struct drm_panel *panel)
+ 		char step[40];
+ 
+ 		ctx->prepared = true;
++		/* Unprepare can cancel the watchdog's pending modeset. Reconcile
++		 * the fault after the enabling commit releases the modeset locks.
++		 */
++		if (READ_ONCE(ctx->avr_fault)) {
++			ctx->avr_retries = 0;
++			mod_delayed_work(system_wq, &ctx->pen_work, 0);
++		}
+ 		ctx->programmed_index = nt36532_target_index(ctx);
+ 		snprintf(step, sizeof(step), "power mode 0x%02x ret=%d",
+ 			 power, read);
+@@ -611,7 +621,19 @@ static void lapis_edid_checksum(u8 *block)
  	block[EDID_LENGTH - 1] = -sum;
  }
  
@@ -76,7 +91,7 @@ index b9adb5195..8d5badaef 100644
  {
  	static const u8 header[8] = {
  		0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00
-@@ -672,12 +686,12 @@ static void lapis_build_edid(u8 *edid)
+@@ -672,12 +694,12 @@ static void lapis_build_edid(u8 *edid)
  	edid[57] = 0xfc;
  	memcpy(&edid[59], name, sizeof(name));
  	/*
@@ -91,7 +106,7 @@ index b9adb5195..8d5badaef 100644
  	edid[78] = 144;
  	edid[79] = 30;
  	edid[80] = 45;
-@@ -727,7 +741,7 @@ static void lapis_publish_hdr(struct nt36532 *ctx, struct drm_connector *connect
+@@ -727,7 +749,7 @@ static void lapis_publish_hdr(struct nt36532 *ctx, struct drm_connector *connect
  	if (ctx->dsc.bits_per_component < 10)
  		return;
  
@@ -100,7 +115,16 @@ index b9adb5195..8d5badaef 100644
  	drm_edid = drm_edid_alloc(raw, sizeof(raw));
  	if (!drm_edid)
  		return;
-@@ -1081,13 +1095,18 @@ static int nt36532_kick_modeset(struct nt36532 *ctx)
+@@ -1051,7 +1073,7 @@ static int nt36532_kick_modeset(struct nt36532 *ctx)
+ 	bool present;
+ 	int ret = 0;
+ 
+-	if (!ctx->connector || !ctx->prepared)
++	if (!ctx->connector || !READ_ONCE(ctx->prepared))
+ 		return 0;
+ 
+ 	dev = ctx->connector->dev;
+@@ -1081,13 +1103,18 @@ static int nt36532_kick_modeset(struct nt36532 *ctx)
  		goto out;
  	}
  
@@ -123,19 +147,31 @@ index b9adb5195..8d5badaef 100644
  		dev_info(&ctx->dsi[0]->dev, "pen %s, link timing %s\n",
  			 present ? "near" : "away",
  			 present ? "120 Hz" : "restored");
-@@ -1121,6 +1140,11 @@ static void nt36532_pen_work(struct work_struct *work)
+@@ -1121,8 +1148,21 @@ static void nt36532_pen_work(struct work_struct *work)
  	mutex_unlock(&ctx->lock);
  
  	ret = nt36532_kick_modeset(ctx);
+-	if (ret)
+-		dev_err(&ctx->dsi[0]->dev, "pen timing update failed: %d\n", ret);
 +	if (READ_ONCE(ctx->avr_fault) && !ctx->avr_fault_reported && ctx->connector) {
 +		ctx->avr_fault_reported = true;
 +		drm_connector_set_vrr_capable_property(ctx->connector, false);
 +		drm_kms_helper_connector_hotplug_event(ctx->connector);
 +	}
- 	if (ret)
- 		dev_err(&ctx->dsi[0]->dev, "pen timing update failed: %d\n", ret);
++	if (ret) {
++		dev_err(&ctx->dsi[0]->dev, "panel timing update failed: %d\n", ret);
++		mutex_lock(&ctx->lock);
++		if (ctx->prepared && READ_ONCE(ctx->avr_fault) && ctx->avr_retries < 3) {
++			ctx->avr_retries++;
++			queue_delayed_work(system_wq, &ctx->pen_work,
++					   msecs_to_jiffies(100 * ctx->avr_retries));
++		}
++		mutex_unlock(&ctx->lock);
++	}
  }
-@@ -1346,13 +1370,10 @@ void nt36532_connector_init(struct drm_panel *panel,
+ 
+ /*
+@@ -1346,13 +1386,10 @@ void nt36532_connector_init(struct drm_panel *panel,
  	if (!drm_mode_create_dp_colorspace_property(connector,
  						    BIT(DRM_MODE_COLORIMETRY_BT2020_RGB)))
  		drm_connector_attach_colorspace_property(connector);
@@ -153,7 +189,7 @@ index b9adb5195..8d5badaef 100644
  	ctx->hdr_props = true;
  	dev_info(dev->dev,
  		 "NT36532 HDR: 673 cd/m2 peak, 400 cd/m2 avg, DCI-P3, PQ + SDR gamma\n");
-@@ -1362,14 +1383,44 @@ EXPORT_SYMBOL_GPL(nt36532_connector_init);
+@@ -1362,14 +1399,44 @@ EXPORT_SYMBOL_GPL(nt36532_connector_init);
  unsigned int nt36532_vrr_min_fps(struct drm_panel *panel,
  				 const struct drm_display_mode *mode)
  {

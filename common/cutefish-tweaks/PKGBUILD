@@ -1,6 +1,6 @@
 pkgname=cutefish-tweaks
 pkgver=1.0
-pkgrel=2
+pkgrel=3
 pkgdesc='Native CutefishToolkit tweaker for CutefishOS and Lapis'
 arch=('aarch64')
 url='https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs'

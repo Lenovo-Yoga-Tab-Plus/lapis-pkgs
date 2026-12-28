@@ -28,6 +28,7 @@ jobs:
           bash tests/kernel-inputs.sh
           bash tests/kernel-source.sh
           bash tests/release-inputs.sh
+          bash tests/package-hash.sh
           bash tests/release-files.sh
           bash tests/touch-wake.sh
           bash tests/boot-update.sh
@@ -65,14 +66,13 @@ jobs:
               scripts/build-local-packages.sh \
               scripts/compose-repo.sh \
               scripts/fetch-upstream.py
-            find common sm8650 -type f \
-              ! -path '*/src/*' \
-              ! -path '*/pkg/*' \
-              -print0
+            printf '%s\0' scripts/package-hash.py
+            python3 scripts/package-hash.py common sm8650 > "$RUNNER_TEMP/package-digest"
             if [ -d firmware ]; then
               find firmware -type f -print0
             fi
           } | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/cache-inputs.txt"
+          cat "$RUNNER_TEMP/package-digest" >> "$RUNNER_TEMP/cache-inputs.txt"
           sha256sum "$RUNNER_TEMP/cache-inputs.txt" \
             | awk '{print "hash="$1}' >> "$GITHUB_OUTPUT"
 
@@ -164,14 +164,13 @@ jobs:
               config/repo.env \
               scripts/build-fedora-packages.sh \
               scripts/compose-fedora-repo.sh
-            find fedora common sm8650 -type f \
-              ! -path '*/src/*' \
-              ! -path '*/pkg/*' \
-              -print0
+            printf '%s\0' scripts/package-hash.py
+            python3 scripts/package-hash.py fedora common sm8650 > "$RUNNER_TEMP/package-digest"
             if [ -d firmware ]; then
               find firmware -type f -print0
             fi
           } | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/cache-inputs.txt"
+          cat "$RUNNER_TEMP/package-digest" >> "$RUNNER_TEMP/cache-inputs.txt"
           sha256sum "$RUNNER_TEMP/cache-inputs.txt" \
             | awk '{print "hash="$1}' >> "$GITHUB_OUTPUT"
 

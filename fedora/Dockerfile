@@ -34,6 +34,7 @@ RUN dnf -y install \
       mpv-devel \
     && dnf clean all
 
+COPY scripts/package-hash.py /usr/local/bin/package-hash.py
 COPY scripts/build-fedora-packages.sh /usr/local/bin/build-fedora-packages.sh
 COPY scripts/compose-fedora-repo.sh /usr/local/bin/compose-fedora-repo.sh
 RUN chmod +x /usr/local/bin/build-fedora-packages.sh /usr/local/bin/compose-fedora-repo.sh

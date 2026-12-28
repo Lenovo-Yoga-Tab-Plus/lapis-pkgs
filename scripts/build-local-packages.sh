@@ -93,47 +93,7 @@ mkdir -p "$REPO_DIR"
 mkdir -p "$CACHE_DIR"
 chown -R "$MAKEPKG_USER:$MAKEPKG_USER" "$REPO_DIR"
 
-compute_pkg_source_hash() {
-    local pkg_dir="$1"
-
-    python - "$pkg_dir" <<'PY'
-import hashlib
-import pathlib
-import sys
-
-root = pathlib.Path(sys.argv[1])
-ignore_dirs = {"src", "pkg", ".git"}
-ignore_suffixes = (
-    ".pkg.tar",
-    ".pkg.tar.gz",
-    ".pkg.tar.xz",
-    ".pkg.tar.zst",
-    ".src.tar",
-    ".src.tar.gz",
-    ".src.tar.xz",
-    ".src.tar.zst",
-)
-
-digest = hashlib.sha256()
-
-for path in sorted(root.rglob("*")):
-    rel = path.relative_to(root)
-
-    if any(part in ignore_dirs for part in rel.parts):
-        continue
-    if path.is_dir():
-        continue
-    if any(path.name.endswith(suffix) for suffix in ignore_suffixes):
-        continue
-
-    digest.update(str(rel).encode("utf-8"))
-    digest.update(b"\0")
-    digest.update(path.read_bytes())
-    digest.update(b"\0")
-
-print(digest.hexdigest())
-PY
-}
+HASH_TOOL="$(dirname "${BASH_SOURCE[0]}")/package-hash.py"
 
 collect_pkg_dependencies() {
     local pkg_dir="$1"
@@ -196,7 +156,7 @@ for pkg in "${PKGS[@]}"; do
     fi
     cache_file="$CACHE_DIR/$pkg"
 
-    pkg_source_hash="$(compute_pkg_source_hash "$pkg_dir")"
+    pkg_source_hash="$(python3 "$HASH_TOOL" "$pkg_dir")"
     # lenovo-lapis-firmware copies LAPIS_FIRMWARE_ROOT, which lives outside
     # the package directory. A new blob has to miss this cache.
     if [ "$pkg" = "lenovo-lapis-firmware" ] && [ -n "${LAPIS_FIRMWARE_ROOT:-}" ] && [ -d "$LAPIS_FIRMWARE_ROOT" ]; then
@@ -232,7 +192,12 @@ for pkg in "${PKGS[@]}"; do
 
     if [ ${#built_packages[@]} -eq 0 ]; then
         echo "### Building $pkg"
-        chown -R "$MAKEPKG_USER:$MAKEPKG_USER" "$pkg_dir"
+        # Keep downloads, src/ and pkg/ out of the mounted package tree.
+        work=$(mktemp -d)
+        trap 'rm -rf -- "$work"' EXIT
+        python3 "$HASH_TOOL" --stage "$pkg_dir" "$work"
+        mkdir -p "$work/build"
+        pkg_dir=$work
         mapfile -t pkg_dependencies < <(collect_pkg_dependencies "$pkg_dir")
         if [ ${#pkg_dependencies[@]} -gt 0 ]; then
             remote_dependencies=()
@@ -272,7 +237,7 @@ for pkg in "${PKGS[@]}"; do
         fi
         prefetch_pkg_sources "$pkg_dir"
         chown -R "$MAKEPKG_USER:$MAKEPKG_USER" "$pkg_dir"
-        su "$MAKEPKG_USER" -c "cd '$pkg_dir' && rm -f ./*.pkg.tar.* ./*.src.tar.* && makepkg --nodeps --noconfirm --nocheck"
+        su "$MAKEPKG_USER" -c "cd '$pkg_dir' && rm -f ./*.pkg.tar.* ./*.src.tar.* && BUILDDIR='$work/build' makepkg --nodeps --noconfirm --nocheck"
 
         shopt -s nullglob
         for package_path in "$pkg_dir"/*.pkg.tar.zst "$pkg_dir"/*.pkg.tar.xz; do
@@ -302,6 +267,8 @@ for pkg in "${PKGS[@]}"; do
             repo_packages+=("$REPO_DIR/$(basename "$package_path")")
         done
         built_packages=("${repo_packages[@]}")
+        rm -rf -- "$work"
+        trap - EXIT
 
         {
             printf '%s\n' "$pkg_source_hash"
