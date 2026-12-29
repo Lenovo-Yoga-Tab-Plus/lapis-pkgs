@@ -22,11 +22,19 @@ _lapis_tuned_ppd() {
     "$conf"
 }
 
+_lapis_waydroid_touch_anchor() {
+  local src=/usr/share/lapis/waydroid/lapis-waydroid-touch.rc
+  local dst=/var/lib/waydroid/overlay/vendor/etc/init/lapis-waydroid-touch.rc
+  [ -d /var/lib/waydroid/overlay ] && [ -f "$src" ] || return 0
+  install -Dm644 "$src" "$dst"
+}
+
 post_install() {
   glib-compile-schemas /usr/share/glib-2.0/schemas
   command -v dconf >/dev/null 2>&1 && dconf update || true
   _lapis_plymouth_scale
   _lapis_tuned_ppd
+  _lapis_waydroid_touch_anchor
   # Undo the old print-renderer binary rename if a previous package left it.
   if [ -x /usr/lib/gnome-control-center-print-renderer.real ] &&
      [ ! -e /usr/lib/gnome-control-center-print-renderer ]; then

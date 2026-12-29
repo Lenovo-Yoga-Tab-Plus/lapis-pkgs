@@ -4,6 +4,8 @@
 set -euo pipefail
 
 PROP_SRC="${LAPIS_WAYDROID_PROP:-/usr/share/lapis/waydroid/tb520fu.prop}"
+TOUCH_RC_SRC="${LAPIS_WAYDROID_TOUCH_RC:-/usr/share/lapis/waydroid/lapis-waydroid-touch.rc}"
+TOUCH_RC_DST=/var/lib/waydroid/overlay/vendor/etc/init/lapis-waydroid-touch.rc
 BASE_PROP=/var/lib/waydroid/waydroid_base.prop
 CFG=/var/lib/waydroid/waydroid.cfg
 
@@ -133,11 +135,23 @@ container_running() {
 	waydroid status 2>/dev/null | grep -qi 'Container:\s*RUNNING'
 }
 
+install_touch_anchor() {
+	[ -f "$TOUCH_RC_SRC" ] || return 0
+	install -Dm644 "$TOUCH_RC_SRC" "$TOUCH_RC_DST"
+	if command -v restorecon >/dev/null 2>&1; then
+		restorecon -R /var/lib/waydroid/overlay/vendor/etc/init >/dev/null 2>&1 || true
+	fi
+}
+
 apply_identity() {
 	need_root "$@"
 	need_waydroid
 	merge_cfg_properties
 	echo "Wrote TB520FU identity into $CFG"
+	install_touch_anchor
+	if [ -f "$TOUCH_RC_DST" ]; then
+		echo "Installed Waydroid touch anchor overlay at $TOUCH_RC_DST"
+	fi
 	# Rebuild waydroid_base.prop from the cfg (edits to base.prop alone are lost on upgrade).
 	waydroid session stop >/dev/null 2>&1 || true
 	waydroid upgrade --offline
@@ -167,6 +181,11 @@ show_status() {
 	fi
 	if [ -f "$CFG" ]; then
 		grep -E '^suspend_action *=' "$CFG" || echo "waydroid.cfg: suspend_action missing (run: sudo lapis-waydroid-identity apply)"
+	fi
+	if [ -f "$TOUCH_RC_DST" ]; then
+		echo "touch anchor: $TOUCH_RC_DST present"
+	else
+		echo "touch anchor: missing (run: sudo lapis-waydroid-identity apply)"
 	fi
 	if [ -f "$BASE_PROP" ]; then
 		echo "waydroid_base.prop:"

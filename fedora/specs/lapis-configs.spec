@@ -1,6 +1,6 @@
 Name:           lapis-configs
 Version:        1.1
-Release:        47%{?dist}
+Release:        48%{?dist}
 Summary:        Network, camera, logind, and session configuration for the Lenovo Yoga Tab Plus
 License:        MIT AND CC0-1.0
 URL:            https://github.com/Lenovo-Yoga-Tab-Plus/lapis-pkgs
@@ -75,6 +75,8 @@ install -Dm644 %{lapis_sourcedir}/lapis-powersave.tuned.conf \
     %{buildroot}/usr/lib/tuned/profiles/lapis-powersave/tuned.conf
 install -Dm644 %{lapis_sourcedir}/waydroid-tb520fu.prop \
     %{buildroot}/usr/share/lapis/waydroid/tb520fu.prop
+install -Dm644 %{lapis_sourcedir}/lapis-waydroid-touch.rc \
+    %{buildroot}/usr/share/lapis/waydroid/lapis-waydroid-touch.rc
 install -Dm755 %{lapis_sourcedir}/lapis-waydroid-identity \
     %{buildroot}/usr/bin/lapis-waydroid-identity
 install -Dm644 %{lapis_sourcedir}/plasma-keyboard.sh \
@@ -122,6 +124,12 @@ if [ -f "$ppd" ]; then
         -e 's/^power-saver=powersave$/power-saver=lapis-powersave/' \
         "$ppd"
 fi
+if [ -d /var/lib/waydroid/overlay ] && [ -f /usr/share/lapis/waydroid/lapis-waydroid-touch.rc ]; then
+    install -Dm644 /usr/share/lapis/waydroid/lapis-waydroid-touch.rc \
+        /var/lib/waydroid/overlay/vendor/etc/init/lapis-waydroid-touch.rc
+    command -v restorecon >/dev/null 2>&1 && \
+        restorecon -R /var/lib/waydroid/overlay/vendor/etc/init >/dev/null 2>&1 || :
+fi
 
 %files
 %config(noreplace) /etc/machine-info
@@ -154,6 +162,7 @@ fi
 /usr/share/wireplumber/wireplumber.conf.d/50-lapis-libcamera-only.conf
 /usr/lib/NetworkManager/conf.d/99-lapis-wifi-mac.conf
 /usr/share/lapis/waydroid/tb520fu.prop
+/usr/share/lapis/waydroid/lapis-waydroid-touch.rc
 /usr/bin/lapis-waydroid-identity
 /etc/xdg/plasma-workspace/env/90-lapis-keyboard.sh
 %config(noreplace) /etc/xdg/kwinrc

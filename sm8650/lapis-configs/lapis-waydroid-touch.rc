@@ -1,0 +1,22 @@
+# Keep a persistent Wayland direct-touch input node registered in InputReader.
+# Waydroid's hwcomposer removes and recreates /dev/input/wl_touch_events on
+# every display resize so EventHub picks up the new axis bounds. On compositors
+# without zwp_tablet_manager_v2, wl_touch_events is the sole SOURCE_TOUCHSCREEN
+# device, so its brief removal flips Configuration.touchscreen to NOTOUCH
+# (CONFIG_TOUCHSCREEN=0x8) and forces Android to relaunch foreground activities
+# that do not handle CONFIG_TOUCHSCREEN (such as UE4/Unity games that exit
+# cleanly via System.exit(0) when relaunched).
+# Upstream Waydroid already creates /dev/input/wl_tablet_events when tablet-v2
+# is advertised; pre-creating it here avoids the -touch flap while remaining
+# compatible with real stylus events on compositors that advertise tablet-v2.
+
+on early-init
+    setprop vendor.lapis.touch_anchor 0
+
+on property:waydroid.display_height=* && property:vendor.lapis.touch_anchor=0
+    exec - system system -- /vendor/bin/sh -c "[ -d /dev/input ] && [ ! -e /dev/input/wl_tablet_events ] && umask 007 && /vendor/bin/mkfifo -m 0660 /dev/input/wl_tablet_events || true"
+    setprop vendor.lapis.touch_anchor 1
+
+on property:sys.boot_completed=1 && property:vendor.lapis.touch_anchor=0
+    exec - system system -- /vendor/bin/sh -c "[ -d /dev/input ] && [ ! -e /dev/input/wl_tablet_events ] && umask 007 && /vendor/bin/mkfifo -m 0660 /dev/input/wl_tablet_events || true"
+    setprop vendor.lapis.touch_anchor 1

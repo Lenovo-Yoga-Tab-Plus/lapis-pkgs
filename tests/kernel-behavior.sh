@@ -184,3 +184,87 @@ C
 } > "$tmp/charge.c"
 cc -Wall -Wextra -Werror "$tmp/charge.c" -o "$tmp/charge"
 "$tmp/charge"
+
+# Exercise link-off retries with failed PHY power, calibration, mode and reset calls.
+{
+cat <<'C'
+#include <assert.h>
+#include <stdbool.h>
+enum phy_mode { PHY_MODE_UFS_HS_A, PHY_MODE_UFS_HS_B };
+enum { PA_HS_MODE_A, PA_HS_MODE_B, UFS_HS_G5 = 5 };
+struct phy {
+    int refs;
+};
+struct ufs_host_params {
+    int hs_rate;
+};
+struct ufs_qcom_host {
+    struct phy *generic_phy;
+    bool phy_powered;
+    struct ufs_host_params host_params;
+    struct {
+        int major;
+    } hw_ver;
+    int phy_gear;
+};
+#define ufs_hba ufs_qcom_host
+#define ufshcd_get_variant(h) (h)
+#define dev_err(...) ((void)0)
+static int fail, lanes, calibrated;
+#define ufs_qcom_disable_lane_clks(h) (lanes = 0)
+#define ufs_qcom_select_unipro_mode(h) assert(calibrated)
+static int phy_power_on(struct phy *p)
+{
+    assert(!p->refs);
+    if (fail == 1)
+        return -1;
+    p->refs++;
+    return 0;
+}
+static int phy_power_off(struct phy *p)
+{
+    assert(p->refs == 1);
+    if (fail == 2)
+        return -2;
+    p->refs--;
+    calibrated = 0;
+    return 0;
+}
+static int phy_calibrate(struct phy *p)
+{
+    assert(!lanes && p->refs == 1);
+    if (fail == 3)
+        return -3;
+    calibrated = 1;
+    return 0;
+}
+#define phy_set_mode_ext(p, m, g)                                              \
+    (assert(!(p)->refs), (void)(m), fail == 4 ? -4 : 0)
+#define ufs_qcom_host_reset(h) (assert(!lanes), fail == 5 ? -5 : 0)
+C
+sed -n '/^static int ufs_qcom_phy_power(/,/^}/p; /^static int ufs_qcom_power_up_sequence(/,/^}/p' \
+    "$root/drivers/ufs/host/ufs-qcom.c"
+cat <<'C'
+int main(void)
+{
+    struct phy p = {0};
+    struct ufs_qcom_host h = {.generic_phy = &p};
+    for (int i = 0; i < 10000; i++) {
+        lanes = 1;
+        fail = 0;
+        assert(!ufs_qcom_phy_power(&h, true));
+        fail = 1 + i % 5;
+        assert(ufs_qcom_power_up_sequence(&h) == -fail);
+        assert(!lanes && p.refs == h.phy_powered);
+        fail = 0;
+        assert(!ufs_qcom_power_up_sequence(&h));
+        assert(calibrated && p.refs == 1);
+        assert(!ufs_qcom_phy_power(&h, false));
+        assert(!ufs_qcom_phy_power(&h, false));
+        assert(!p.refs);
+    }
+}
+C
+} > "$tmp/ufs.c"
+cc -Wall -Wextra -Werror "$tmp/ufs.c" -o "$tmp/ufs"
+"$tmp/ufs"

@@ -1,4 +1,4 @@
-%global lapis_rel 46
+%global lapis_rel 47
 %global karch arm64
 %global kver 7.4-rc6
 
@@ -110,6 +110,7 @@ patch -Np1 -i %{lapis_sourcedir}/0030-lapis-dpu-vrr-seamless-switch.patch
 patch -Np1 -i %{lapis_sourcedir}/0031-lapis-touch-watchdog.patch
 patch -Np1 -i %{lapis_sourcedir}/0032-lapis-nt36532-disable-continuous-avr.patch
 patch -Np1 -i %{lapis_sourcedir}/0033-lapis-tianma-native-vrr-trial.patch
+patch -Np1 -i %{lapis_sourcedir}/0034-lapis-ufs-resume.patch
 cd %{_builddir}/linux-%{kver}
 make ARCH=%{karch} lapis_defconfig
 ./scripts/config --file .config -d LOCALVERSION_AUTO
