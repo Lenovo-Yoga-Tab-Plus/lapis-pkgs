@@ -794,7 +794,7 @@ index 2df0a59..9839a18 100644
          if (!m_options.noDrm)
              m_windowDebugService->setInputGate("/etc/cutefish/window-debug-input");
          m_windowDebugService->setOutputStats([this] {
-@@ -718,6 +777,17 @@ bool CompositorShell::init()
+@@ -718,6 +777,20 @@ bool CompositorShell::init()
  
      if (!initDisplay())
          return false;
@@ -805,6 +805,9 @@ index 2df0a59..9839a18 100644
 +            m_tabletState->setVrrCapable(m_backend->supportsVrr());
 +            m_backend->setVrrEnabled(m_tabletState->vrrEnabled());
 +        };
++        // Saved refresh rates are applied after the initial connector probe.
++        m_shellSubscriptions.push_back(m_displayManager.displaysChanged.connect(
++                [syncVrr](uint64_t, uint64_t) { syncVrr(); }));
 +        syncVrr();
 +        m_shellSubscriptions.push_back(m_tabletState->changed.connect(syncVrr));
 +        m_shellSubscriptions.push_back(m_backend->outputsInvalidated.connect(syncVrr));
@@ -812,7 +815,7 @@ index 2df0a59..9839a18 100644
      // After the ready byte, so the session does not wait for the toolkit's start.
      mainLoop()->post([this] { initShell(); });
      return true;
-@@ -793,8 +863,35 @@ void CompositorShell::initShell()
+@@ -793,8 +866,35 @@ void CompositorShell::initShell()
                                                preferencesFile("shell"));
      shell::Dock *dockService = dock.get();
      auto *dockWindow = m_shell->addComponent(std::make_unique<shell::DockWindow>(m_shell.get(), std::move(dock)));
@@ -848,7 +851,7 @@ index 2df0a59..9839a18 100644
      m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
      auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
              m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
-@@ -825,6 +922,7 @@ void CompositorShell::initShell()
+@@ -825,6 +925,7 @@ void CompositorShell::initShell()
      auto *bar = m_shell->addComponent(
              std::make_unique<shell::MenuBarWindow>(m_shell.get(), std::move(menuBar)));
      bar->setWallpaper(wallpaper);
@@ -856,7 +859,7 @@ index 2df0a59..9839a18 100644
      bar->setLevelPopup(osd);
      osd->setBarCovered([this](const base::Rect &output) {
          return m_dockLayout.workspaceStateFor(output) == wm::WorkspaceState::Fullscreen;
-@@ -841,9 +939,168 @@ void CompositorShell::initShell()
+@@ -841,9 +942,168 @@ void CompositorShell::initShell()
      m_shellSubscriptions.push_back(screenshot->recordingChanged.connect(
              [bar, screenshot] { bar->setRecording(screenshot->isRecording()); }));
      auto *controlCenter = m_shell->addComponent(
@@ -1026,7 +1029,7 @@ index 2df0a59..9839a18 100644
      m_shellSubscriptions.push_back(controlCenter->vpnFailed.connect(
              [bar](const std::string &name, const std::string &message) { bar->vpnNotifier().vpnFailed(name, message); }));
      if (shell::DeviceUsage *usage = bar->deviceUsage()) {
-@@ -867,6 +1124,8 @@ void CompositorShell::initShell()
+@@ -867,6 +1127,8 @@ void CompositorShell::initShell()
          notifications->registerServices();
          launchpadService->registerService();
          menuBarService->registerServices();
@@ -1035,7 +1038,7 @@ index 2df0a59..9839a18 100644
      }
  }
  
-@@ -893,6 +1152,28 @@ shell::ScreenCaptureServices CompositorShell::screenCaptureServices(shell::DockW
+@@ -893,6 +1155,28 @@ shell::ScreenCaptureServices CompositorShell::screenCaptureServices(shell::DockW
      services.desktop = [wallpaper](wm::Window *desktop, const std::string &output) {
          return wallpaper->desktopCaptureSource(desktop, output);
      };
@@ -1064,7 +1067,7 @@ index 2df0a59..9839a18 100644
      return services;
  }
  
-@@ -1438,10 +1719,14 @@ CompositorShell::~CompositorShell()
+@@ -1438,10 +1722,14 @@ CompositorShell::~CompositorShell()
      m_applicationsService.reset();
      m_quitAll.reset();
      m_powerButton.reset();
@@ -1079,7 +1082,7 @@ index 2df0a59..9839a18 100644
      m_computerControlPolicy.setController(nullptr);
      m_computerControlDrawn.reset();
      m_menuBarAgentControl.reset();
-@@ -1454,6 +1739,7 @@ CompositorShell::~CompositorShell()
+@@ -1454,6 +1742,7 @@ CompositorShell::~CompositorShell()
      m_secureScene.setPictureLoader({});
      m_wallpaper = nullptr;
      m_shell.reset();
