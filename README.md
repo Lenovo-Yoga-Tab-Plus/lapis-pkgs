@@ -16,6 +16,20 @@ Pacman repository for the Lenovo Yoga Tab Plus (TB520FU, codename lapis, SM8650P
 
 The kernel package builds Linux 7.4-rc6 from the v7.4-rc6 tag archive and the ordered patch series in `sm8650/linux-lapis/PKGBUILD`. `sn.img`, keys, partition backups, and packed boot images stay out of this tree. The Lenovo device firmware is in `sm8650/lenovo-lapis-firmware/firmware`.
 
+## Cutefish performance settings
+
+The performance profile allows the GPU to idle at 231 MHz and keeps the
+903 MHz peak. On supported Tianma panels, select 144 Hz and enable VRR in
+Cutefish to use adaptive refresh in fullscreen apps. See the
+[kernel notes](sm8650/linux-lapis/README.md#native-variable-refresh) for the boot override.
+
+To skip KDE Calendar reminders only in Cutefish, copy
+`/etc/xdg/autostart/org.kde.kalendarac.desktop` to
+`~/.config/autostart/org.kde.kalendarac.desktop` if you have no user override.
+Add `NotShowIn=Cutefish;` under `[Desktop Entry]` or append `Cutefish;` to
+the existing exclusion list. Remove that entry to restore reminders at
+the next sign-in. This preference is per user.
+
 ## Lapis Control Center
 
 Open **Lapis Control Center** from the launcher or run `lapis-control` in a graphical session.

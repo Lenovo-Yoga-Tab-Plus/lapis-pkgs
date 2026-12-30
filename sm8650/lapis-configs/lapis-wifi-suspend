@@ -4,6 +4,8 @@
 # When that abort does not finish, the tablet resets and boots again.
 # Take the driver out before the kernel enters s2idle.
 
+export LC_ALL=C
+
 log() {
     printf 'lapis-wifi-suspend: %s\n' "$*" >/dev/kmsg 2>/dev/null || true
 }
@@ -38,7 +40,63 @@ load() {
     fi
 }
 
+# NetworkManager may have disconnected before the pre-sleep hook. Check
+# the new radio after resume instead of depending on a saved association.
+idle_station() {
+    local iface=$1
+    [[ $(nmcli -w 3 radio wifi) == enabled ]] &&
+        [[ $(nmcli -w 3 -g GENERAL.STATE,GENERAL.AUTOCONNECT device show "$iface") == $'30 (disconnected)\nyes' ]] &&
+        [[ $(iw dev "$iface" link) == "Not connected." ]] &&
+        [[ $(iw dev "$iface" info | awk '$1 == "type" {print $2}') == managed ]]
+}
+
+recover() {
+    local iface frequencies
+    local -a ports=("$pci"/net/*)
+    # Never reload the driver for a hotspot, secondary interface or USB NIC.
+    [[ ${#ports[@]} == 1 && -d ${ports[0]} ]] || return 0
+    iface=${ports[0]##*/}
+    idle_station "$iface" || return 0
+    nmcli -w 3 -t -f TYPE,AUTOCONNECT connection show |
+        grep -qx '802-11-wireless:yes' || return 0
+
+    # A normal rescan is enough when only the initial scan was missed.
+    nmcli -w 5 device wifi rescan ifname "$iface" || log "rescan request failed"
+    sleep 10
+    frequencies=$(nmcli -w 3 -t -f FREQ device wifi list ifname "$iface" --rescan no) || return 0
+    # Require the observed partial scan signature. An empty list alone
+    # can mean we are simply out of range.
+    grep -qE '^24[0-9]{2}( |$)' <<< "$frequencies" || return 0
+    grep -qE '^5[0-9]{3}( |$)' <<< "$frequencies" && return 0
+    ports=("$pci"/net/*)
+    [[ ${#ports[@]} == 1 && ${ports[0]} == "$pci/net/$iface" ]] || return 0
+    idle_station "$iface" || return 0
+    log "only 2.4 GHz seen after wake, retrying WCN7850 once"
+    # Use the same module cycle as suspend, without taking other NICs down.
+    ip link set "$iface" down || return 0
+    if ! modprobe -r ath12k_wifi7 ath12k; then
+        log "recovery unload incomplete"
+        [[ ! -d "$pci/net/$iface" ]] || ip link set "$iface" up
+    fi
+    load
+}
+
+pci=/sys/bus/pci/drivers/ath12k_wifi7_pci/0000:01:00.0
 case "${1:-}" in
-    pre) unload ;;
-    post) load ;;
+    pre)
+        systemctl stop lapis-wifi-recover.service 2>/dev/null || true
+        unload
+        ;;
+    post)
+        load
+        if command -v nmcli >/dev/null; then
+            systemd-run --quiet --collect --no-block --unit=lapis-wifi-recover \
+                --property=RuntimeMaxSec=75s "$0" delayed-recover ||
+                log "could not schedule resume scan check"
+        fi
+        ;;
+    delayed-recover)
+        sleep 25
+        recover
+        ;;
 esac
