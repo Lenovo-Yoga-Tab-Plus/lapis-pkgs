@@ -2,7 +2,7 @@ pkgbase=linux-lapis
 pkgname=(linux-lapis linux-lapis-headers)
 # Arch pkgver cannot contain a hyphen. The built release is 7.4.0-rc6-lapis.
 pkgver=7.4rc6
-pkgrel=47
+pkgrel=48
 pkgdesc='Kernel for the Lenovo Yoga Tab Plus (TB520FU)'
 arch=('aarch64')
 _carch=arm64
@@ -51,8 +51,9 @@ source=(
   '0030-lapis-dpu-vrr-seamless-switch.patch'
   '0031-lapis-touch-watchdog.patch'
   '0032-lapis-nt36532-disable-continuous-avr.patch'
-  '0033-lapis-tianma-native-vrr-trial.patch'
+  '0033-lapis-tianma-native-vrr.patch'
   '0034-lapis-ufs-resume.patch'
+  '0035-ath12k-stats-completion.patch'
 )
 sha256sums=(
   '82992140f2ad30987797e29b35a68e84dcbd6a51d4e66815ebb26952429eb825'
@@ -88,8 +89,9 @@ sha256sums=(
   '7b454e936dce317852707f35577cf27ee9254235c7f98436e8c79b2c917d91f4'
   '03cd61c3efd3e73e131093fd9a51e6ced61bae29113979b349540cf0d322f2fc'
   'f4527bbb1467caf37d8095b7dd9ae67cc199a9a969d46394b509f3a3ea029ffb'
-  'eb213744862e48675e2d389b55327dbb3f0ed7abf011fa6b7ccfa90ef25c01a1'
+  '8ba452f72ff3855e9277f57a0ecec19648350110d06854f8087a3102568c11d6'
   '2087d35f9faa5fcddb50160a7ee527b34df00db3c0f1cf391138d2f70b24a815'
+  '76ecb1601a13aec0ab4b246ff63a8b45218fe6efc2f504a7bb4e1ddd6afc7647'
 )
 
 prepare() {
@@ -126,8 +128,9 @@ prepare() {
   patch -Np1 -i "$srcdir/0030-lapis-dpu-vrr-seamless-switch.patch"
   patch -Np1 -i "$srcdir/0031-lapis-touch-watchdog.patch"
   patch -Np1 -i "$srcdir/0032-lapis-nt36532-disable-continuous-avr.patch"
-  patch -Np1 -i "$srcdir/0033-lapis-tianma-native-vrr-trial.patch"
+  patch -Np1 -i "$srcdir/0033-lapis-tianma-native-vrr.patch"
   patch -Np1 -i "$srcdir/0034-lapis-ufs-resume.patch"
+  patch -Np1 -i "$srcdir/0035-ath12k-stats-completion.patch"
   make ARCH="$_carch" ${CROSS_COMPILE:+CROSS_COMPILE="$CROSS_COMPILE"} lapis_defconfig
   ./scripts/config --file .config -d LOCALVERSION_AUTO
   ./scripts/config --file .config --set-str LOCALVERSION "-lapis"

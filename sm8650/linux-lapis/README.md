@@ -10,6 +10,13 @@ The config is `arch/arm64/configs/lapis_defconfig`, with `LOCALVERSION` set to `
 makepkg -s
 ```
 
+## Native variable refresh
+
+Release 48 enables native VRR on Tianma panels at 144 Hz. Cutefish uses
+120–144 Hz for fullscreen applications. Pen input inhibits adaptive timing,
+and a touch watchdog fault disables it until reboot. To disable native
+VRR at boot, append `panel_novatek_nt36532.native_vrr=0` to the kernel command line.
+
 ## Experimental double-tap wake
 
 Arch release 11 and Fedora release 12 of the 7.4-rc6 packages include the

@@ -16,7 +16,6 @@ cat <<'C'
 #define dev_warn(...)
 #define mod_delayed_work(q, work, delay) (++scheduled)
 static int scheduled;
-static bool native_vrr;
 static const int nt36532_panel_funcs;
 struct drm_panel { const int *funcs; };
 struct drm_display_mode { int index, hz; };
@@ -35,6 +34,7 @@ struct nt36532 {
 #define drm_mode_vrefresh(m) ((m)->hz)
 #define nt36532_find_mode(ctx, m) ((m)->index)
 C
+sed -n "/^static bool native_vrr = true;/p" "$panel"
 sed -n '/^static bool lapis_avr_allowed(/,/^}/p; /^unsigned int nt36532_vrr_min_fps(/,/^}/p; /^void nt36532_touch_watchdog(/,/^}/p' "$panel"
 cat <<'C'
 struct work_struct { struct nt36532 *ctx; };
@@ -59,6 +59,8 @@ int main(void)
     struct nt36532 ctx = { .panel = {&nt36532_panel_funcs}, .panel_info = &lapis_tianma_panel_info };
     struct drm_panel *p = &ctx.panel;
     struct drm_display_mode mode = {0,144};
+    assert(native_vrr);
+    native_vrr = false;
     assert(!nt36532_vrr_min_fps(p, &mode));
     nt36532_touch_watchdog(p);
     assert(!ctx.avr_fault && !scheduled);
