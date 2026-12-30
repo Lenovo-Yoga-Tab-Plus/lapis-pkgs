@@ -1,6 +1,6 @@
 pkgname=cutefish-filemanager
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='CutefishOS file manager'
 arch=('aarch64')
 url='https://github.com/cutefishos/filemanager'
@@ -11,8 +11,9 @@ _commit=1cb9d9d44581e341a1d340f6c4d8c864bb06cd0f
 source=(
   "git+https://github.com/cutefishos/filemanager.git#commit=${_commit}"
   'lapis-filemanager.patch'
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/filemanager"
@@ -20,6 +21,7 @@ prepare() {
     if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
   patch --batch --forward -p1 -i "$srcdir/lapis-filemanager.patch"
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
 }
 
 build() {

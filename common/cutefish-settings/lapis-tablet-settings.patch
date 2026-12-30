@@ -1,3 +1,139 @@
+diff --git a/src/pages/accounts/accountspage.cpp b/src/pages/accounts/accountspage.cpp
+index b98872f..695ea36 100644
+--- a/src/pages/accounts/accountspage.cpp
++++ b/src/pages/accounts/accountspage.cpp
+@@ -111,7 +111,9 @@ private:
+         m_changePassword = std::make_unique<ChangePasswordDialog>(
+                 settingsWindow(), account->userName(), own ? std::make_unique<PasswordChanger>() : nullptr);
+         m_changePassword->onPasswordSubmitted = [account](const std::string& password) {
+-            account->setPassword(cryptPassword(password));
++            const std::string hashed = cryptPassword(password);
++            if (!hashed.empty())
++                account->setPassword(hashed);
+         };
+         m_changePassword->onClosed = [this] { disposeDialog(m_changePassword); };
+         m_changePassword->show();
+diff --git a/src/pages/accounts/password.cpp b/src/pages/accounts/password.cpp
+index 2a6fa05..6a84f17 100644
+--- a/src/pages/accounts/password.cpp
++++ b/src/pages/accounts/password.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <crypt.h>
+ #include <random>
++#include <string.h>
+ 
+ namespace settings {
+ 
+@@ -20,7 +21,9 @@ std::string cryptPassword(const std::string& password)
+ 
+     crypt_data data = {};
+     const char* hashed = crypt_r(password.c_str(), salt.c_str(), &data);
+-    return hashed ? std::string(hashed) : std::string();
++    std::string result = hashed ? std::string(hashed) : std::string();
++    explicit_bzero(&data, sizeof(data));
++    return result;
+ }
+ 
+ } // namespace settings
+diff --git a/src/pages/accounts/userdialogs.cpp b/src/pages/accounts/userdialogs.cpp
+index c138ad2..5ca3ea5 100644
+--- a/src/pages/accounts/userdialogs.cpp
++++ b/src/pages/accounts/userdialogs.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "pages/accounts/userdialogs.h"
+ 
++#include <string.h>
++
+ #include "base/i18n.h"
+ #include "cutefish/accounts/account_picture.h"
+ #include "cutefish/accounts/accounts_manager.h"
+@@ -122,9 +124,11 @@ void ChangePasswordDialog::update()
+ void ChangePasswordDialog::change()
+ {
+     if (!m_changer) {
+-        const std::string password = m_password->text();
++        std::string password = m_password->text();
+         if (onPasswordSubmitted)
+             onPasswordSubmitted(password);
++        if (!password.empty())
++            explicit_bzero(password.data(), password.size());
+         close();
+         return;
+     }
+@@ -193,22 +197,31 @@ void AddUserDialog::add()
+ {
+     m_error->setVisible(false);
+     m_error->setText({});
+-    const std::string password = m_password->text();
++    std::string hashed = cryptPassword(m_password->text());
++    if (hashed.empty()) {
++        m_error->setText(tr("The password could not be hashed"));
++        m_error->setVisible(true);
++        return;
++    }
+     setWaiting(true);
+     m_manager.createUser(m_name->text(), {},
+                          m_type->currentIndex() == 1 ? accounts::UserAccount::Administrator
+                                                      : accounts::UserAccount::Standard,
+-                         [this, password](const accounts::AccountsManager::AccountPtr& account,
+-                                          const std::string& error) {
++                         [this, hashed = std::move(hashed)](const accounts::AccountsManager::AccountPtr& account,
++                                                            const std::string& error) mutable {
+                              setWaiting(false);
+                              if (!account) {
++                                 if (!hashed.empty())
++                                     explicit_bzero(hashed.data(), hashed.size());
+                                  m_error->setText(error);
+                                  m_error->setVisible(!error.empty());
+                                  return;
+                              }
+                              account->setPasswordMode(accounts::UserAccount::RegularPassword);
+                              account->setIconFileName(accounts::randomPresetPicture());
+-                             account->setPassword(cryptPassword(password));
++                             account->setPassword(hashed);
++                             if (!hashed.empty())
++                                 explicit_bzero(hashed.data(), hashed.size());
+                              close();
+                          });
+ }
+diff --git a/src/pages/cursortheme/cursorthemes.cpp b/src/pages/cursortheme/cursorthemes.cpp
+index 2c4aa70..31ee12f 100644
+--- a/src/pages/cursortheme/cursorthemes.cpp
++++ b/src/pages/cursortheme/cursorthemes.cpp
+@@ -44,8 +44,9 @@ static bool hasFiles(const fs::path& directory)
+ 
+ static std::string themeFile(const fs::path& directory)
+ {
+-    return fs::exists(directory / "index.theme") ? (directory / "index.theme").string()
+-                                                 : (directory / "cursor.theme").string();
++    std::error_code error;
++    return fs::exists(directory / "index.theme", error) ? (directory / "index.theme").string()
++                                                        : (directory / "cursor.theme").string();
+ }
+ 
+ CursorTheme::List CursorTheme::installed()
+@@ -71,16 +72,16 @@ CursorTheme::List CursorTheme::installed()
+                     }
+                     continue;
+                 }
+-                if (!hasFiles(directory / "cursors") && fs::exists(directory / "index.theme")) {
++                if (!hasFiles(directory / "cursors") && fs::exists(directory / "index.theme", error)) {
+                     const Settings config(themeFile(directory));
+                     list.defaultTheme = config.stringValue("Icon Theme/Inherits");
+                     defaultFound = true;
+                     continue;
+                 }
+             }
+-            if (!fs::exists(directory / "cursors"))
++            if (!fs::exists(directory / "cursors", error))
+                 continue;
+-            if (!fs::exists(directory / "index.theme") && !fs::exists(directory / "cursor.theme"))
++            if (!fs::exists(directory / "index.theme", error) && !fs::exists(directory / "cursor.theme", error))
+                 continue;
+             if (std::any_of(list.themes.begin(), list.themes.end(),
+                             [&id](const CursorTheme& theme) { return theme.id == id; }))
 diff --git a/src/pages/display/displaypage.cpp b/src/pages/display/displaypage.cpp
 index 204f30c..2ffc8b4 100644
 --- a/src/pages/display/displaypage.cpp
@@ -64,18 +200,51 @@ index 204f30c..2ffc8b4 100644
      RowComboBox* m_scale;
      RowComboBox* m_rotation;
      Card* m_arrangement;
+diff --git a/src/pages/icontheme/iconthemes.cpp b/src/pages/icontheme/iconthemes.cpp
+index c3e6105..9a6be97 100644
+--- a/src/pages/icontheme/iconthemes.cpp
++++ b/src/pages/icontheme/iconthemes.cpp
+@@ -39,7 +39,8 @@ static std::string indexFile(const std::vector<std::string>& bases, const std::s
+ {
+     for (const std::string& base : bases) {
+         const std::string path = base + "/" + id + "/index.theme";
+-        if (fs::exists(path))
++        std::error_code error;
++        if (fs::exists(path, error))
+             return path;
+     }
+     return {};
+@@ -69,7 +70,8 @@ static std::string findIcon(const std::vector<std::string>& bases, const std::st
+         for (const std::string& base : bases) {
+             const std::string prefix = base + "/" + id + "/" + directory + "/" + name;
+             for (const char* suffix : {".svg", ".png"}) {
+-                if (fs::exists(prefix + suffix))
++                std::error_code error;
++                if (fs::exists(prefix + suffix, error))
+                     return prefix + suffix;
+             }
+         }
+@@ -99,7 +101,7 @@ std::vector<IconTheme> IconTheme::installed()
+         std::sort(ids.begin(), ids.end());
+         for (const std::string& id : ids) {
+             const std::string indexPath = base + "/" + id + "/index.theme";
+-            if (std::find(seen.begin(), seen.end(), id) != seen.end() || !fs::exists(indexPath))
++            if (std::find(seen.begin(), seen.end(), id) != seen.end() || !fs::exists(indexPath, error))
+                 continue;
+             seen.push_back(id);
+             const Settings index(indexPath);
 diff --git a/src/pages/software/softwarepage.cpp b/src/pages/software/softwarepage.cpp
 new file mode 100644
-index 0000000..8b16dce
+index 0000000..94c96ac
 --- /dev/null
 +++ b/src/pages/software/softwarepage.cpp
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,59 @@
 +// SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 +// SPDX-License-Identifier: BSD-3-Clause
 +
-+#include <unistd.h>
-+
 +#include "base/i18n.h"
++#include "base/paths.h"
++#include "base/process.h"
 +#include "widgets/card.h"
 +#include "widgets/listrow.h"
 +#include "widgets/sections.h"
@@ -91,15 +260,19 @@ index 0000000..8b16dce
 +
 +void launchStore()
 +{
-+    const pid_t pid = fork();
-+    if (pid == 0) {
-+        setsid();
-+        execlp("gnome-software", "gnome-software", nullptr);
-+        execlp("plasma-discover", "plasma-discover", nullptr);
-+        execlp("pamac-manager", "pamac-manager", nullptr);
-+        execlp("bauh", "bauh", nullptr);
-+        execlp("cutefish-terminal", "cutefish-terminal", nullptr);
-+        _exit(127);
++    static constexpr const char* kCandidates[] = {
++        "gnome-software",
++        "plasma-discover",
++        "pamac-manager",
++        "bauh",
++        "cutefish-terminal",
++    };
++    for (const char* app : kCandidates) {
++        const std::string executable = cutefish::base::paths::findExecutable(app);
++        if (!executable.empty()) {
++            cutefish::base::Process::startDetached(executable, {});
++            return;
++        }
 +    }
 +}
 +
@@ -126,7 +299,7 @@ index 0000000..8b16dce
 +
 +} // namespace settings
 diff --git a/src/pages/touchscreen/touchscreenpage.cpp b/src/pages/touchscreen/touchscreenpage.cpp
-index c62af4a..d3006b4 100644
+index c62af4a..7acc56e 100644
 --- a/src/pages/touchscreen/touchscreenpage.cpp
 +++ b/src/pages/touchscreen/touchscreenpage.cpp
 @@ -2,14 +2,21 @@
@@ -136,10 +309,10 @@ index c62af4a..d3006b4 100644
 +#include <cmath>
 +#include <cstdint>
  #include <string>
-+#include <unistd.h>
  #include <vector>
  
  #include "base/i18n.h"
++#include "base/process.h"
  #include "pages/input/availability.h"
  #include "pages/input/compositorservice.h"
 +#include "ui/slider.h"
@@ -151,18 +324,13 @@ index c62af4a..d3006b4 100644
  #include "window/page.h"
  #include "window/pagelist.h"
  
-@@ -21,44 +28,450 @@ namespace settings {
+@@ -21,44 +28,445 @@ namespace settings {
  
  namespace {
  
 +void launchDetached(const char* program)
 +{
-+    pid_t pid = fork();
-+    if (pid == 0) {
-+        setsid();
-+        execlp(program, program, nullptr);
-+        _exit(127);
-+    }
++    base::Process::startDetached(program, {});
 +}
 +
  class TouchscreenPage : public Page
@@ -421,7 +589,9 @@ index c62af4a..d3006b4 100644
  private:
 -    void update()
 +    void updateTablet()
-+    {
+     {
+-        const std::vector<std::string> devices = m_service.stringListValue("devices");
+-        m_card->setVisible(!devices.empty());
 +        const bool avail = m_tablet.isAvailable();
 +        m_tabletSection->setVisible(avail);
 +        m_oskSection->setVisible(avail);
@@ -523,9 +693,7 @@ index c62af4a..d3006b4 100644
 +    }
 +
 +    void updateTouchDevices()
-     {
--        const std::vector<std::string> devices = m_service.stringListValue("devices");
--        m_card->setVisible(!devices.empty());
++    {
 +        const std::vector<std::string> devices = m_touch.stringListValue("devices");
 +        m_devicesSection->setVisible(!devices.empty());
          if (devices != m_devices) {
@@ -623,7 +791,7 @@ index c62af4a..d3006b4 100644
  };
  
  } // namespace
-@@ -67,8 +480,9 @@ static const PageRegistration registration(
+@@ -67,8 +475,9 @@ static const PageRegistration registration(
          "touchscreen",
          [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TouchscreenPage>(window); },
          [](SettingsWindow&, AvailabilityCallback callback) {

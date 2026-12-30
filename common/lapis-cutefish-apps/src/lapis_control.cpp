@@ -158,11 +158,11 @@ SampleData sampleHardware()
     }
 
     std::ifstream mem("/proc/meminfo");
-    int64_t memTotal = 0, memAvail = 0;
+    long long memTotal = 0, memAvail = 0;
     std::string line;
     while (std::getline(mem, line)) {
-        if (line.starts_with("MemTotal:")) std::sscanf(line.c_str(), "MemTotal: %lld", (long long*)&memTotal);
-        else if (line.starts_with("MemAvailable:")) std::sscanf(line.c_str(), "MemAvailable: %lld", (long long*)&memAvail);
+        if (line.starts_with("MemTotal:")) std::sscanf(line.c_str(), "MemTotal: %lld", &memTotal);
+        else if (line.starts_with("MemAvailable:")) std::sscanf(line.c_str(), "MemAvailable: %lld", &memAvail);
     }
     if (memTotal > 0) {
         char b[64];
@@ -515,7 +515,7 @@ private:
                 const char* rt = std::getenv("XDG_RUNTIME_DIR");
                 if (rt) {
                     std::string p = std::string(rt) + "/lapis-game.lock";
-                    m_gameLockFd = open(p.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
+                    m_gameLockFd = open(p.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
                     if (m_gameLockFd >= 0 && flock(m_gameLockFd, LOCK_EX | LOCK_NB) != 0) {
                         close(m_gameLockFd);
                         m_gameLockFd = -1;

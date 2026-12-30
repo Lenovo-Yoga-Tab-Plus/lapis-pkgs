@@ -6,7 +6,7 @@
 
 Name:           cutefish-core
 Version:        1.0
-Release:        1.git.ebdbff8%{?dist}
+Release:        2.git.ebdbff8%{?dist}
 Summary:        CutefishOS core session and desktop services
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/cutefish-core
@@ -22,6 +22,7 @@ for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/0001-cutefish-wayland-session-clean-env.patch
+patch --batch --forward -p1 < %{lapis_sourcedir}/0002-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

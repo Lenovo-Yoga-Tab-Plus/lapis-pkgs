@@ -671,10 +671,20 @@ index f0252e5..47e4688 100644
  };
  
 diff --git a/src/core/compositor_shell.cpp b/src/core/compositor_shell.cpp
-index 2df0a59..bcf944a 100644
+index 2df0a59..9839a18 100644
 --- a/src/core/compositor_shell.cpp
 +++ b/src/core/compositor_shell.cpp
-@@ -75,7 +75,14 @@
+@@ -5,6 +5,9 @@
+ #include "core/compositor_shell.h"
+ 
+ #include <malloc.h>
++#include <climits>
++#include <cstdlib>
++#include <sys/stat.h>
+ #include <unistd.h>
+ 
+ #include <algorithm>
+@@ -75,7 +78,14 @@
  #include "shell/screenshot/screen_grabber.h"
  #include "shell/secrets/secret_prompts.h"
  #include "shell/shell.h"
@@ -689,7 +699,7 @@ index 2df0a59..bcf944a 100644
  #include "shell/menubar/device_usage.h"
  #include "shell/menubar/menu_bar.h"
  #include "shell/menubar/menu_bar_window.h"
-@@ -97,6 +104,7 @@
+@@ -97,6 +107,7 @@
  #include "wayland/protocols/wl_output.h"
  #include "wayland/protocols/wp_presentation.h"
  #include "wayland/protocols/xdg_activation.h"
@@ -697,7 +707,24 @@ index 2df0a59..bcf944a 100644
  #include "wayland/security_delegate.h"
  #include "wayland/server.h"
  #include "wayland/shell_control_channel.h"
-@@ -531,10 +539,16 @@ void CompositorShell::initAccelerators()
+@@ -247,6 +258,16 @@ void CompositorShell::ComputerControlPolicy::setController(
+     m_controller = controller;
+ }
+ 
++void CompositorShell::TabletSessionPolicy::onSessionStateChanged(session::SessionState state)
++{
++    const bool blocked = session::isSessionBlocked(state);
++    if (blocked == m_blocked)
++        return;
++    m_blocked = blocked;
++    if (m_callback)
++        m_callback(blocked);
++}
++
+ void CompositorShell::ComputerControlPolicy::onSessionStateChanged(session::SessionState state)
+ {
+     if (m_controller && session::isSessionBlocked(state))
+@@ -531,10 +552,16 @@ void CompositorShell::initAccelerators()
      }
  
      // AppRuntime checks the process is the user's before signalling.
@@ -714,12 +741,23 @@ index 2df0a59..bcf944a 100644
          callAppRuntime("forceQuitByPid", pid);
      });
  
-@@ -635,6 +649,33 @@ bool CompositorShell::init()
+@@ -585,6 +612,7 @@ bool CompositorShell::init()
+     m_sessionController.addObserver(&m_secureScanoutPolicy);
+     m_sessionController.addObserver(&m_idleInhibitionPolicy);
+     m_sessionController.addObserver(&m_computerControlPolicy);
++    m_sessionController.addObserver(&m_tabletSessionPolicy);
+     m_authCursor = m_authUi.cursorShapeChanged.connect([this](input::CursorShape shape) {
+         m_seat.setCompositorCursorShape(shape);
+     });
+@@ -635,6 +663,36 @@ bool CompositorShell::init()
      if (!m_options.noDrm && !m_options.login)
          m_deskPreferences = std::make_unique<wm::DeskPreferences>(m_windowManager.desks());
  
 +    if (!m_options.login) {
 +        m_tabletState = std::make_unique<shell::LapisTabletState>();
++        m_tabletState->isBlocked = [this] {
++            return m_sessionController.isBlocked();
++        };
 +        m_tabletState->onWakeDisplay = [this] {
 +            if (m_displayRuntime) {
 +                m_displayRuntime->setPower({}, display::NativeDisplayDelegate::PowerState::On);
@@ -748,7 +786,15 @@ index 2df0a59..bcf944a 100644
      m_powerButton = std::make_unique<session::PowerButton>(&m_sessionController,
                                                             m_inputManager.eventSink());
      m_inputManager.setEventSink(m_powerButton.get());
-@@ -718,6 +759,17 @@ bool CompositorShell::init()
+@@ -653,6 +711,7 @@ bool CompositorShell::init()
+ 
+         m_windowDebugService = std::make_unique<session::WindowDebugService>(&m_windowManager);
+         m_windowDebugService->setInput(&m_inputManager);
++        m_windowDebugService->setSessionGate(&m_sessionController);
+         if (!m_options.noDrm)
+             m_windowDebugService->setInputGate("/etc/cutefish/window-debug-input");
+         m_windowDebugService->setOutputStats([this] {
+@@ -718,6 +777,17 @@ bool CompositorShell::init()
  
      if (!initDisplay())
          return false;
@@ -766,7 +812,7 @@ index 2df0a59..bcf944a 100644
      // After the ready byte, so the session does not wait for the toolkit's start.
      mainLoop()->post([this] { initShell(); });
      return true;
-@@ -793,8 +845,23 @@ void CompositorShell::initShell()
+@@ -793,8 +863,35 @@ void CompositorShell::initShell()
                                                preferencesFile("shell"));
      shell::Dock *dockService = dock.get();
      auto *dockWindow = m_shell->addComponent(std::make_unique<shell::DockWindow>(m_shell.get(), std::move(dock)));
@@ -774,6 +820,7 @@ index 2df0a59..bcf944a 100644
 +    auto *keyboard = m_shell->addComponent(std::make_unique<shell::LapisKeyboard>(
 +            m_shell.get(), &m_inputManager, m_globals ? m_globals->inputMethod() : nullptr,
 +            m_tabletState.get()));
++    keyboard->isBlocked = [this] { return m_sessionController.isBlocked(); };
      auto *clipboard = m_shell->addComponent(std::make_unique<shell::ClipboardPicker>(
              m_shell.get(), std::make_unique<shell::ClipboardHistory>(environment.bus, *m_seat.selection())));
 +    keyboard->onOpenClipboard = [clipboard] { clipboard->toggle(); };
@@ -784,13 +831,24 @@ index 2df0a59..bcf944a 100644
 +                    keyboard->handleRawTouch(surface, id, local.x(), local.y(), phase);
 +                });
 +    }
-+    m_shell->addComponent(std::make_unique<shell::LapisTextActions>(
++    auto *textActions = m_shell->addComponent(std::make_unique<shell::LapisTextActions>(
 +            m_shell.get(), &m_inputManager, m_globals ? m_globals->inputMethod() : nullptr,
 +            m_tabletState.get()));
++    textActions->isBlocked = [this] { return m_sessionController.isBlocked(); };
++    m_tabletSessionPolicy.setCallback([this, keyboard, textActions](bool blocked) {
++        if (blocked) {
++            if (m_tabletGestures)
++                m_tabletGestures->onTouchCancel(std::chrono::steady_clock::now());
++            keyboard->onSessionBlocked();
++        }
++        textActions->refreshVisibility();
++        if (m_tabletState)
++            m_tabletState->notifyLockChanged();
++    });
      m_shell->addComponent(std::make_unique<shell::NotRespondingSheets>(m_shell.get()));
      auto *screenshot = m_shell->addComponent(std::make_unique<shell::ScreenCapture>(
              m_shell.get(), screenCaptureServices(dockWindow, wallpaper)));
-@@ -825,6 +892,7 @@ void CompositorShell::initShell()
+@@ -825,6 +922,7 @@ void CompositorShell::initShell()
      auto *bar = m_shell->addComponent(
              std::make_unique<shell::MenuBarWindow>(m_shell.get(), std::move(menuBar)));
      bar->setWallpaper(wallpaper);
@@ -798,7 +856,7 @@ index 2df0a59..bcf944a 100644
      bar->setLevelPopup(osd);
      osd->setBarCovered([this](const base::Rect &output) {
          return m_dockLayout.workspaceStateFor(output) == wm::WorkspaceState::Fullscreen;
-@@ -841,9 +909,168 @@ void CompositorShell::initShell()
+@@ -841,9 +939,168 @@ void CompositorShell::initShell()
      m_shellSubscriptions.push_back(screenshot->recordingChanged.connect(
              [bar, screenshot] { bar->setRecording(screenshot->isRecording()); }));
      auto *controlCenter = m_shell->addComponent(
@@ -968,7 +1026,7 @@ index 2df0a59..bcf944a 100644
      m_shellSubscriptions.push_back(controlCenter->vpnFailed.connect(
              [bar](const std::string &name, const std::string &message) { bar->vpnNotifier().vpnFailed(name, message); }));
      if (shell::DeviceUsage *usage = bar->deviceUsage()) {
-@@ -867,6 +1094,8 @@ void CompositorShell::initShell()
+@@ -867,6 +1124,8 @@ void CompositorShell::initShell()
          notifications->registerServices();
          launchpadService->registerService();
          menuBarService->registerServices();
@@ -977,7 +1035,36 @@ index 2df0a59..bcf944a 100644
      }
  }
  
-@@ -1438,6 +1667,8 @@ CompositorShell::~CompositorShell()
+@@ -893,6 +1152,28 @@ shell::ScreenCaptureServices CompositorShell::screenCaptureServices(shell::DockW
+     services.desktop = [wallpaper](wm::Window *desktop, const std::string &output) {
+         return wallpaper->desktopCaptureSource(desktop, output);
+     };
++    services.sessionBlocked = [this] { return m_sessionController.isBlocked(); };
++    if (!m_options.noDrm) {
++        std::vector<std::string> allowed;
++        for (const std::string &path :
++             withExecutables({"/usr/bin/cutefish-screenshot"}, captureExecutables(m_options))) {
++            char resolved[PATH_MAX];
++            if (realpath(path.c_str(), resolved))
++                allowed.emplace_back(resolved);
++        }
++        services.authorizeCapture = [allowed = std::move(allowed)](uint32_t pid) {
++            if (pid == 0)
++                return false;
++            const std::string proc = "/proc/" + std::to_string(pid);
++            struct stat info {};
++            if (stat(proc.c_str(), &info) != 0 || info.st_uid != getuid())
++                return false;
++            char resolved[PATH_MAX];
++            if (!realpath((proc + "/exe").c_str(), resolved))
++                return false;
++            return std::find(allowed.begin(), allowed.end(), std::string(resolved)) != allowed.end();
++        };
++    }
+     return services;
+ }
+ 
+@@ -1438,10 +1719,14 @@ CompositorShell::~CompositorShell()
      m_applicationsService.reset();
      m_quitAll.reset();
      m_powerButton.reset();
@@ -986,7 +1073,13 @@ index 2df0a59..bcf944a 100644
      m_acceleratorService.reset();
      m_acceleratorFilter.reset();
      m_acceleratorController.reset();
-@@ -1454,6 +1685,7 @@ CompositorShell::~CompositorShell()
+     // With input stopped, so what the agent holds is left to the seat's teardown.
++    m_tabletSessionPolicy.setCallback({});
++    m_sessionController.removeObserver(&m_tabletSessionPolicy);
+     m_computerControlPolicy.setController(nullptr);
+     m_computerControlDrawn.reset();
+     m_menuBarAgentControl.reset();
+@@ -1454,6 +1739,7 @@ CompositorShell::~CompositorShell()
      m_secureScene.setPictureLoader({});
      m_wallpaper = nullptr;
      m_shell.reset();
@@ -995,7 +1088,7 @@ index 2df0a59..bcf944a 100644
      m_inputManager.setGestureFilter(nullptr);
      m_gestureHandler.reset();
 diff --git a/src/core/compositor_shell.h b/src/core/compositor_shell.h
-index 4950da7..1dff00b 100644
+index 4950da7..e11ad6e 100644
 --- a/src/core/compositor_shell.h
 +++ b/src/core/compositor_shell.h
 @@ -96,6 +96,9 @@ class HotCornerSettings;
@@ -1008,7 +1101,34 @@ index 4950da7..1dff00b 100644
  class Wallpaper;
  class Shell;
  struct ScreenCaptureServices;
-@@ -281,6 +284,9 @@ private:
+@@ -207,6 +210,18 @@ private:
+         computer_control::Controller *m_controller = nullptr;
+     };
+ 
++    // A blocked session cancels tablet gestures and hides tablet overlays (OSK / text actions).
++    class TabletSessionPolicy : public session::SessionObserver
++    {
++    public:
++        void setCallback(std::function<void(bool blocked)> callback) { m_callback = std::move(callback); }
++        void onSessionStateChanged(session::SessionState state) override;
++
++    private:
++        std::function<void(bool blocked)> m_callback;
++        bool m_blocked = false;
++    };
++
+     const CompositorOptions m_options;
+ 
+     // Declared first so they outlive everything holding GL resources.
+@@ -261,6 +276,7 @@ private:
+     SecureScanoutPolicy m_secureScanoutPolicy;
+     IdleInhibitionPolicy m_idleInhibitionPolicy;
+     ComputerControlPolicy m_computerControlPolicy;
++    TabletSessionPolicy m_tabletSessionPolicy;
+     auth::AuthUi m_authUi;
+     base::Subscription m_authCursor;
+     session::ScreenSaverService m_screenSaver;
+@@ -281,6 +297,9 @@ private:
      std::unique_ptr<wm::WindowCycleController> m_windowCycle;
      std::unique_ptr<switcher::SwitcherView> m_switcherView;
      // None in the greeter.
@@ -1400,7 +1520,7 @@ index 983cfe5..231ec9a 100644
                      || (capturePending && capturePending(model->name));
          });
 diff --git a/src/input/input_manager.cpp b/src/input/input_manager.cpp
-index 1b43d13..f8c5379 100644
+index 1b43d13..5167943 100644
 --- a/src/input/input_manager.cpp
 +++ b/src/input/input_manager.cpp
 @@ -247,6 +247,14 @@ void InputManager::onPointerMotionLogical(Timestamp timestamp, const base::Point
@@ -1418,6 +1538,17 @@ index 1b43d13..f8c5379 100644
  void InputManager::onPointerMotionNormalized(Timestamp timestamp, const base::PointF &position)
  {
      userActivity();
+@@ -400,6 +408,10 @@ void InputManager::onTouchUp(Timestamp timestamp, int32_t id)
+             gate->secureInput()->onPointerButton(timestamp, location, BTN_LEFT, false);
+         return;
+     }
++    if (auto *gate = m_seat->sessionGate(); gate && gate->restrictsInput()) {
++        m_consumedTouches.erase(id);
++        return;
++    }
+     if (m_consumedTouches.erase(id)) {
+         if (m_eventSink)
+             m_eventSink->onTouchUp(timestamp, id);
 diff --git a/src/input/input_manager.h b/src/input/input_manager.h
 index 3f6f908..bdd3859 100644
 --- a/src/input/input_manager.h
@@ -1430,6 +1561,88 @@ index 3f6f908..bdd3859 100644
      void onPointerMotionNormalized(Timestamp timestamp, const base::PointF &position);
      // A point already in global logical coordinates, from a source other than
      // a device (computer control).
+diff --git a/src/input/input_method_settings.cpp b/src/input/input_method_settings.cpp
+index 98a5789..b31ab78 100644
+--- a/src/input/input_method_settings.cpp
++++ b/src/input/input_method_settings.cpp
+@@ -233,7 +233,10 @@ findInputMethodProviders(const std::vector<std::string> &applicationDirs)
+ 
+ static std::vector<std::string> standardApplicationDirs()
+ {
+-    std::vector<std::string> directories {base::paths::dataHome() + "/applications"};
++    // Load privileged input method providers only from system application
++    // directories so user-writable ~/.local/share/applications cannot obtain
++    // zwp_input_method_v2 or zwp_virtual_keyboard_v1 access.
++    std::vector<std::string> directories;
+     for (const std::string &directory : base::paths::dataDirectories())
+         directories.push_back(directory + "/applications");
+     return directories;
+diff --git a/src/ipc/display_config_service.cpp b/src/ipc/display_config_service.cpp
+index 2f7501c..e63e4e4 100644
+--- a/src/ipc/display_config_service.cpp
++++ b/src/ipc/display_config_service.cpp
+@@ -172,7 +172,10 @@ void DisplayConfigService::addMethods()
+ 
+     m_object->addMethod("ConfirmConfiguration", "s", "", [this](dbus::MethodCall& call) {
+         std::string token;
+-        call.read(token);
++        if (!call.read(token)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Expected a preview token");
++            return;
++        }
+         if (!authorizeWrite(call))
+             return;
+         m_controller->confirm(token, call.message().sender());
+@@ -180,7 +183,10 @@ void DisplayConfigService::addMethods()
+     }, dbus::ArgumentNames {{"previewToken"}, {}});
+     m_object->addMethod("RevertConfiguration", "s", "", [this](dbus::MethodCall& call) {
+         std::string token;
+-        call.read(token);
++        if (!call.read(token)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Expected a preview token");
++            return;
++        }
+         if (!authorizeWrite(call))
+             return;
+         m_controller->revert(token, call.message().sender());
+@@ -190,7 +196,11 @@ void DisplayConfigService::addMethods()
+     m_object->addMethod("SetDisplayPower", "asu", "s", [this](dbus::MethodCall& call) {
+         std::vector<std::string> displayIds;
+         uint32_t state = 0;
+-        call.read(displayIds, state);
++        if (!call.read(displayIds, state)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs",
++                            "Expected display IDs and a power state");
++            return;
++        }
+         if (!authorizeWrite(call))
+             return;
+         if (state > uint32_t(NativeDisplayDelegate::PowerState::Suspend)) {
+@@ -206,7 +216,10 @@ void DisplayConfigService::addMethods()
+ 
+     m_object->addMethod("SetDockedLidClosed", "b", "s", [this](dbus::MethodCall& call) {
+         bool closed = false;
+-        call.read(closed);
++        if (!call.read(closed)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Expected a boolean");
++            return;
++        }
+         if (!authorizeWrite(call))
+             return;
+         if (!m_manager->hardware()) {
+@@ -241,7 +254,11 @@ void DisplayConfigService::addMethods()
+     m_object->addMethod("SetNightLight", "du", "", [this](dbus::MethodCall& call) {
+         double strength = 0;
+         uint32_t durationMs = 0;
+-        call.read(strength, durationMs);
++        if (!call.read(strength, durationMs)) {
++            call.replyError("org.freedesktop.DBus.Error.InvalidArgs",
++                            "Expected strength and duration");
++            return;
++        }
+         // A tint, not a configuration: a session that is not on screen keeps it
+         // for when it is back.
+         if (!authorizeCaller(call))
 diff --git a/src/scene/window_animation.cpp b/src/scene/window_animation.cpp
 index 52c20f0..dd87a28 100644
 --- a/src/scene/window_animation.cpp
@@ -1457,6 +1670,129 @@ index 52c20f0..dd87a28 100644
          return {base::RectF(from.topLeft() + (to.topLeft() - from.topLeft()) * eased,
                         from.size() + (to.size() - from.size()) * eased),
                  opacity, t};
+diff --git a/src/session/window_debug_service.cpp b/src/session/window_debug_service.cpp
+index 53b04e2..ef23ea4 100644
+--- a/src/session/window_debug_service.cpp
++++ b/src/session/window_debug_service.cpp
+@@ -14,6 +14,7 @@
+ 
+ #include "base/json.h"
+ #include "input/input_manager.h"
++#include "input/session_gate.h"
+ #include "scene/surface_node.h"
+ #include "scene/window_animation.h"
+ #include "wm/window.h"
+@@ -181,8 +182,15 @@ bool WindowDebugService::registerService()
+     return true;
+ }
+ 
++bool WindowDebugService::sessionBlocked() const
++{
++    return m_sessionGate && m_sessionGate->restrictsInput();
++}
++
+ std::string WindowDebugService::ListWindows() const
+ {
++    if (sessionBlocked())
++        return "[]";
+     Value::Array windows;
+     for (const wm::Window *window : m_manager->windows())
+         windows.push_back(describe(window));
+@@ -191,6 +199,8 @@ std::string WindowDebugService::ListWindows() const
+ 
+ bool WindowDebugService::MoveWindow(uint64_t id, int x, int y)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -200,6 +210,8 @@ bool WindowDebugService::MoveWindow(uint64_t id, int x, int y)
+ 
+ bool WindowDebugService::SetWindowBounds(uint64_t id, int x, int y, int width, int height)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -209,6 +221,8 @@ bool WindowDebugService::SetWindowBounds(uint64_t id, int x, int y, int width, i
+ 
+ bool WindowDebugService::ActivateWindow(uint64_t id)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -218,6 +232,8 @@ bool WindowDebugService::ActivateWindow(uint64_t id)
+ 
+ bool WindowDebugService::MinimizeWindow(uint64_t id)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -227,6 +243,8 @@ bool WindowDebugService::MinimizeWindow(uint64_t id)
+ 
+ bool WindowDebugService::SnapWindow(uint64_t id, bool primary)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -239,6 +257,8 @@ bool WindowDebugService::SnapWindow(uint64_t id, bool primary)
+ 
+ bool WindowDebugService::RestoreWindow(uint64_t id)
+ {
++    if (sessionBlocked())
++        return false;
+     wm::Window *window = m_manager->windowById(id);
+     if (!window)
+         return false;
+@@ -258,7 +278,7 @@ std::vector<std::string> WindowDebugService::MemoryStats() const
+ 
+ bool WindowDebugService::acceptsInput() const
+ {
+-    if (!m_input)
++    if (!m_input || sessionBlocked())
+         return false;
+     if (m_inputGate.empty())
+         return true;
+diff --git a/src/session/window_debug_service.h b/src/session/window_debug_service.h
+index d633b07..ecad098 100644
+--- a/src/session/window_debug_service.h
++++ b/src/session/window_debug_service.h
+@@ -13,6 +13,7 @@
+ 
+ namespace cutefish::input {
+ class InputManager;
++class SessionGate;
+ }
+ 
+ namespace cutefish::wm {
+@@ -33,6 +34,7 @@ public:
+     bool registerService();
+ 
+     void setInput(input::InputManager *input) { m_input = input; }
++    void setSessionGate(const input::SessionGate *gate) { m_sessionGate = gate; }
+     // A real session takes that input only while the file at `path` exists, belongs to
+     // root and only root may write it. Unset, the input is always taken.
+     void setInputGate(std::string path) { m_inputGate = std::move(path); }
+@@ -66,8 +68,11 @@ public:
+     bool Key(uint32_t code, bool pressed);
+ 
+ private:
++    bool sessionBlocked() const;
++
+     wm::WindowManager *m_manager;
+     input::InputManager *m_input = nullptr;
++    const input::SessionGate *m_sessionGate = nullptr;
+     std::string m_inputGate;
+     std::function<std::vector<std::string>()> m_outputStats;
+     std::function<std::vector<std::string>()> m_memoryStats;
 diff --git a/src/shell/components.cmake b/src/shell/components.cmake
 index c7c1621..304084a 100644
 --- a/src/shell/components.cmake
@@ -2672,10 +3008,10 @@ index 0000000..0d25c71
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_keyboard.h b/src/shell/lapis_keyboard.h
 new file mode 100644
-index 0000000..764cd93
+index 0000000..a6b0f42
 --- /dev/null
 +++ b/src/shell/lapis_keyboard.h
-@@ -0,0 +1,1740 @@
+@@ -0,0 +1,1774 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis Tablet On-Screen Keyboard (v2) for CutefishOS:
 +// - Customizable tactile key-click sound & volume level (no vibration)
@@ -2737,7 +3073,11 @@ index 0000000..764cd93
 +        buildClick(m_actionClick, 820.0, 1750.0, 0.014);
 +    }
 +
-+    ~LapisKeySound() { closePipe(); }
++    ~LapisKeySound()
++    {
++        closePipe();
++        reapChildren(true);
++    }
 +
 +    // Starts the player ahead of the first key so that press does not pay for a fork.
 +    void prewarm() { ensurePipe(); }
@@ -2777,8 +3117,28 @@ index 0000000..764cd93
 +        }
 +    }
 +
++    void reapChildren(bool waitFinal)
++    {
++        auto it = m_retiredPids.begin();
++        while (it != m_retiredPids.end()) {
++            pid_t r = waitpid(*it, nullptr, WNOHANG);
++            if (r == *it || (r < 0 && errno == ECHILD)) {
++                it = m_retiredPids.erase(it);
++                continue;
++            }
++            if (waitFinal) {
++                kill(*it, SIGKILL);
++                while (waitpid(*it, nullptr, 0) < 0 && errno == EINTR) {}
++                it = m_retiredPids.erase(it);
++                continue;
++            }
++            ++it;
++        }
++    }
++
 +    void ensurePipe()
 +    {
++        reapChildren(false);
 +        if (m_fd >= 0) {
 +            if (m_pid > 0 && waitpid(m_pid, nullptr, WNOHANG) == m_pid) {
 +                m_pid = -1;
@@ -2792,14 +3152,17 @@ index 0000000..764cd93
 +            return;
 +        pid_t pid = fork();
 +        if (pid == 0) {
-+            dup2(fds[0], STDIN_FILENO);
-+            close(fds[0]);
++            if (fds[0] != STDIN_FILENO)
++                dup2(fds[0], STDIN_FILENO);
++            if (fds[0] != STDIN_FILENO)
++                close(fds[0]);
 +            close(fds[1]);
 +            int devnull = open("/dev/null", O_WRONLY);
 +            if (devnull >= 0) {
 +                dup2(devnull, STDOUT_FILENO);
 +                dup2(devnull, STDERR_FILENO);
-+                close(devnull);
++                if (devnull > STDERR_FILENO)
++                    close(devnull);
 +            }
 +            execlp("pw-cat", "pw-cat", "--playback", "--raw", "--rate=48000",
 +                   "--channels=1", "--format=s16", "--latency=15ms",
@@ -2826,13 +3189,16 @@ index 0000000..764cd93
 +        }
 +        if (m_pid > 0) {
 +            kill(m_pid, SIGTERM);
-+            waitpid(m_pid, nullptr, WNOHANG);
++            pid_t r = waitpid(m_pid, nullptr, WNOHANG);
++            if (r != m_pid && !(r < 0 && errno == ECHILD))
++                m_retiredPids.push_back(m_pid);
 +            m_pid = -1;
 +        }
 +    }
 +
 +    int m_fd = -1;
 +    pid_t m_pid = -1;
++    std::vector<pid_t> m_retiredPids;
 +    std::vector<double> m_normalClick;
 +    std::vector<double> m_actionClick;
 +    std::vector<int16_t> m_scratch;
@@ -3389,7 +3755,7 @@ index 0000000..764cd93
 +            }
 +        }
 +        if (devPath.empty())
-+            devPath = "/dev/input/event6";
++            return;
 +        const int fd = ::open(devPath.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
 +        if (fd < 0)
 +            return;
@@ -3860,6 +4226,8 @@ index 0000000..764cd93
 +
 +    void open(bool show, bool manual = false)
 +    {
++        if (show && isBlocked && isBlocked())
++            return;
 +        if (show && !manual && state) {
 +            if (!state->oskAutoShow())
 +                return;
@@ -3891,7 +4259,9 @@ index 0000000..764cd93
 +
 +public:
 +    std::function<void()> onOpenClipboard;
++    std::function<bool()> isBlocked;
 +
++    void onSessionBlocked() { open(false, /*manual=*/true); }
 +    void toggle() { open(!expanded, /*manual=*/true); }
 +    void setVisible(bool show) { open(show, /*manual=*/true); }
 +
@@ -4418,10 +4788,10 @@ index 0000000..764cd93
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_gestures.h b/src/shell/lapis_tablet_gestures.h
 new file mode 100644
-index 0000000..993ac32
+index 0000000..6e5372f
 --- /dev/null
 +++ b/src/shell/lapis_tablet_gestures.h
-@@ -0,0 +1,524 @@
+@@ -0,0 +1,549 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Native tablet touch gestures (screen-edge swipes + 3/4-finger continuous gestures) for Cutefish.
 +#pragma once
@@ -4533,6 +4903,10 @@ index 0000000..993ac32
 +        m_points[id] = {location, location, toMs(timestamp)};
 +        m_touchCountAtDown = int(m_points.size());
 +
++        if (m_points.size() == 2) {
++            m_twoFingerDownMs = toMs(timestamp);
++            m_twoFingerMoved = false;
++        }
 +        if (m_points.size() == 2 && m_state->doubleTapSleep()) {
 +            const double now = toMs(timestamp);
 +            if (m_lastTwoFingerTapMs > 0 && now - m_lastTwoFingerTapMs < 400.0) {
@@ -4592,6 +4966,11 @@ index 0000000..993ac32
 +
 +    bool onTouchMotion(input::Timestamp timestamp, int32_t id, const base::PointF &location) override
 +    {
++        if (isBlocked && isBlocked()) {
++            if (!m_points.empty() || m_mode != Mode::None)
++                finishGestures(timestamp);
++            return false;
++        }
 +        if (m_state && m_state->gameMode())
 +            return m_next && m_next->onTouchMotion(timestamp, id, location);
 +        if (onTouch)
@@ -4601,6 +4980,11 @@ index 0000000..993ac32
 +        if (it == m_points.end())
 +            return m_next && m_next->onTouchMotion(timestamp, id, location);
 +        it->second.current = location;
++        if (m_touchCountAtDown == 2
++            && std::hypot(location.x() - it->second.start.x(),
++                          location.y() - it->second.start.y()) > 18.0) {
++            m_twoFingerMoved = true;
++        }
 +
 +        if (!m_state || !m_state->edgeGestures())
 +            return m_next && m_next->onTouchMotion(timestamp, id, location);
@@ -4701,6 +5085,11 @@ index 0000000..993ac32
 +
 +    bool onTouchUp(input::Timestamp timestamp, int32_t id) override
 +    {
++        if (isBlocked && isBlocked()) {
++            if (!m_points.empty() || m_mode != Mode::None)
++                finishGestures(timestamp);
++            return false;
++        }
 +        if (m_state && m_state->gameMode())
 +            return m_next && m_next->onTouchUp(timestamp, id);
 +        auto it = m_points.find(id);
@@ -4786,9 +5175,13 @@ index 0000000..993ac32
 +        }
 +
 +        if (m_points.empty()) {
-+            if (m_mode == Mode::None && m_touchCountAtDown == 2)
-+                m_lastTwoFingerTapMs = toMs(timestamp);
++            const double now = toMs(timestamp);
++            if (m_mode == Mode::None && m_touchCountAtDown == 2 && !m_twoFingerMoved
++                && m_twoFingerDownMs > 0 && now - m_twoFingerDownMs < 300.0)
++                m_lastTwoFingerTapMs = now;
 +            m_touchCountAtDown = 0;
++            m_twoFingerDownMs = 0;
++            m_twoFingerMoved = false;
 +            resetState();
 +            if (onTouchEnded)
 +                onTouchEnded();
@@ -4835,7 +5228,7 @@ index 0000000..993ac32
 +
 +    void runAction(const std::string &action)
 +    {
-+        if (action == "none" || action.empty())
++        if (action == "none" || action.empty() || (isBlocked && isBlocked()))
 +            return;
 +        if (action == "overview" && m_overview)
 +            m_overview->toggle();
@@ -4942,26 +5335,31 @@ index 0000000..993ac32
 +    base::PointF m_multiPrevCenter;
 +    double m_multiStartTimeMs = 0;
 +    double m_lastTwoFingerTapMs = 0;
++    double m_twoFingerDownMs = 0;
++    bool m_twoFingerMoved = false;
 +    int m_touchCountAtDown = 0;
 +};
 +
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_tablet_state.h b/src/shell/lapis_tablet_state.h
 new file mode 100644
-index 0000000..1bcac75
+index 0000000..8e95792
 --- /dev/null
 +++ b/src/shell/lapis_tablet_state.h
-@@ -0,0 +1,860 @@
+@@ -0,0 +1,889 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Lapis (Lenovo Yoga Tab Plus TB520FU) native tablet state & org.cutefish.LapisTablet1 D-Bus service.
 +#pragma once
 +
 +#include <algorithm>
++#include <cerrno>
 +#include <cstdlib>
++#include <fcntl.h>
 +#include <filesystem>
 +#include <fstream>
 +#include <functional>
 +#include <memory>
++#include <spawn.h>
 +#include <sstream>
 +#include <string>
 +#include <sys/wait.h>
@@ -5120,6 +5518,7 @@ index 0000000..1bcac75
 +        obj.addProperty("ccHidden", [this] { return m_ccHidden; });
 +        obj.addProperty("ccOrder", [this] { return m_ccOrder; });
 +        obj.addProperty("ccColumns", [this] { return int32_t(m_ccColumns); });
++        obj.addProperty("locked", [this] { return isBlocked && isBlocked(); });
 +
 +        obj.addMethod("setAutoRotate", [this](bool v) { setAutoRotate(v); });
 +        obj.addMethod("setEdgeGestures", [this](bool v) { setEdgeGestures(v); });
@@ -5143,23 +5542,23 @@ index 0000000..1bcac75
 +                onWakeDisplay();
 +        });
 +        obj.addMethod("toggleKeyboard", [this] {
-+            if (onToggleKeyboard)
++            if ((!isBlocked || !isBlocked()) && onToggleKeyboard)
 +                onToggleKeyboard();
 +        });
 +        obj.addMethod("showKeyboard", [this](bool show) {
-+            if (onShowKeyboard)
++            if ((!show || !isBlocked || !isBlocked()) && onShowKeyboard)
 +                onShowKeyboard(show);
 +        });
 +        obj.addMethod("toggleOverview", [this] {
-+            if (onToggleOverview)
++            if ((!isBlocked || !isBlocked()) && onToggleOverview)
 +                onToggleOverview();
 +        });
 +        obj.addMethod("toggleLaunchpad", [this] {
-+            if (onToggleLaunchpad)
++            if ((!isBlocked || !isBlocked()) && onToggleLaunchpad)
 +                onToggleLaunchpad();
 +        });
 +        obj.addMethod("toggleControlCenter", [this] {
-+            if (onToggleControlCenter)
++            if ((!isBlocked || !isBlocked()) && onToggleControlCenter)
 +                onToggleControlCenter();
 +        });
 +        obj.addMethod("setGameMode", [this](bool v) { setGameMode(v); });
@@ -5504,6 +5903,7 @@ index 0000000..1bcac75
 +    }
 +
 +    base::Signal<> changed;
++    std::function<bool()> isBlocked;
 +    std::function<void()> onWakeDisplay;
 +    std::function<void()> onToggleKeyboard;
 +    std::function<void(bool)> onShowKeyboard;
@@ -5511,6 +5911,8 @@ index 0000000..1bcac75
 +    std::function<void()> onToggleLaunchpad;
 +    std::function<void()> onToggleControlCenter;
 +    std::function<void()> onSleepDisplay;
++
++    void notifyLockChanged() { emitChanged(); }
 +
 +private:
 +    void saveBool(const char *key, bool value)
@@ -5554,8 +5956,19 @@ index 0000000..1bcac75
 +        emitChanged();
 +    }
 +
++    static bool isValidGestureAction(const std::string &action)
++    {
++        return action.empty() || action == "none" || action == "overview" || action == "launchpad"
++                || action == "keyboard" || action == "control" || action == "notifications"
++                || action == "last-app" || action == "screenshot" || action == "sleep"
++                || action == "dock" || action == "desks" || action == "desks-next"
++                || action == "desks-prev";
++    }
++
 +    void setGesture(const std::string &slot, const std::string &action)
 +    {
++        if (!isValidGestureAction(action))
++            return;
 +        if (slot == "bottom")
 +            setString(m_gestureBottom, action, "Gestures/bottom");
 +        else if (slot == "bottomFar")
@@ -5714,6 +6127,8 @@ index 0000000..1bcac75
 +
 +    void runDetached(std::vector<std::string> argv, std::function<void()> onDone)
 +    {
++        if (argv.empty())
++            return;
 +        // Keep a small ring of jobs so concurrent hardware toggles (e.g. Dolby + Flashlight)
 +        // never cancel each other's completion callback.
 +        constexpr size_t kMaxJobs = 4;
@@ -5721,20 +6136,29 @@ index 0000000..1bcac75
 +        m_cmdTaskIndex = (m_cmdTaskIndex + 1) % kMaxJobs;
 +        slot = base::runInThread(
 +                [argv = std::move(argv)]() -> int {
-+                    pid_t pid = fork();
-+                    if (pid == 0) {
-+                        std::vector<char *> cargs;
-+                        cargs.reserve(argv.size() + 1);
-+                        for (auto &a : argv)
-+                            cargs.push_back(const_cast<char *>(a.c_str()));
-+                        cargs.push_back(nullptr);
-+                        execvp(cargs[0], cargs.data());
-+                        _exit(127);
-+                    }
-+                    if (pid < 0)
++                    std::vector<char *> cargs;
++                    cargs.reserve(argv.size() + 1);
++                    for (const auto &a : argv)
++                        cargs.push_back(const_cast<char *>(a.c_str()));
++                    cargs.push_back(nullptr);
++
++                    posix_spawn_file_actions_t actions;
++                    if (posix_spawn_file_actions_init(&actions) != 0)
++                        return -1;
++                    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
++                    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
++                    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
++
++                    pid_t pid = -1;
++                    const int rc = posix_spawnp(&pid, cargs[0], &actions, nullptr, cargs.data(), environ);
++                    posix_spawn_file_actions_destroy(&actions);
++                    if (rc != 0 || pid < 0)
 +                        return -1;
 +                    int status = 0;
-+                    waitpid(pid, &status, 0);
++                    while (waitpid(pid, &status, 0) < 0) {
++                        if (errno != EINTR)
++                            return -1;
++                    }
 +                    return status;
 +                },
 +                [onDone = std::move(onDone)](int) {
@@ -5814,10 +6238,10 @@ index 0000000..1bcac75
 +} // namespace cutefish::shell
 diff --git a/src/shell/lapis_text_actions.h b/src/shell/lapis_text_actions.h
 new file mode 100644
-index 0000000..2f197d1
+index 0000000..737bde2
 --- /dev/null
 +++ b/src/shell/lapis_text_actions.h
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,284 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Floating Select / Cut / Copy / Paste / Keyboard button for Cutefish tablet text fields.
 +#pragma once
@@ -5909,6 +6333,10 @@ index 0000000..2f197d1
 +    };
 +
 +public:
++    std::function<bool()> isBlocked;
++
++    void refreshVisibility() { sync(); }
++
 +    LapisTextActions(Shell *shell, input::InputManager *input, wayland::InputMethodManager *ime,
 +                     LapisTabletState *state)
 +        : m_shell(shell)
@@ -5969,6 +6397,8 @@ index 0000000..2f197d1
 +
 +    void sendCombo(int key)
 +    {
++        if (!m_input || (isBlocked && isBlocked()))
++            return;
 +        auto send = [this](int code, bool down) {
 +            m_input->onKey(std::chrono::steady_clock::now(), code, down);
 +        };
@@ -6037,7 +6467,7 @@ index 0000000..2f197d1
 +    {
 +        // GNOME Lapis Touch keeps this keyboard button on screen whenever text
 +        // actions are enabled, not only while a field has focus.
-+        const bool show = m_state && m_state->textActions();
++        const bool show = m_state && m_state->textActions() && !(isBlocked && isBlocked());
 +        const auto *out = m_shell->output({});
 +        if (!show || !out) {
 +            m_buttonWindow.hide();
@@ -6468,6 +6898,96 @@ index ced47dc..e4950d0 100644
      ui::Color m_surface;
      bool m_thumbnailFailed = false;
      bool m_thumbnailReady = false;
+diff --git a/src/shell/screenshot/screen_capture.cpp b/src/shell/screenshot/screen_capture.cpp
+index 4b7a58b..18fc257 100644
+--- a/src/shell/screenshot/screen_capture.cpp
++++ b/src/shell/screenshot/screen_capture.cpp
+@@ -200,13 +200,29 @@ bool ScreenCapture::registerService()
+     object->addMethod("stopRecording", [this] { stopRecording(); });
+     object->addMethod(
+             "captureOutput", "sb", "ay",
+-            [this](dbus::MethodCall &call) {
++            [this, bus](dbus::MethodCall &call) {
+                 std::string output;
+                 bool cursor = false;
+                 if (!call.read(output, cursor)) {
+                     call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Expected an output and a flag");
+                     return;
+                 }
++                if (m_services.sessionBlocked && m_services.sessionBlocked()) {
++                    call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Screen capture is blocked while locked");
++                    return;
++                }
++                if (m_services.authorizeCapture) {
++                    const std::string sender = call.message().sender();
++                    dbus::Message query = bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                                             "org.freedesktop.DBus", "GetConnectionUnixProcessID");
++                    query.append(sender);
++                    uint32_t pid = 0;
++                    if (!bus->call(query).read(pid) || !m_services.authorizeCapture(pid)) {
++                        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                                        "Not authorized to capture the screen");
++                        return;
++                    }
++                }
+                 captureOutput(output, cursor,
+                               [call](std::optional<std::string> png, const std::string &error) mutable {
+                                   if (!png) {
+@@ -288,6 +304,8 @@ CaptureOverlay *ScreenCapture::overlay(const std::string &output) const
+ 
+ void ScreenCapture::takeScreenshot(bool toClipboard)
+ {
++    if (m_services.sessionBlocked && m_services.sessionBlocked())
++        return;
+     Target target;
+     for (const Shell::Output &output : m_shell->outputs())
+         target.outputs.push_back(output.name);
+@@ -298,6 +316,8 @@ void ScreenCapture::takeScreenshot(bool toClipboard)
+ 
+ void ScreenCapture::takePartialScreenshot(bool toClipboard)
+ {
++    if (m_services.sessionBlocked && m_services.sessionBlocked())
++        return;
+     if (m_active)
+         return;
+     m_type = Image;
+@@ -309,6 +329,8 @@ void ScreenCapture::takePartialScreenshot(bool toClipboard)
+ 
+ void ScreenCapture::startCaptureMode()
+ {
++    if (m_services.sessionBlocked && m_services.sessionBlocked())
++        return;
+     if (m_active) {
+         if (m_style == Style::Toolbar)
+             end();
+diff --git a/src/shell/screenshot/screen_capture.h b/src/shell/screenshot/screen_capture.h
+index ead548b..1da8889 100644
+--- a/src/shell/screenshot/screen_capture.h
++++ b/src/shell/screenshot/screen_capture.h
+@@ -70,6 +70,9 @@ struct ScreenCaptureServices {
+     // Unset or null captures the window alone.
+     std::function<std::shared_ptr<compositor::CaptureSource>(wm::Window *desktop, const std::string &output)>
+             desktop;
++    // Unset, capture is not gated on session lock or caller executable.
++    std::function<bool()> sessionBlocked;
++    std::function<bool(uint32_t pid)> authorizeCapture;
+ };
+ 
+ // One Capture window per output, never in what is captured.
+diff --git a/src/shell/secrets/network_secret_agent.cpp b/src/shell/secrets/network_secret_agent.cpp
+index e527666..b58715a 100644
+--- a/src/shell/secrets/network_secret_agent.cpp
++++ b/src/shell/secrets/network_secret_agent.cpp
+@@ -211,7 +211,8 @@ void NetworkSecretAgent::registerAgent(int attempt)
+ bool NetworkSecretAgent::fromNetworkManager(const base::dbus::Message &message) const
+ {
+     // The bus policy already lets only root talk to agents; this keeps it to NetworkManager.
+-    return m_client->owner().empty() || message.sender() == m_client->owner();
++    // Fail closed if NetworkManager's unique bus name has not been resolved yet.
++    return !m_client->owner().empty() && message.sender() == m_client->owner();
+ }
+ 
+ std::string NetworkSecretAgent::connectionName() const
 diff --git a/src/shell/shell_input.cpp b/src/shell/shell_input.cpp
 index 671e366..b0d6328 100644
 --- a/src/shell/shell_input.cpp
@@ -6841,6 +7361,46 @@ index b363726..e55fdf0 100644
  } // namespace cutefish::wayland
  
  #endif // CUTEFISH_WAYLAND_PROTOCOLS_XDG_SHELL_H_
+diff --git a/src/wayland/shell_control_channel.cpp b/src/wayland/shell_control_channel.cpp
+index 7a74169..e7fc857 100644
+--- a/src/wayland/shell_control_channel.cpp
++++ b/src/wayland/shell_control_channel.cpp
+@@ -8,6 +8,7 @@
+ #include <cstring>
+ #include <sys/epoll.h>
+ #include <sys/socket.h>
++#include <sys/stat.h>
+ #include <sys/un.h>
+ #include <unistd.h>
+ 
+@@ -103,10 +104,12 @@ bool ShellControlChannel::listen(const std::string &path)
+     // make bind fail; nothing else may own this path.
+     unlink(path.c_str());
+     if (bind(m_listenFd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0
++        || chmod(path.c_str(), 0600) != 0
+         || ::listen(m_listenFd, 4) != 0) {
+         CF_WARNING(cfWayland) << "Cannot listen on the shell control socket" << path.c_str();
+         close(m_listenFd);
+         m_listenFd = -1;
++        unlink(path.c_str());
+         return false;
+     }
+ 
+@@ -124,6 +127,14 @@ void ShellControlChannel::onAcceptReady()
+     if (fd < 0)
+         return;
+ 
++    ucred peer {};
++    socklen_t len = sizeof(peer);
++    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || peer.uid != getuid()) {
++        CF_WARNING(cfWayland) << "Rejected unauthorized peer on shell control socket";
++        close(fd);
++        return;
++    }
++
+     closeControl();
+     m_controlFd = fd;
+     m_controlWatch = m_loop.watch(m_controlFd, EPOLLIN, [this](uint32_t) {
 diff --git a/src/wm/dock_layout_manager.cpp b/src/wm/dock_layout_manager.cpp
 index 8d6d34e..b1b7419 100644
 --- a/src/wm/dock_layout_manager.cpp
@@ -7510,6 +8070,132 @@ index 1e4903b..2821941 100644
      case WindowStateType::Fullscreen:
          setBoundsDirect(manager->outputBoundsFor(m_window));
          break;
+diff --git a/src/xwayland/runtime_directory.cpp b/src/xwayland/runtime_directory.cpp
+index 81185b8..9678f8d 100644
+--- a/src/xwayland/runtime_directory.cpp
++++ b/src/xwayland/runtime_directory.cpp
+@@ -7,6 +7,7 @@
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <sys/file.h>
++#include <sys/stat.h>
+ #include <unistd.h>
+ 
+ namespace cutefish::xwayland {
+@@ -22,10 +23,13 @@ static void removeLeftovers(const std::string& parent)
+         const int fd = open(entry.path().c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+         if (fd < 0)
+             continue;
++        struct stat st {};
++        const bool ownedPrivate = fstat(fd, &st) == 0 && st.st_uid == getuid()
++                && (st.st_mode & 0777) == 0700;
+         // A directory without Xauthority may belong to a compositor that has
+         // created it but not locked it yet.
+-        if (flock(fd, LOCK_EX | LOCK_NB) == 0
+-                && std::filesystem::exists(entry.path() / "Xauthority", error))
++        if (ownedPrivate && flock(fd, LOCK_EX | LOCK_NB) == 0
++                && faccessat(fd, "Xauthority", F_OK, AT_SYMLINK_NOFOLLOW) == 0)
+             std::filesystem::remove_all(entry.path(), error);
+         close(fd);
+     }
+@@ -43,7 +47,7 @@ bool RuntimeDirectory::create(const std::string& parent)
+     std::string pattern = parent + '/' + prefix + "XXXXXX";
+     if (!mkdtemp(pattern.data()))
+         return false;
+-    const int fd = open(pattern.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    const int fd = open(pattern.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+     if (fd < 0 || flock(fd, LOCK_EX) != 0) {
+         if (fd >= 0)
+             close(fd);
+diff --git a/src/xwayland/xwayland_keyboard_grab.cpp b/src/xwayland/xwayland_keyboard_grab.cpp
+index bd0ec70..fbc7861 100644
+--- a/src/xwayland/xwayland_keyboard_grab.cpp
++++ b/src/xwayland/xwayland_keyboard_grab.cpp
+@@ -64,6 +64,9 @@ const struct zwp_xwayland_keyboard_grab_v1_interface grabImplementation = {destr
+ void grabKeyboard(wl_client* client, wl_resource* resource, uint32_t id,
+                   wl_resource* surfaceResource, wl_resource*)
+ {
++    auto* surface = wayland::surfaceFromResource(surfaceResource);
++    if (!surface)
++        return;
+     auto* grabResource = wl_resource_create(client, &zwp_xwayland_keyboard_grab_v1_interface,
+                                             wl_resource_get_version(resource), id);
+     if (!grabResource) {
+@@ -73,7 +76,7 @@ void grabKeyboard(wl_client* client, wl_resource* resource, uint32_t id,
+     wayland::setImplementation(
+         grabResource, &grabImplementation,
+         std::make_unique<Grab>(static_cast<input::Seat*>(wl_resource_get_user_data(resource)),
+-                               wayland::surfaceFromResource(surfaceResource)));
++                               surface));
+ }
+ 
+ const struct zwp_xwayland_keyboard_grab_manager_v1_interface managerImplementation = {
+diff --git a/src/xwayland/xwayland_server.cpp b/src/xwayland/xwayland_server.cpp
+index 139abe4..49fedb0 100644
+--- a/src/xwayland/xwayland_server.cpp
++++ b/src/xwayland/xwayland_server.cpp
+@@ -197,15 +197,21 @@ bool XwaylandServer::openSockets()
+             if (fd >= 0 || errno != EEXIST)
+                 break;
+             // A lock left by a server that died is taken over, as X servers do.
++            // Never follow symlinks or block on FIFOs placed in /tmp.
+             int64_t owner = 0;
+-            if (FILE* stale = fopen(lock.c_str(), "re")) {
+-                char line[32] = {};
+-                if (fgets(line, sizeof(line), stale)) {
+-                    std::string_view text(line);
+-                    text = text.substr(0, text.find('\n'));
+-                    owner = base::strings::toNumber<int64_t>(text).value_or(0);
++            const int staleFd = open(lock.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++            if (staleFd >= 0) {
++                struct stat lockInfo {};
++                if (fstat(staleFd, &lockInfo) == 0 && S_ISREG(lockInfo.st_mode)) {
++                    char line[32] = {};
++                    const ssize_t n = read(staleFd, line, sizeof(line) - 1);
++                    if (n > 0) {
++                        std::string_view text(line, size_t(n));
++                        text = text.substr(0, text.find('\n'));
++                        owner = base::strings::toNumber<int64_t>(text).value_or(0);
++                    }
+                 }
+-                fclose(stale);
++                close(staleFd);
+             }
+             if (owner <= 0 || ::kill(pid_t(owner), 0) == 0 || errno != ESRCH)
+                 break;
+@@ -359,11 +365,15 @@ bool XwaylandServer::launch()
+         arguments.push_back("-shm");
+     std::vector<int> inherited {waylandChild, wmChild, notifyChild};
+     inherited.insert(inherited.end(), m_listenFds.begin(), m_listenFds.end());
+-    spawn(arguments, inherited, waylandChild);
+-    m_xwm->setServerProcess(processId());
++    const bool launched = spawn(arguments, inherited, waylandChild);
+     close(waylandChild);
+     close(wmChild);
+     close(notifyChild);
++    if (!launched) {
++        close(wm[0]);
++        return false;
++    }
++    m_xwm->setServerProcess(processId());
+     m_xwm->start(wm[0]);
+     m_timeout.start(std::chrono::milliseconds(m_options.timeoutMs));
+     return true;
+diff --git a/src/xwayland/xwayland_shell.cpp b/src/xwayland/xwayland_shell.cpp
+index b36377c..0836ea9 100644
+--- a/src/xwayland/xwayland_shell.cpp
++++ b/src/xwayland/xwayland_shell.cpp
+@@ -152,6 +152,10 @@ void XwaylandShell::getSurface(wl_client* client, wl_resource* resource, uint32_
+     }
+     auto role = std::make_unique<Role>(surface, self->m_association);
+     role->resource = wl_resource_create(client, &xwayland_surface_v1_interface, 1, id);
++    if (!role->resource) {
++        wl_client_post_no_memory(client);
++        return;
++    }
+     static const struct xwayland_surface_v1_interface implementation = {Role::setSerial, destroy};
+     wl_resource_set_implementation(role->resource, &implementation, role.get(), [](wl_resource* r) {
+         auto* role = static_cast<Role*>(wl_resource_get_user_data(r));
 diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
 index 1327844..9b246f6 100644
 --- a/tests/CMakeLists.txt

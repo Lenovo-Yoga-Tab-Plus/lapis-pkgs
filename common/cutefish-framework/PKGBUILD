@@ -1,6 +1,6 @@
 pkgname=cutefish-framework
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='CutefishOS shared desktop framework'
 arch=('aarch64')
 url='https://github.com/cutefishos/cutefish-framework'
@@ -10,15 +10,16 @@ makedepends=('git' 'cmake' 'ninja')
 _commit=9c61873bfd63350b4d37955f367f7a102866e289
 source=(
   "git+https://github.com/cutefishos/cutefish-framework.git#commit=${_commit}"
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/cutefish-framework"
   for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
-
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
 }
 
 build() {

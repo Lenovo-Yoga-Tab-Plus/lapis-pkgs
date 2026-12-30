@@ -6,7 +6,7 @@
 
 Name:           cutefish-qt-plugins
 Version:        1.0
-Release:        1.git.cd204c6%{?dist}
+Release:        2.git.cd204c6%{?dist}
 Summary:        Qt6 platform theme plugin for CutefishOS
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/qt-plugins
@@ -21,7 +21,7 @@ Qt6 platform theme plugin for CutefishOS (commit cd204c6).
 for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
-
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

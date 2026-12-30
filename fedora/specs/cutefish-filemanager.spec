@@ -6,7 +6,7 @@
 
 Name:           cutefish-filemanager
 Version:        1.0
-Release:        1.git.1cb9d9d%{?dist}
+Release:        2.git.1cb9d9d%{?dist}
 Summary:        CutefishOS file manager
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/filemanager
@@ -22,6 +22,7 @@ for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-filemanager.patch
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

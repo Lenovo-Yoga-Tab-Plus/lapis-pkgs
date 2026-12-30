@@ -4,15 +4,20 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <poll.h>
+#include <spawn.h>
 #include <sstream>
 #include <string>
 #include <sys/wait.h>
@@ -21,6 +26,7 @@
 
 #include "base/dbus.h"
 #include "base/paths.h"
+#include "base/process.h"
 #include "base/signal.h"
 #include "base/thread_pool.h"
 #include "base/timer.h"
@@ -69,46 +75,80 @@ inline CmdResult runProcess(const std::vector<std::string>& argv)
     if (argv.empty())
         return res;
     int outPipe[2], errPipe[2];
-    if (pipe(outPipe) != 0)
+    if (pipe2(outPipe, O_CLOEXEC) != 0)
         return res;
-    if (pipe(errPipe) != 0) {
+    if (pipe2(errPipe, O_CLOEXEC) != 0) {
         close(outPipe[0]);
         close(outPipe[1]);
         return res;
     }
-    pid_t pid = fork();
-    if (pid == 0) {
-        dup2(outPipe[1], STDOUT_FILENO);
-        dup2(errPipe[1], STDERR_FILENO);
-        close(outPipe[0]); close(outPipe[1]);
-        close(errPipe[0]); close(errPipe[1]);
-        std::vector<char*> cargs;
-        cargs.reserve(argv.size() + 1);
-        for (const auto& s : argv)
-            cargs.push_back(const_cast<char*>(s.c_str()));
-        cargs.push_back(nullptr);
-        execvp(cargs[0], cargs.data());
-        _exit(127);
-    }
+
+    posix_spawn_file_actions_t actions;
+    const bool initialized = posix_spawn_file_actions_init(&actions) == 0;
+    const bool configured = initialized
+        && posix_spawn_file_actions_adddup2(&actions, outPipe[1], STDOUT_FILENO) == 0
+        && posix_spawn_file_actions_adddup2(&actions, errPipe[1], STDERR_FILENO) == 0
+        && posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0;
+
+    std::vector<char*> cargs;
+    cargs.reserve(argv.size() + 1);
+    for (const auto& s : argv)
+        cargs.push_back(const_cast<char*>(s.c_str()));
+    cargs.push_back(nullptr);
+
+    pid_t pid = -1;
+    const int rc = configured ? posix_spawnp(&pid, cargs[0], &actions, nullptr, cargs.data(), ::environ) : -1;
+    if (initialized)
+        posix_spawn_file_actions_destroy(&actions);
     close(outPipe[1]);
     close(errPipe[1]);
-    if (pid < 0) {
+    if (rc != 0) {
         close(outPipe[0]);
         close(errPipe[0]);
         return res;
     }
-    auto drain = [](int fd, std::string& dst) {
-        char buf[1024];
-        ssize_t n;
-        while ((n = read(fd, buf, sizeof(buf))) > 0)
-            dst.append(buf, size_t(n));
-        close(fd);
+
+    // Drain stdout and stderr concurrently so large stderr output cannot deadlock.
+    struct pollfd pfds[2] = {
+            {outPipe[0], POLLIN, 0},
+            {errPipe[0], POLLIN, 0},
     };
-    drain(outPipe[0], res.out);
-    drain(errPipe[0], res.err);
+    int openCount = 2;
+    char buf[1024];
+    while (openCount > 0) {
+        const int ready = poll(pfds, 2, -1);
+        if (ready < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        for (int i = 0; i < 2; ++i) {
+            if (pfds[i].fd < 0 || !(pfds[i].revents & (POLLIN | POLLHUP | POLLERR)))
+                continue;
+            const ssize_t n = read(pfds[i].fd, buf, sizeof(buf));
+            if (n > 0) {
+                (i == 0 ? res.out : res.err).append(buf, size_t(n));
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else {
+                close(pfds[i].fd);
+                pfds[i].fd = -1;
+                --openCount;
+            }
+        }
+    }
+    if (pfds[0].fd >= 0)
+        close(pfds[0].fd);
+    if (pfds[1].fd >= 0)
+        close(pfds[1].fd);
+
     int status = 0;
-    waitpid(pid, &status, 0);
-    res.exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    pid_t waited;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited == pid && WIFEXITED(status))
+        res.exitCode = WEXITSTATUS(status);
     while (!res.err.empty() && (res.err.back() == '\n' || res.err.back() == '\r'))
         res.err.pop_back();
     return res;
@@ -118,17 +158,8 @@ inline void spawnDetached(const std::vector<std::string>& argv)
 {
     if (argv.empty())
         return;
-    pid_t pid = fork();
-    if (pid == 0) {
-        setsid();
-        std::vector<char*> cargs;
-        cargs.reserve(argv.size() + 1);
-        for (const auto& s : argv)
-            cargs.push_back(const_cast<char*>(s.c_str()));
-        cargs.push_back(nullptr);
-        execvp(cargs[0], cargs.data());
-        _exit(127);
-    }
+    std::vector<std::string> args(argv.begin() + 1, argv.end());
+    cutefish::base::Process::startDetached(argv[0], args);
 }
 
 inline std::string readSmallFile(const fs::path& path)
@@ -171,11 +202,19 @@ inline std::string jsonEscape(const std::string& in)
 {
     std::string out;
     out.reserve(in.size() + 4);
-    for (char c : in) {
+    for (unsigned char c : in) {
         if (c == '\\') out += "\\\\";
         else if (c == '"') out += "\\\"";
         else if (c == '\n') out += "\\n";
-        else out += c;
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (c < 0x20) {
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), "\\u%04x", unsigned(c));
+            out += buf;
+        } else {
+            out += char(c);
+        }
     }
     return out;
 }
@@ -306,8 +345,9 @@ inline std::vector<DesktopAppInfo> discoverDesktopApps(const std::string& exclud
     }
     std::sort(out.begin(), out.end(), [](const DesktopAppInfo& a, const DesktopAppInfo& b) {
         std::string al = a.name, bl = b.name;
-        std::transform(al.begin(), al.end(), al.begin(), ::tolower);
-        std::transform(bl.begin(), bl.end(), bl.begin(), ::tolower);
+        auto toLower = [](unsigned char c) { return char(std::tolower(c)); };
+        std::transform(al.begin(), al.end(), al.begin(), toLower);
+        std::transform(bl.begin(), bl.end(), bl.begin(), toLower);
         return al < bl;
     });
     return out;

@@ -3,6 +3,7 @@
 // Ordinary Cutefish clients cannot place themselves, so this window is moved
 // through the compositor's window service after it maps.
 
+#include "base/paths.h"
 #include "base/timer.h"
 #include "ui/application.h"
 #include "ui/geometry.h"
@@ -56,8 +57,7 @@ const Action kActions[] = {
 
 std::filesystem::path configDir()
 {
-    const char *home = std::getenv("HOME");
-    return std::filesystem::path(home ? home : ".") / ".config" / "lapis";
+    return std::filesystem::path(cutefish::base::paths::configHome()) / "lapis";
 }
 
 std::string readFile(const std::filesystem::path &path)
@@ -375,6 +375,20 @@ public:
         restorePosition();
     }
 
+    ~PenFloat()
+    {
+        m_busTimer.stop();
+        m_placeTimer.stop();
+        if (m_slot) {
+            sd_bus_slot_unref(m_slot);
+            m_slot = nullptr;
+        }
+        if (m_serviceBus) {
+            sd_bus_unref(m_serviceBus);
+            m_serviceBus = nullptr;
+        }
+    }
+
     void start()
     {
         applyVisibility();
@@ -482,9 +496,21 @@ private:
     void savePosition()
     {
         std::error_code ec;
-        std::filesystem::create_directories(configDir(), ec);
-        std::ofstream out(configDir() / "pen-float.json");
+        const auto dir = configDir();
+        std::filesystem::create_directories(dir, ec);
+        const auto target = dir / "pen-float.json";
+        const auto tmp = dir / "pen-float.json.tmp";
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out)
+            return;
         out << "{\"x\":" << int(std::lround(m_x)) << ",\"y\":" << int(std::lround(m_y)) << "}\n";
+        out.flush();
+        const bool ok = out.good();
+        out.close();
+        if (ok)
+            std::filesystem::rename(tmp, target, ec);
+        else
+            std::filesystem::remove(tmp, ec);
     }
 
     RectF screen() const
@@ -589,9 +615,14 @@ private:
     void tick()
     {
         drainBus();
-        const auto stamp = std::filesystem::exists(configDir() / "pen.json")
-                ? std::filesystem::last_write_time(configDir() / "pen.json")
-                : std::filesystem::file_time_type{};
+        std::error_code ec;
+        const auto cfgPath = configDir() / "pen.json";
+        std::filesystem::file_time_type stamp {};
+        if (std::filesystem::exists(cfgPath, ec) && !ec) {
+            auto t = std::filesystem::last_write_time(cfgPath, ec);
+            if (!ec)
+                stamp = t;
+        }
         if (stamp != m_configStamp) {
             m_configStamp = stamp;
             loadConfig();
@@ -600,6 +631,8 @@ private:
         if (!m_floatVisible && !m_shown)
             return;
         const std::string windows = m_bus.listWindows();
+        if (windows.empty() || windows == "[]")
+            return;
         const bool fullscreen = anyFullscreen(windows);
         if (fullscreen != m_fullscreen) {
             m_fullscreen = fullscreen;

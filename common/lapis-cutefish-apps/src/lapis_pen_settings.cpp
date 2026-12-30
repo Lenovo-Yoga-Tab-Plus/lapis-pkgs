@@ -51,8 +51,7 @@ struct PenConfig {
 
 fs::path configPath()
 {
-    const char* home = std::getenv("HOME");
-    return fs::path(home ? home : "/tmp") / ".config" / "lapis" / "pen.json";
+    return fs::path(cutefish::base::paths::configHome()) / "lapis" / "pen.json";
 }
 
 PenConfig loadPenConfig()
@@ -107,8 +106,12 @@ void savePenConfig(const PenConfig& c)
         << "  \"low_battery\": " << c.lowBattery << "\n"
         << "}\n";
     out.flush();
+    const bool ok = out.good();
     out.close();
-    fs::rename(tmp, p, ec);
+    if (ok)
+        fs::rename(tmp, p, ec);
+    else
+        fs::remove(tmp, ec);
 }
 
 struct PenLiveStatus {
@@ -135,7 +138,8 @@ PenLiveStatus queryPenStatus()
         if (!cap.empty())
             out += ", " + cap + "%";
         if (!chg.empty()) {
-            std::transform(chg.begin(), chg.end(), chg.begin(), ::tolower);
+            std::transform(chg.begin(), chg.end(), chg.begin(),
+                           [](unsigned char c) { return char(std::tolower(c)); });
             out += ", " + chg;
         }
         st.status = out;

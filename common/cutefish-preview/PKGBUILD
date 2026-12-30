@@ -1,6 +1,6 @@
 pkgname=cutefish-preview
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='CutefishOS file previewer'
 arch=('aarch64')
 url='https://github.com/cutefishos/preview'
@@ -10,15 +10,16 @@ makedepends=('git' 'cmake' 'ninja')
 _commit=80fbd6871b882c386d174c3f24b6f2b5a5e70b5b
 source=(
   "git+https://github.com/cutefishos/preview.git#commit=${_commit}"
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/preview"
   for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
-
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
 }
 
 build() {

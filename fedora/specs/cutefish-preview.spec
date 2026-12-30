@@ -6,7 +6,7 @@
 
 Name:           cutefish-preview
 Version:        1.0
-Release:        1.git.80fbd68%{?dist}
+Release:        2.git.80fbd68%{?dist}
 Summary:        CutefishOS file previewer
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/preview
@@ -21,7 +21,7 @@ CutefishOS file previewer (commit 80fbd68).
 for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
-
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

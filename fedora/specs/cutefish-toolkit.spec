@@ -6,7 +6,7 @@
 
 Name:           cutefish-toolkit
 Version:        1.0
-Release:        2.git.aebcfd5%{?dist}
+Release:        3.git.aebcfd5%{?dist}
 Summary:        Cutefish UI toolkit (Wayland + Skia on GLES)
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/cutefish-toolkit
@@ -20,6 +20,7 @@ cutefish-compositor drawing with Skia on GLES.
 %prep
 %autosetup -n cutefish-toolkit-%{commit}
 patch --batch --forward -p1 < %{lapis_sourcedir}/lapis-toolkit.patch
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 bash scripts/fetch-skia.sh || true
 mkdir -p third_party/skia/bin
 ln -sf /usr/bin/gn third_party/skia/bin/gn

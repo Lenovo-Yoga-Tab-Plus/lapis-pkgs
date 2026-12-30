@@ -6,7 +6,7 @@
 
 Name:           cutefish-calendar
 Version:        1.0
-Release:        2.git.8a61133%{?dist}
+Release:        3.git.8a61133%{?dist}
 Summary:        CutefishOS calendar
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/calendar
@@ -21,7 +21,7 @@ CutefishOS calendar (commit 8a61133).
 for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
-
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

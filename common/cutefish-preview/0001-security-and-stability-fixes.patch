@@ -1,0 +1,22 @@
+diff --git a/src/rotation.cpp b/src/rotation.cpp
+index e0a70e4..b13337e 100644
+--- a/src/rotation.cpp
++++ b/src/rotation.cpp
+@@ -204,6 +204,8 @@ static std::optional<std::string> turnedJpeg(std::string data, int quarterTurns)
+         if (marker == 0xda || marker == 0xd9)
+             break;
+         const size_t length = uint8_t(data[offset + 2]) << 8 | uint8_t(data[offset + 3]);
++        if (length < 2 || offset + 2 + length > data.size())
++            return std::nullopt;
+         if (marker == 0xe1 && data.compare(offset + 4, 6, std::string("Exif\0\0", 6)) == 0)
+             return setExifOrientation(data, offset, quarterTurns) ? std::optional(std::move(data)) : std::nullopt;
+         if (marker == 0xe0 && offset == 2)
+@@ -211,6 +213,8 @@ static std::optional<std::string> turnedJpeg(std::string data, int quarterTurns)
+         offset += 2 + length;
+     }
+     // No Exif yet: after the JFIF segment, which has to come first.
++    if (afterApp0 > data.size())
++        return std::nullopt;
+     data.insert(afterApp0, exifSegment(turnedOrientation(1, quarterTurns)));
+     return data;
+ }

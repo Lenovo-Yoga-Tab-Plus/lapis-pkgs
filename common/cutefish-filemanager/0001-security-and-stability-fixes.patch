@@ -1,0 +1,221 @@
+diff --git a/daemon/daemontask.cpp b/daemon/daemontask.cpp
+index cb21497..cedb62f 100644
+--- a/daemon/daemontask.cpp
++++ b/daemon/daemontask.cpp
+@@ -229,13 +229,22 @@ void DaemonTask::addMembers()
+     m_object.addMethod("GetSnapshot", [this] {
+         return snapshot();
+     });
+-    m_object.addMethod("Cancel", [this] {
++    m_object.addMethod("Cancel", "", "", [this](base::dbus::MethodCall &call) {
++        if (call.message().sender() != owner()) {
++            call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only the client that started this task may cancel it");
++            return;
++        }
+         cancel();
++        call.reply();
+     });
+     m_object.addMethod("ResolveConflict", "uib", "", [this](base::dbus::MethodCall &call) {
+         uint32_t conflict = 0;
+         int32_t policy = 0;
+         bool applyToAll = false;
++        if (call.message().sender() != owner()) {
++            call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only the client that started this task may answer it");
++            return;
++        }
+         // Ask is no answer: the worker would ignore it and wait on unseen.
+         if (!call.read(conflict, policy, applyToAll) || policy < int32_t(files::ConflictPolicy::Fail)
+             || policy >= int32_t(files::ConflictPolicy::Ask)) {
+@@ -256,6 +265,10 @@ void DaemonTask::addMembers()
+     m_object.addMethod("Authorize", "ub", "", [this](base::dbus::MethodCall &call) {
+         uint32_t request = 0;
+         bool allowed = false;
++        if (call.message().sender() != owner()) {
++            call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only the client that started this task may answer it");
++            return;
++        }
+         if (!call.read(request, allowed)) {
+             call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+             return;
+@@ -272,6 +285,10 @@ void DaemonTask::addMembers()
+     m_object.addMethod("AnswerPassword", "us", "", [this](base::dbus::MethodCall &call) {
+         uint32_t request = 0;
+         std::string password;
++        if (call.message().sender() != owner()) {
++            call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only the client that started this task may answer it");
++            return;
++        }
+         if (!call.read(request, password)) {
+             call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+             return;
+diff --git a/mountd/diskimage.cpp b/mountd/diskimage.cpp
+index f789657..d6a6684 100644
+--- a/mountd/diskimage.cpp
++++ b/mountd/diskimage.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include <algorithm>
+ #include <bzlib.h>
++#include <cstdint>
+ #include <cstring>
+ #include <fcntl.h>
+ #include <lzfse.h>
+@@ -321,7 +322,12 @@ bool DiskImage::parseTable(const std::vector<uint8_t> &table, uint64_t dataForkO
+ 
+         const uint64_t sector = be64(entry + 8);
+         const uint64_t sectors = be64(entry + 16);
+-        chunk.dataOffset = dataForkOffset + dataStart + be64(entry + 24);
++        const uint64_t dataAt = be64(entry + 24);
++        if (dataForkOffset > UINT64_MAX - dataStart || dataForkOffset + dataStart > UINT64_MAX - dataAt) {
++            *message = tr("The disk image is damaged.");
++            return false;
++        }
++        chunk.dataOffset = dataForkOffset + dataStart + dataAt;
+         chunk.dataLength = be64(entry + 32);
+         if (sectors == 0)
+             continue;
+diff --git a/mountd/mountservice.cpp b/mountd/mountservice.cpp
+index 6c8cf35..88351f2 100644
+--- a/mountd/mountservice.cpp
++++ b/mountd/mountservice.cpp
+@@ -70,11 +70,47 @@ static std::string serverName(const RemoteUrl &url, const std::string &user)
+     return user.empty() ? host : user + '@' + host;
+ }
+ 
++static bool safeRemotePath(const std::string &path)
++{
++    if (path.find('\0') != std::string::npos)
++        return false;
++    size_t start = 0;
++    while (start <= path.size()) {
++        const size_t slash = path.find('/', start);
++        const std::string part = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
++        if (part == "." || part == "..")
++            return false;
++        if (slash == std::string::npos)
++            break;
++        start = slash + 1;
++    }
++    return true;
++}
++
+ static std::string joined(const std::string &mountPoint, const std::string &path)
+ {
+     if (path.empty() || path == "/")
+         return mountPoint;
+-    return mountPoint + path;
++    if (!safeRemotePath(path))
++        return {};
++    return mountPoint + (path.front() == '/' ? path : "/" + path);
++}
++
++static bool underMountRoot(const std::string &root, const std::string &path)
++{
++    if (path.size() <= root.size() || path.compare(0, root.size(), root) != 0 || path[root.size()] != '/')
++        return false;
++    return safeRemotePath(path.substr(root.size()));
++}
++
++static bool callerIsLocalUser(dbus::Connection *bus, const dbus::MethodCall &call)
++{
++    auto query = bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                    "org.freedesktop.DBus", "GetConnectionUnixUser");
++    query.append(call.message().sender());
++    const dbus::Reply reply = bus->call(query);
++    const auto uid = reply.value<uint32_t>();
++    return uid && *uid == uint32_t(::getuid());
+ }
+ 
+ static bool exists(const std::string &path)
+@@ -240,6 +276,10 @@ void MountService::mount(dbus::MethodCall &call)
+         call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+         return;
+     }
++    if (!callerIsLocalUser(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only this user may mount locations");
++        return;
++    }
+ 
+     const auto fail = [&call](const std::string &message) {
+         call.reply(std::string("failed"), dbus::VariantMap {{"message", dbus::Variant(message)}});
+@@ -267,6 +307,14 @@ void MountService::mount(dbus::MethodCall &call)
+         fail(format(tr("“{path}” is not an absolute path."), {{"path", requestedMountPoint}}));
+         return;
+     }
++    if (!requestedMountPoint.empty() && !underMountRoot(m_root, requestedMountPoint)) {
++        fail(format(tr("“{path}” is not inside the mount directory."), {{"path", requestedMountPoint}}));
++        return;
++    }
++    if (!url.path.empty() && !safeRemotePath(url.path)) {
++        fail(tr("The remote path is not valid."));
++        return;
++    }
+ 
+     // A server already mounted for this account opens at once.
+     const RemoteUrl key = device ? RemoteUrl() : serverKey(url, url.user);
+@@ -284,8 +332,13 @@ void MountService::mount(dbus::MethodCall &call)
+ 
+         const std::string path = url.path.empty() || url.path == "/" ? entry->mount->backend()->initialPath()
+                                                                       : url.path;
++        const std::string opened = joined(entry->mount->mountPoint(), path);
++        if (opened.empty()) {
++            fail(tr("The remote path is not valid."));
++            return;
++        }
+         call.reply(std::string("mounted"),
+-                   dbus::VariantMap {{"path", dbus::Variant(joined(entry->mount->mountPoint(), path))}});
++                   dbus::VariantMap {{"path", dbus::Variant(opened)}});
+         return;
+     }
+ 
+@@ -421,7 +474,14 @@ void MountService::mount(dbus::MethodCall &call)
+                 }
+ 
+                 status = "mounted";
+-                details["path"] = dbus::Variant(joined(mount->mountPoint(), initial));
++                const std::string opened = joined(mount->mountPoint(), initial);
++                if (opened.empty()) {
++                    status = "failed";
++                    details["message"] = dbus::Variant(std::string(tr("The remote path is not valid.")));
++                    mount->stop(false, nullptr);
++                    break;
++                }
++                details["path"] = dbus::Variant(opened);
+                 entry->mount = std::move(mount);
+                 if (created)
+                     m_entries.push_back(std::move(created));
+@@ -442,6 +502,10 @@ void MountService::unmount(dbus::MethodCall &call)
+         call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
+         return;
+     }
++    if (!callerIsLocalUser(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only this user may unmount locations");
++        return;
++    }
+ 
+     Entry *entry = find(id);
+     if (!entry) {
+diff --git a/src/app/previewservice.cpp b/src/app/previewservice.cpp
+index ebe4141..7794d9c 100644
+--- a/src/app/previewservice.cpp
++++ b/src/app/previewservice.cpp
+@@ -41,7 +41,7 @@ PreviewService::PreviewService(base::dbus::Connection* bus)
+     m_object.addMethod("Activate", "ss", "", [this](MethodCall& call) {
+         std::string source, snapshot;
+         call.read(source, snapshot);
+-        if (m_controller->isVisible())
++        if (m_controller->isVisible() && owns(source, call.message().sender()))
+             apply(source, call.message().sender(), snapshot, false);
+         call.reply();
+     });
+@@ -129,8 +129,8 @@ void PreviewService::watchOwner()
+ void PreviewService::toggle(const std::string& source, const std::string& caller, const std::string& snapshot)
+ {
+     if (m_controller->isVisible()) {
+-        m_source = source;
+-        m_owner = caller;
++        if (!owns(source, caller))
++            return;
+         m_controller->close();
+         return;
+     }

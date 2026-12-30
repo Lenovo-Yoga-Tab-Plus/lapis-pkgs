@@ -3,23 +3,28 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <set>
+#include <spawn.h>
 #include <sstream>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
 #include "base/dbus.h"
 #include "base/paths.h"
+#include "base/process.h"
 #include "base/settings.h"
 #include "base/signal.h"
 #include "base/thread_pool.h"
@@ -188,31 +193,62 @@ void spawnDetached(const std::vector<std::string>& argv)
 {
     if (argv.empty())
         return;
-    pid_t pid = fork();
-    if (pid == 0) {
-        setsid();
-        std::vector<char*> cargs;
-        cargs.reserve(argv.size() + 1);
-        for (const auto& s : argv)
-            cargs.push_back(const_cast<char*>(s.c_str()));
-        cargs.push_back(nullptr);
-        execvp(cargs[0], cargs.data());
-        _exit(127);
-    }
+    std::vector<std::string> args(argv.begin() + 1, argv.end());
+    base::Process::startDetached(argv[0], args);
 }
 
-std::string runCapture(const char* cmd)
+std::string runProcessCapture(const std::vector<std::string>& argv, bool trimTrailing = true)
 {
     std::string out;
-    FILE* f = popen(cmd, "r");
-    if (!f)
+    if (argv.empty())
         return out;
-    char buf[256];
-    while (fgets(buf, sizeof(buf), f))
-        out += buf;
-    pclose(f);
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
-        out.pop_back();
+    int pipefd[2];
+    if (pipe2(pipefd, O_CLOEXEC) != 0)
+        return out;
+
+    posix_spawn_file_actions_t actions;
+    const bool initialized = posix_spawn_file_actions_init(&actions) == 0;
+    const bool configured = initialized
+        && posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO) == 0
+        && posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0
+        && posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) == 0;
+
+    std::vector<char*> cargs;
+    cargs.reserve(argv.size() + 1);
+    for (const auto& s : argv)
+        cargs.push_back(const_cast<char*>(s.c_str()));
+    cargs.push_back(nullptr);
+
+    pid_t pid = -1;
+    const int rc = configured ? posix_spawnp(&pid, cargs[0], &actions, nullptr, cargs.data(), ::environ) : -1;
+    if (initialized)
+        posix_spawn_file_actions_destroy(&actions);
+    close(pipefd[1]);
+    if (rc != 0) {
+        close(pipefd[0]);
+        return out;
+    }
+
+    char buf[512];
+    for (;;) {
+        const ssize_t n = read(pipefd[0], buf, sizeof(buf));
+        if (n > 0) {
+            out.append(buf, size_t(n));
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    close(pipefd[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+
+    if (trimTrailing) {
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
+            out.pop_back();
+    }
     return out;
 }
 
@@ -223,9 +259,19 @@ void writeLookPack(const std::string& id, const std::string& json)
     std::error_code ec;
     fs::path dir = fs::path(base::paths::dataHome()) / "cutefish" / "looks" / id;
     fs::create_directories(dir, ec);
-    std::ofstream out(dir / "look.json");
-    if (out)
-        out << json;
+    fs::path target = dir / "look.json";
+    fs::path tmp = dir / "look.json.tmp";
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return;
+    out << json;
+    out.flush();
+    const bool ok = out.good();
+    out.close();
+    if (ok)
+        fs::rename(tmp, target, ec);
+    else
+        fs::remove(tmp, ec);
 }
 
 std::vector<std::string> discoverIconThemes()
@@ -278,20 +324,17 @@ std::vector<std::string> discoverCursorThemes()
 std::vector<std::string> discoverFonts()
 {
     std::set<std::string> found;
-    FILE* f = popen("fc-list : family 2>/dev/null", "r");
-    if (f) {
-        char buf[256];
-        while (fgets(buf, sizeof(buf), f)) {
-            std::string line(buf);
-            size_t comma = line.find(',');
-            if (comma != std::string::npos)
-                line.resize(comma);
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
-                line.pop_back();
-            if (!line.empty())
-                found.insert(line);
-        }
-        pclose(f);
+    const std::string raw = runProcessCapture({"fc-list", ":", "family"}, false);
+    std::istringstream iss(raw);
+    std::string line;
+    while (std::getline(iss, line)) {
+        size_t comma = line.find(',');
+        if (comma != std::string::npos)
+            line.resize(comma);
+        while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
+            line.pop_back();
+        if (!line.empty())
+            found.insert(line);
     }
     if (found.empty())
         return {"Inter", "Noto Sans", "DejaVu Sans", "Liberation Sans"};
@@ -1156,10 +1199,8 @@ private:
     {
         base::Settings s(base::paths::cutefishConfig("services"));
         const bool right = s.intValue("Appearance/WindowButtonsPosition", 0) == 1;
-        const char* layout = right ? ":minimize,maximize,close" : "close,minimize,maximize:";
-        const std::string command = std::string("gsettings set org.gnome.desktop.wm.preferences button-layout '")
-                + layout + "' >/dev/null 2>&1";
-        std::system(command.c_str());
+        const std::string layout = right ? ":minimize,maximize,close" : "close,minimize,maximize:";
+        runProcessCapture({"gsettings", "set", "org.gnome.desktop.wm.preferences", "button-layout", layout});
     }
 
     PageColumn* addPage(std::string title, Color badge, std::string glyph)
@@ -1513,17 +1554,17 @@ private:
         auto* cModes = pTab->addCard();
         m_swGameMode = cModes->addSwitchRow("Game Mode", "Disables system gestures. Hold both volume buttons for 3 seconds to toggle.",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setGameMode", v); }); });
-        cModes->addSwitchRow("Reading Mode", "Hide the dock while reading",
+        m_swReadingMode = cModes->addSwitchRow("Reading Mode", "Hide the dock while reading",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setReadingMode", v); }); });
-        cModes->addSwitchRow("Tap Dock App to Minimize", "",
+        m_swTapMinimize = cModes->addSwitchRow("Tap Dock App to Minimize", "",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setTapMinimize", v); }); });
-        cModes->addSwitchRow("Floating Keyboard", "",
+        m_swOskFloating = cModes->addSwitchRow("Floating Keyboard", "",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setOskFloating", v); }); });
-        cModes->addSwitchRow("Keyboard Vibration", "",
+        m_swOskHaptic = cModes->addSwitchRow("Keyboard Vibration", "",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setOskHaptic", v); }); });
-        cModes->addSwitchRow("Floating Text Actions", "",
+        m_swTextActions = cModes->addSwitchRow("Floating Text Actions", "",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setTextActions", v); }); });
-        cModes->addSwitchRow("Two-Finger Double Tap to Sleep", "",
+        m_swDoubleTapSleep = cModes->addSwitchRow("Two-Finger Double Tap to Sleep", "",
                              [this](bool v) { ifReady([this, v] { m_tablet.send("setDoubleTapSleep", v); }); });
 
         pTab->addSection("Quick Shell Actions");
@@ -1708,8 +1749,9 @@ private:
     {
         m_bgJob = base::runInThread(
                 []() -> int {
-                    (void)system("systemctl --user start cutefish-session.target >/dev/null 2>&1");
-                    (void)system("systemctl --user restart xdg-desktop-portal-cutefish.service xdg-desktop-portal.service >/dev/null 2>&1");
+                    runProcessCapture({"systemctl", "--user", "start", "cutefish-session.target"});
+                    runProcessCapture({"systemctl", "--user", "restart",
+                                       "xdg-desktop-portal-cutefish.service", "xdg-desktop-portal.service"});
                     return 0;
                 },
                 [this](int) {
@@ -1841,6 +1883,12 @@ private:
                                              : "Not connected");
             m_swAutoRotate->setChecked(propOr(*map, "autoRotate", true));
             m_swGameMode->setChecked(propOr(*map, "gameMode", false));
+            if (m_swReadingMode) m_swReadingMode->setChecked(propOr(*map, "readingMode", false));
+            if (m_swTapMinimize) m_swTapMinimize->setChecked(propOr(*map, "tapMinimize", true));
+            if (m_swOskFloating) m_swOskFloating->setChecked(propOr(*map, "oskFloating", false));
+            if (m_swOskHaptic) m_swOskHaptic->setChecked(propOr(*map, "oskHaptic", true));
+            if (m_swTextActions) m_swTextActions->setChecked(propOr(*map, "textActions", true));
+            if (m_swDoubleTapSleep) m_swDoubleTapSleep->setChecked(propOr(*map, "doubleTapSleep", true));
             m_swGestures->setChecked(propOr(*map, "edgeGestures", true));
             m_swOskAuto->setChecked(propOr(*map, "oskAutoShow", true));
             m_swOskHideKb->setChecked(propOr(*map, "oskHideWithPhysicalKeyboard", true));
@@ -1880,8 +1928,7 @@ private:
         m_statusJob = base::runInThread(
                 []() -> std::array<std::string, 4> {
                     const auto check = [](const char* unit) -> std::string {
-                        std::string cmd = std::string("systemctl --user is-active ") + unit + " 2>/dev/null";
-                        std::string st = runCapture(cmd.c_str());
+                        std::string st = runProcessCapture({"systemctl", "--user", "is-active", unit});
                         return st == "active" ? "Active (running)" : ("State: " + (st.empty() ? "inactive" : st));
                     };
                     return {check("xdg-desktop-portal.service"),
@@ -1902,8 +1949,7 @@ private:
 
     static std::string monitorConfigPath()
     {
-        const char* home = std::getenv("HOME");
-        return std::string(home ? home : "") + "/.config/lapis-monitor.conf";
+        return base::paths::configHome() + "/lapis-monitor.conf";
     }
 
     void saveMonitor(const char* key, bool value)
@@ -1929,27 +1975,27 @@ private:
 
     static bool monitorProcessRunning()
     {
-        return !runCapture("pgrep -x lapis-monitor 2>/dev/null").empty();
+        return !runProcessCapture({"pgrep", "-x", "lapis-monitor"}).empty();
     }
 
     static std::string monitorBinary()
     {
-        if (fs::exists("/usr/bin/lapis-monitor"))
+        std::error_code ec;
+        if (fs::exists("/usr/bin/lapis-monitor", ec))
             return "/usr/bin/lapis-monitor";
-        const char* home = std::getenv("HOME");
-        return std::string(home ? home : "") + "/.local/bin/lapis-monitor";
+        return base::paths::home() + "/.local/bin/lapis-monitor";
     }
 
     void setMonitorRunning(bool running)
     {
         saveMonitor("enabled", running);
         if (running) {
-            runCapture("systemctl --user start lapis-monitor.service >/dev/null 2>&1");
+            runProcessCapture({"systemctl", "--user", "start", "lapis-monitor.service"});
             if (!monitorProcessRunning())
                 spawnDetached({monitorBinary()});
         } else {
-            runCapture("systemctl --user stop lapis-monitor.service >/dev/null 2>&1");
-            runCapture("pkill -TERM -x lapis-monitor >/dev/null 2>&1");
+            runProcessCapture({"systemctl", "--user", "stop", "lapis-monitor.service"});
+            runProcessCapture({"pkill", "-TERM", "-x", "lapis-monitor"});
         }
         showToast(running ? "System monitor shown" : "System monitor hidden");
     }
@@ -1992,7 +2038,8 @@ private:
         if (m_monRam && total > 0)
             m_monRam->setSubtitle(std::to_string(int(std::lround(100.0 * (total - available) / total))) + "%");
         int hottest = -1;
-        for (const auto& entry : fs::directory_iterator("/sys/class/thermal")) {
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator("/sys/class/thermal", ec)) {
             std::ifstream type(entry.path() / "type");
             std::string name;
             if (!(type >> name) || !name.starts_with("cpu") || name.size() < 4 || name[3] < '0' || name[3] > '9')
@@ -2004,7 +2051,18 @@ private:
         if (m_monGpu) m_monGpu->setSubtitle(gpu > 0 ? std::to_string(gpu / 1000000) + " MHz" : "—");
         const int battery = readInt("/sys/class/power_supply/qcom-battmgr-bat/capacity");
         if (m_monBatt) m_monBatt->setSubtitle(battery >= 0 ? std::to_string(battery) + "%" : "—");
-        if (m_monDisk) m_monDisk->setSubtitle(runCapture("df -h / | awk 'NR==2 {print $5 \" used, \" $4 \" free\"}'"));
+        if (m_monDisk) {
+            const auto sp = fs::space("/", ec);
+            if (!ec && sp.capacity > 0) {
+                const double usedPct = 100.0 * double(sp.capacity - sp.available) / double(sp.capacity);
+                const double freeGiB = double(sp.available) / (1024.0 * 1024.0 * 1024.0);
+                char b[64];
+                std::snprintf(b, sizeof(b), "%d%% used, %.1f GiB free", int(std::lround(usedPct)), freeGiB);
+                m_monDisk->setSubtitle(b);
+            } else {
+                m_monDisk->setSubtitle("—");
+            }
+        }
     }
 
     Window* m_window = nullptr;
@@ -2105,6 +2163,12 @@ private:
     TweakRow* m_rowPhysKb = nullptr;
     Switch* m_swAutoRotate = nullptr;
     Switch* m_swGameMode = nullptr;
+    Switch* m_swReadingMode = nullptr;
+    Switch* m_swTapMinimize = nullptr;
+    Switch* m_swOskFloating = nullptr;
+    Switch* m_swOskHaptic = nullptr;
+    Switch* m_swTextActions = nullptr;
+    Switch* m_swDoubleTapSleep = nullptr;
     Switch* m_swGestures = nullptr;
     Switch* m_swOskAuto = nullptr;
     Switch* m_swOskHideKb = nullptr;

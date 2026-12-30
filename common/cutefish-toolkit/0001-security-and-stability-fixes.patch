@@ -1,0 +1,107 @@
+diff --git a/src/base/session_language.cpp b/src/base/session_language.cpp
+index 22be011..56eed7e 100644
+--- a/src/base/session_language.cpp
++++ b/src/base/session_language.cpp
+@@ -65,10 +65,17 @@ SessionLanguage::~SessionLanguage()
+     Locale::setSystemPreferences(std::nullopt);
+ }
+ 
++static bool localeVariable(const std::string& name)
++{
++    return name == "LANG" || name == "LANGUAGE" || name.starts_with("LC_");
++}
++
+ bool SessionLanguage::apply(const std::map<std::string, std::string>& variables)
+ {
+     bool differs = false;
+     for (const auto& [name, value] : variables) {
++        if (!localeVariable(name))
++            continue;
+         const char* current = std::getenv(name.c_str());
+         if (value.empty() ? current != nullptr : !current || value != current) {
+             differs = true;
+@@ -80,6 +87,8 @@ bool SessionLanguage::apply(const std::map<std::string, std::string>& variables)
+     // Threads reading the environment meanwhile are safe as long as only set
+     // variables are replaced: the C library keeps their previous strings.
+     for (const auto& [name, value] : variables) {
++        if (!localeVariable(name))
++            continue;
+         if (value.empty())
+             unsetenv(name.c_str());
+         else
+diff --git a/src/base/url.cpp b/src/base/url.cpp
+index 8784f85..32e5ba0 100644
+--- a/src/base/url.cpp
++++ b/src/base/url.cpp
+@@ -73,7 +73,12 @@ std::optional<std::string> toLocalFile(std::string_view url)
+     url = url.substr(0, url.find_first_of("?#"));
+     if (url.empty() || url.front() != '/')
+         return std::nullopt;
+-    return percentDecoded(url);
++    std::string path = percentDecoded(url);
++    for (unsigned char c : path) {
++        if (c < 0x20 || c == 0x7f)
++            return std::nullopt;
++    }
++    return path;
+ }
+ 
+ bool isLocalFile(std::string_view url)
+diff --git a/src/ui/file_chooser.cpp b/src/ui/file_chooser.cpp
+index 28c50a0..ba53fe1 100644
+--- a/src/ui/file_chooser.cpp
++++ b/src/ui/file_chooser.cpp
+@@ -110,7 +110,10 @@ static std::string localPath(const std::string& uri)
+             return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+         };
+         if (rest[i] == '%' && i + 2 < rest.size() && hex(rest[i + 1]) >= 0 && hex(rest[i + 2]) >= 0) {
+-            path += char(hex(rest[i + 1]) * 16 + hex(rest[i + 2]));
++            const unsigned char decoded = char(hex(rest[i + 1]) * 16 + hex(rest[i + 2]));
++            if (decoded < 0x20 || decoded == 0x7f)
++                return {};
++            path += char(decoded);
+             i += 2;
+         } else {
+             path += rest[i];
+diff --git a/src/ui/icon_loader.cpp b/src/ui/icon_loader.cpp
+index fffcd41..5f97acc 100644
+--- a/src/ui/icon_loader.cpp
++++ b/src/ui/icon_loader.cpp
+@@ -929,11 +929,24 @@ static std::string datedTemplate(const std::string& path)
+     return std::filesystem::is_regular_file(slots, error) ? slots.string() : std::string();
+ }
+ 
++static bool safeIconName(const std::string& name)
++{
++    if (name.empty() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos)
++        return false;
++    for (unsigned char c : name) {
++        if (c < 0x20 || c == 0x7f)
++            return false;
++    }
++    return name != "." && name != "..";
++}
++
+ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, double scale)
+ {
+     // A desktop entry's Icon may name a file by its absolute path.
+     if (name.starts_with('/'))
+         return {std::filesystem::is_regular_file(name) ? name : std::string(), {}, {}};
++    if (!safeIconName(name))
++        return {};
+ 
+     const int iconScale = int(std::ceil(scale));
+     const std::string key = name + "@" + std::to_string(size) + "x" + std::to_string(iconScale) + "/"
+diff --git a/src/ui/thumbnail_cache.cpp b/src/ui/thumbnail_cache.cpp
+index 8f196ae..9282a8e 100644
+--- a/src/ui/thumbnail_cache.cpp
++++ b/src/ui/thumbnail_cache.cpp
+@@ -379,7 +379,7 @@ static bool writeCacheFile(const std::string& path, const std::string& contents)
+     if (contents.empty())
+         return false;
+     std::string temporary = path + ".XXXXXX";
+-    const int fd = mkstemp(temporary.data());
++    const int fd = mkostemp(temporary.data(), O_CLOEXEC);
+     if (fd < 0)
+         return false;
+     fchmod(fd, 0600);

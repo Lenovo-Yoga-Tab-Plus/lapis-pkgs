@@ -1,6 +1,6 @@
 pkgname=cutefish-toolkit
 pkgver=1.0
-pkgrel=1
+pkgrel=3
 pkgdesc='Cutefish UI toolkit (Wayland + Skia on GLES)'
 arch=('aarch64')
 url='https://github.com/cutefishos/cutefish-toolkit'
@@ -15,12 +15,14 @@ _commit=aebcfd5b9fe76701636ea0b0fa28da428fb426bd
 source=(
   "git+https://github.com/cutefishos/cutefish-toolkit.git#commit=${_commit}"
   'lapis-toolkit.patch'
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/cutefish-toolkit"
   patch --batch --forward -p1 -i "$srcdir/lapis-toolkit.patch"
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
   bash scripts/fetch-skia.sh || true
   mkdir -p third_party/skia/bin
   ln -sf /usr/bin/gn third_party/skia/bin/gn

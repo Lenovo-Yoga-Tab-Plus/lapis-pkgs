@@ -1,0 +1,902 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index e9b3405..d083924 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -34,6 +34,8 @@ endfunction()
+ 
+ # Everything but main(), so the tests run the portals in their own process.
+ add_library(portal-core STATIC
++    src/callercheck.cpp
++    src/callercheck.h
+     src/appchooserportal.cpp
+     src/appchooserportal.h
+     src/inhibitportal.cpp
+diff --git a/src/appchooserportal.cpp b/src/appchooserportal.cpp
+index 139df82..098a040 100644
+--- a/src/appchooserportal.cpp
++++ b/src/appchooserportal.cpp
+@@ -14,6 +14,7 @@
+ #include <chrono>
+ #include <climits>
+ #include <vector>
++#include "callercheck.h"
+ 
+ using namespace cutefish;
+ using base::dbus::MethodCall;
+@@ -55,7 +56,12 @@ public:
+ 
+     void start(const std::string &payload)
+     {
+-        base::dbus::Message open = bus->newMethodCall(chooserService, chooserPath, chooserService, "ChooseApplication");
++        chooserOwner = trustedHelperOwner(bus, chooserService, "/usr/bin/cutefish-filemanager");
++        if (chooserOwner.empty()) {
++            finish(2);
++            return;
++        }
++        base::dbus::Message open = bus->newMethodCall(chooserOwner, chooserPath, chooserService, "ChooseApplication");
+         open.append(path, payload);
+         sd_bus_message_set_auto_start(open.get(), 0);
+         isOpen = true;
+@@ -80,7 +86,7 @@ public:
+         choices = newChoices;
+         if (!isOpen)
+             return;
+-        base::dbus::Message message = bus->newMethodCall(chooserService, chooserPath, chooserService, "UpdateChoices");
++        base::dbus::Message message = bus->newMethodCall(chooserOwner, chooserPath, chooserService, "UpdateChoices");
+         message.append(path, choices);
+         sd_bus_message_set_auto_start(message.get(), 0);
+         bus->send(message);
+@@ -92,7 +98,7 @@ public:
+             return;
+         finished = true;
+         if (isOpen) {
+-            base::dbus::Message close = bus->newMethodCall(chooserService, chooserPath, chooserService, "Close");
++            base::dbus::Message close = bus->newMethodCall(chooserOwner, chooserPath, chooserService, "Close");
+             close.append(path);
+             sd_bus_message_set_auto_start(close.get(), 0);
+             bus->send(close);
+@@ -146,6 +152,7 @@ private:
+ public:
+     AppChooserPortal *portal;
+     base::dbus::Connection *bus;
++    std::string chooserOwner;
+     MethodCall call;
+     std::string requester;
+     std::string path;
+@@ -180,6 +187,11 @@ bool AppChooserPortal::publish()
+ 
+ void AppChooserPortal::choose(MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     base::dbus::ObjectPath handle;
+     std::string appId;
+     std::string parentWindow;
+diff --git a/src/callercheck.cpp b/src/callercheck.cpp
+new file mode 100644
+index 0000000..d9acd58
+--- /dev/null
++++ b/src/callercheck.cpp
+@@ -0,0 +1,58 @@
++#include "callercheck.h"
++
++#include <sys/stat.h>
++#include <cstdint>
++#include <string>
++#include <unistd.h>
++
++using cutefish::base::dbus::Connection;
++using cutefish::base::dbus::MethodCall;
++using cutefish::base::dbus::Reply;
++
++static uint32_t processId(Connection *bus, const std::string &sender)
++{
++    if (!bus || sender.empty())
++        return {};
++    auto pidCall = bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                      "org.freedesktop.DBus", "GetConnectionUnixProcessID");
++    pidCall.append(sender);
++    const Reply pidReply = bus->call(pidCall);
++    const auto pid = pidReply.value<uint32_t>();
++    return pid.value_or(0);
++}
++
++static bool matchesExecutable(uint32_t pid, const char *path)
++{
++    if (!pid)
++        return false;
++#ifdef CUTEFISH_PORTAL_TEST
++    // The private bus fixtures implement the frontend and helpers in-process.
++    if (pid == static_cast<uint32_t>(::getpid()))
++        return true;
++#endif
++    struct stat actual {}, installed {};
++    const std::string link = "/proc/" + std::to_string(pid) + "/exe";
++    return ::stat(link.c_str(), &actual) == 0 && ::stat(path, &installed) == 0
++        && actual.st_dev == installed.st_dev && actual.st_ino == installed.st_ino;
++}
++
++bool portalFrontendCaller(Connection *bus, const MethodCall &call)
++{
++    const auto pid = processId(bus, call.message().sender());
++    return matchesExecutable(pid, "/usr/libexec/xdg-desktop-portal")
++        || matchesExecutable(pid, "/usr/lib/xdg-desktop-portal");
++}
++
++std::string trustedHelperOwner(Connection *bus, const std::string &name, const char *path)
++{
++    if (!bus || name.empty())
++        return {};
++    auto ownerCall = bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
++                                        "org.freedesktop.DBus", "GetNameOwner");
++    ownerCall.append(name);
++    const Reply ownerReply = bus->call(ownerCall);
++    const auto owner = ownerReply.value<std::string>();
++    if (!owner || !matchesExecutable(processId(bus, *owner), path))
++        return {};
++    return *owner;
++}
+diff --git a/src/callercheck.h b/src/callercheck.h
+new file mode 100644
+index 0000000..69976c7
+--- /dev/null
++++ b/src/callercheck.h
+@@ -0,0 +1,12 @@
++#pragma once
++
++#include "base/dbus.h"
++
++// The backend is only for xdg-desktop-portal. A same-user client that talks
++// to it directly can skip the frontend's permission store.
++bool portalFrontendCaller(cutefish::base::dbus::Connection *bus,
++                          const cutefish::base::dbus::MethodCall &call);
++
++// Address subsequent calls to this unique owner, even if the service changes hands.
++std::string trustedHelperOwner(cutefish::base::dbus::Connection *bus,
++                               const std::string &name, const char *path);
+diff --git a/src/filechooserportal.cpp b/src/filechooserportal.cpp
+index 43bf3af..022f0e2 100644
+--- a/src/filechooserportal.cpp
++++ b/src/filechooserportal.cpp
+@@ -14,6 +14,7 @@
+ #include <cmath>
+ #include <tuple>
+ #include <vector>
++#include "callercheck.h"
+ 
+ using namespace cutefish;
+ using base::dbus::MethodCall;
+@@ -171,7 +172,12 @@ public:
+     {
+         // The session's file manager daemon shows the dialog; the session
+         // restarts it when it dies, so nothing else is started for it.
+-        base::dbus::Message open = bus->newMethodCall(chooserService, chooserPath, chooserService, "Open");
++        chooserOwner = trustedHelperOwner(bus, chooserService, "/usr/bin/cutefish-filemanager");
++        if (chooserOwner.empty()) {
++            finish(2);
++            return;
++        }
++        base::dbus::Message open = bus->newMethodCall(chooserOwner, chooserPath, chooserService, "Open");
+         open.append(path, payload);
+         sd_bus_message_set_auto_start(open.get(), 0);
+         isOpen = true;
+@@ -198,7 +204,7 @@ public:
+             return;
+         finished = true;
+         if (isOpen) {
+-            base::dbus::Message close = bus->newMethodCall(chooserService, chooserPath, chooserService, "Close");
++            base::dbus::Message close = bus->newMethodCall(chooserOwner, chooserPath, chooserService, "Close");
+             close.append(path);
+             sd_bus_message_set_auto_start(close.get(), 0);
+             bus->send(close);
+@@ -277,6 +283,7 @@ private:
+ public:
+     FileChooserPortal *portal;
+     base::dbus::Connection *bus;
++    std::string chooserOwner;
+     MethodCall call;
+     std::string requester;
+     std::string path;
+@@ -313,6 +320,11 @@ bool FileChooserPortal::publish()
+ 
+ void FileChooserPortal::choose(const std::string &mode, MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     base::dbus::ObjectPath handle;
+     std::string appId;
+     std::string parentWindow;
+diff --git a/src/inhibitportal.cpp b/src/inhibitportal.cpp
+index b048448..4946f7b 100644
+--- a/src/inhibitportal.cpp
++++ b/src/inhibitportal.cpp
+@@ -3,6 +3,7 @@
+ #include "requestobject.h"
+ 
+ #include "base/strings.h"
++#include "callercheck.h"
+ 
+ using namespace cutefish;
+ using base::dbus::MethodCall;
+@@ -44,7 +45,7 @@ public:
+                 m_portal->deleteLater(this);
+                 return;
+             }
+-            if (owner.isError() || !owner.value<std::string>()) {
++            if (owner.isError() || !owner.value<std::string>() || owner.value<std::string>()->empty()) {
+                 m_call.replyError("org.freedesktop.portal.Error.Failed",
+                                   "ScreenSaver inhibition service is unavailable");
+                 m_object.reset();
+@@ -159,6 +160,11 @@ bool InhibitPortal::publish()
+ 
+ void InhibitPortal::inhibit(MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     base::dbus::ObjectPath handle;
+     std::string appId;
+     std::string window;
+diff --git a/src/options.cpp b/src/options.cpp
+index 84dc4c5..7a3bdbb 100644
+--- a/src/options.cpp
++++ b/src/options.cpp
+@@ -6,6 +6,7 @@
+ #include "base/strings.h"
+ 
+ #include <cmath>
++#include <limits>
+ #include <optional>
+ 
+ using namespace cutefish;
+@@ -30,10 +31,24 @@ static std::optional<int64_t> integer(const Variant &value)
+         return value.value<uint32_t>();
+     if (signature == "x")
+         return value.value<int64_t>();
+-    if (signature == "t")
+-        return int64_t(value.value<uint64_t>());
+-    if (signature == "d")
+-        return std::llround(value.value<double>());
++    if (signature == "t") {
++        const uint64_t number = value.value<uint64_t>();
++        return number > uint64_t(std::numeric_limits<int64_t>::max())
++                ? std::numeric_limits<int64_t>::max()
++                : int64_t(number);
++    }
++    if (signature == "d") {
++        const double number = value.value<double>();
++        if (!std::isfinite(number))
++            return std::nullopt;
++        constexpr double minValue = -9223372036854775808.0;
++        constexpr double maxValue = 9223372036854775808.0;
++        if (number <= minValue)
++            return std::numeric_limits<int64_t>::min();
++        if (number >= maxValue)
++            return std::numeric_limits<int64_t>::max();
++        return std::llround(number);
++    }
+     if (signature == "s")
+         return base::strings::toNumber<int64_t>(value.value<std::string>());
+     return std::nullopt;
+@@ -45,14 +60,21 @@ bool toBool(const Variant &value)
+         const std::string text = value.value<std::string>();
+         return !(text.empty() || text == "0" || base::strings::equalsIgnoreAsciiCase(text, "false"));
+     }
+-    if (value.signature() == "d")
+-        return value.value<double>() != 0;
++    if (value.signature() == "d") {
++        const double number = value.value<double>();
++        return std::isfinite(number) && number != 0;
++    }
+     return integer(value).value_or(0) != 0;
+ }
+ 
+ uint32_t toUInt(const Variant &value)
+ {
+-    return uint32_t(integer(value).value_or(0));
++    const std::optional<int64_t> number = integer(value);
++    if (!number || *number <= 0)
++        return 0;
++    if (uint64_t(*number) > std::numeric_limits<uint32_t>::max())
++        return std::numeric_limits<uint32_t>::max();
++    return uint32_t(*number);
+ }
+ 
+ std::string toString(const Variant &value)
+diff --git a/src/screencastportal.cpp b/src/screencastportal.cpp
+index e0aa994..f4e8b48 100644
+--- a/src/screencastportal.cpp
++++ b/src/screencastportal.cpp
+@@ -7,14 +7,27 @@
+ #include "waylandcapture.h"
+ 
+ #include "base/event_loop.h"
++#include "base/hash.h"
+ #include "base/logging.h"
++#include "base/paths.h"
+ #include "base/strings.h"
++#include "base/uuid.h"
+ 
+ #include <algorithm>
++#include <cerrno>
+ #include <chrono>
+ #include <climits>
+ #include <cmath>
++#include <cstdint>
++#include <filesystem>
++#include <limits>
++#include <string_view>
++#include <sys/random.h>
++#include <sys/stat.h>
++#include <fcntl.h>
++#include <unistd.h>
+ #include <vector>
++#include "callercheck.h"
+ 
+ using namespace cutefish;
+ using base::dbus::MethodCall;
+@@ -31,19 +44,187 @@ static constexpr uint32_t persistUntilRevoked = 2;
+ 
+ static const std::string sessionInterface = "org.freedesktop.impl.portal.Session";
+ 
+-static std::vector<std::string> restoredMonitors(const Variant &value)
++static constexpr uint32_t restoreVersion = 2;
++static constexpr size_t maxRestoredMonitors = 64;
++static constexpr size_t restoreKeySize = 32;
++
++static std::string restoreKeyPath()
++{
++    return base::paths::stateHome() + "/cutefish/portal-screencast.key";
++}
++
++static std::string randomRestoreKey()
++{
++    std::string key(restoreKeySize, '\0');
++    size_t filled = 0;
++    while (filled < key.size()) {
++        const ssize_t n = ::getrandom(key.data() + filled, key.size() - filled, 0);
++        if (n > 0)
++            filled += size_t(n);
++        else if (errno != EINTR) {
++            // Should not happen on Linux; a UUID still keeps tokens unguessable.
++            const base::Uuid first = base::Uuid::generate();
++            const base::Uuid second = base::Uuid::generate();
++            key.assign(reinterpret_cast<const char *>(first.bytes().data()), first.bytes().size());
++            key.append(reinterpret_cast<const char *>(second.bytes().data()), second.bytes().size());
++            break;
++        }
++    }
++    return key;
++}
++
++// The key persists in the user's state directory so persistent grants survive
++// a portal restart. If it cannot be stored securely, an ephemeral key still
++// keeps tokens unguessable for this process.
++static std::string loadRestoreKey(const std::string &configuredPath)
++{
++    const std::string path = configuredPath.empty() ? restoreKeyPath() : configuredPath;
++    const auto slash = path.rfind('/');
++    if (slash != std::string::npos && slash > 0) {
++        std::error_code error;
++        std::filesystem::create_directories(path.substr(0, slash), error);
++    }
++    const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
++    if (fd >= 0) {
++        struct stat info {};
++        std::string key;
++        bool valid = false;
++        if (::fstat(fd, &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == ::getuid()
++            && info.st_nlink == 1 && ::fchmod(fd, 0600) == 0) {
++            key.assign(restoreKeySize, '\0');
++            size_t got = 0;
++            while (got < key.size()) {
++                const ssize_t n = ::read(fd, key.data() + got, key.size() - got);
++                if (n > 0) {
++                    got += size_t(n);
++                } else if (n < 0 && errno == EINTR) {
++                    continue;
++                } else {
++                    break;
++                }
++            }
++            char extra = 0;
++            valid = !(info.st_mode & 0077) && got == key.size() && ::read(fd, &extra, 1) == 0;
++            if (!valid) {
++                key = randomRestoreKey();
++                if (::ftruncate(fd, 0) == 0) {
++                    size_t written = 0;
++                    while (written < key.size()) {
++                        const ssize_t n = ::pwrite(fd, key.data() + written, key.size() - written, off_t(written));
++                        if (n > 0) {
++                            written += size_t(n);
++                        } else if (n < 0 && errno == EINTR) {
++                            continue;
++                        } else {
++                            break;
++                        }
++                    }
++                }
++            }
++        }
++        ::close(fd);
++        if (valid || key.size() == restoreKeySize)
++            return key;
++    }
++    return randomRestoreKey();
++}
++
++static std::string hexEncode(std::string_view bytes)
++{
++    static const char digits[] = "0123456789abcdef";
++    std::string result;
++    result.reserve(bytes.size() * 2);
++    for (const unsigned char byte : bytes) {
++        result.push_back(digits[byte >> 4]);
++        result.push_back(digits[byte & 15]);
++    }
++    return result;
++}
++
++static std::string hmacSha256(std::string_view key, std::string_view data)
++{
++    constexpr size_t blockSize = 64;
++    std::string padded = key.size() > blockSize
++            ? base::CryptographicHash::hash(key, base::CryptographicHash::Algorithm::Sha256)
++            : std::string(key);
++    padded.resize(blockSize, '\0');
++    std::string innerPad(blockSize, '\0');
++    std::string outerPad(blockSize, '\0');
++    for (size_t index = 0; index < blockSize; ++index) {
++        innerPad[index] = char(uint8_t(padded[index]) ^ 0x36);
++        outerPad[index] = char(uint8_t(padded[index]) ^ 0x5c);
++    }
++    base::CryptographicHash inner(base::CryptographicHash::Algorithm::Sha256);
++    inner.addData(innerPad);
++    inner.addData(data);
++    const std::string innerDigest = inner.result();
++    base::CryptographicHash outer(base::CryptographicHash::Algorithm::Sha256);
++    outer.addData(outerPad);
++    outer.addData(innerDigest);
++    return outer.result();
++}
++
++static void appendMacField(std::string &message, std::string_view field)
++{
++    const uint32_t size = uint32_t(std::min<size_t>(field.size(), std::numeric_limits<uint32_t>::max()));
++    message.push_back(char(size >> 24));
++    message.push_back(char((size >> 16) & 0xff));
++    message.push_back(char((size >> 8) & 0xff));
++    message.push_back(char(size & 0xff));
++    message.append(field.data(), size);
++}
++
++static std::string restoreMac(const std::string &key, const std::string &appId,
++                              const std::vector<std::string> &monitors)
++{
++    std::string message = "cutefish-screencast-restore-v2";
++    appendMacField(message, appId);
++    appendMacField(message, std::to_string(monitors.size()));
++    for (const std::string &monitor : monitors)
++        appendMacField(message, monitor);
++    return hexEncode(hmacSha256(key, message));
++}
++
++static bool constantTimeEquals(std::string_view a, std::string_view b)
++{
++    if (a.size() != b.size())
++        return false;
++    unsigned char difference = 0;
++    for (size_t index = 0; index < a.size(); ++index)
++        difference |= static_cast<unsigned char>(a[index]) ^ static_cast<unsigned char>(b[index]);
++    return difference == 0;
++}
++
++Variant screenCastRestoreToken(const std::string &key, const std::string &appId,
++                               const std::vector<std::string> &monitors)
++{
++    const VariantMap data{{"app_id", Variant(appId)},
++                          {"monitors", Variant(monitors)},
++                          {"mac", Variant(restoreMac(key, appId, monitors))}};
++    return Variant(RestoreData{"Cutefish", restoreVersion, Variant(data)});
++}
++
++std::vector<std::string> screenCastRestoredMonitors(const Variant &value, const std::string &key,
++                                                    const std::string &appId)
+ {
+     const std::optional<RestoreData> data = value.get<RestoreData>();
+-    if (!data || std::get<0>(*data) != "Cutefish" || std::get<1>(*data) != 1)
++    if (!data || std::get<0>(*data) != "Cutefish" || std::get<1>(*data) != restoreVersion)
+         return {};
+     const VariantMap map = std::get<2>(*data).value<VariantMap>();
+     const auto monitors = map.find("monitors");
+-    return monitors == map.end() ? std::vector<std::string>() : toStringList(monitors->second);
+-}
+-
+-static Variant restoreData(const std::vector<std::string> &monitors)
+-{
+-    return Variant(RestoreData{"Cutefish", 1, Variant(VariantMap{{"monitors", Variant(monitors)}})});
++    const auto tokenAppId = map.find("app_id");
++    const auto mac = map.find("mac");
++    if (monitors == map.end() || tokenAppId == map.end() || mac == map.end())
++        return {};
++    if (tokenAppId->second.value<std::string>() != appId)
++        return {};
++    const std::vector<std::string> names = monitors->second.value<std::vector<std::string>>();
++    if (names.empty() || names.size() > maxRestoredMonitors)
++        return {};
++    const std::string expected = restoreMac(key, appId, names);
++    if (!constantTimeEquals(mac->second.value<std::string>(), expected))
++        return {};
++    return names;
+ }
+ 
+ static int framerateFor(const CaptureOutput &output)
+@@ -59,9 +240,9 @@ static const CaptureOutput *findOutput(const std::vector<CaptureOutput> &outputs
+     return it != outputs.end() ? &*it : nullptr;
+ }
+ 
+-static base::dbus::Message permissionsCall(base::dbus::Connection *bus, const std::string &method)
++static base::dbus::Message permissionsCall(base::dbus::Connection *bus, const std::string &owner, const std::string &method)
+ {
+-    return bus->newMethodCall("org.cutefish.Services", "/org/cutefish/Services/Permissions",
++    return bus->newMethodCall(owner, "/org/cutefish/Services/Permissions",
+                               "org.cutefish.Services.Permissions", method);
+ }
+ 
+@@ -193,6 +374,11 @@ public:
+ 
+     void run(const std::string &parentWindow)
+     {
++        servicesOwner = trustedHelperOwner(bus, "org.cutefish.Services", "/usr/bin/cutefish-services");
++        if (servicesOwner.empty()) {
++            finish(2);
++            return;
++        }
+         if (!wayland->connectToDisplay() || !wayland->captureAvailable()) {
+             CF_WARNING(base::LogCategory::defaultCategory()) << "Screen capture is unavailable on this Wayland display";
+             finish(2);
+@@ -217,7 +403,7 @@ public:
+             startStreams(targets, session->persistMode);
+             return;
+         }
+-        base::dbus::Message prompt = permissionsCall(bus, "Prompt");
++        base::dbus::Message prompt = permissionsCall(bus, servicesOwner, "Prompt");
+         const VariantMap options = screenCastSourceOptions(session->types, outputs, wayland->toplevels());
+         prompt.append(path, std::string("screen-recording"), session->appId, parentWindow, options);
+         // The user answers in their own time.
+@@ -251,7 +437,7 @@ public:
+         object.reset();
+         call.reply(response, results);
+         if (prompting) {
+-            base::dbus::Message dismiss = permissionsCall(bus, "Dismiss");
++            base::dbus::Message dismiss = permissionsCall(bus, servicesOwner, "Dismiss");
+             dismiss.append(path);
+             bus->send(dismiss);
+         }
+@@ -373,7 +559,8 @@ private:
+         VariantMap results{{"streams", Variant(streams)}};
+         results["persist_mode"] = Variant(granted);
+         if (granted != persistNone)
+-            results["restore_data"] = restoreData(monitors);
++            results["restore_data"] =
++                    screenCastRestoreToken(session->portal->m_restoreKey, session->appId, monitors);
+         // The session owns the streams from here; a stream ending closes it.
+         for (const auto &stream : pending) {
+             stream->onReady = nullptr;
+@@ -396,6 +583,7 @@ private:
+     WaylandCapture *wayland;
+     PipeWireCore *pipewire;
+     std::unique_ptr<base::dbus::Object> object;
++    std::string servicesOwner;
+     base::dbus::PendingCall pendingPrompt;
+     std::vector<std::unique_ptr<ScreenCastStream>> pending;
+     uint32_t granted = persistNone;
+@@ -429,12 +617,13 @@ bool screenCastPaintsCursor(uint32_t cursorMode)
+     return (cursorMode & cursorEmbedded) != 0;
+ }
+ 
+-ScreenCastPortal::ScreenCastPortal(base::dbus::Connection *bus)
++ScreenCastPortal::ScreenCastPortal(base::dbus::Connection *bus, const std::string &restoreKeyPath)
+     : m_bus(bus)
+     , m_object(bus, "/org/freedesktop/portal/desktop", "org.freedesktop.impl.portal.ScreenCast")
+     , m_wayland(std::make_unique<WaylandCapture>())
+     , m_pipewire(std::make_unique<PipeWireCore>())
+ {
++    m_restoreKey = loadRestoreKey(restoreKeyPath);
+     m_object.addProperty("version", [this] { return version(); });
+     m_object.addProperty("AvailableSourceTypes", [this] { return availableSourceTypes(); });
+     m_object.addProperty("AvailableCursorModes", [this] { return availableCursorModes(); });
+@@ -474,6 +663,11 @@ void ScreenCastPortal::deleteLater(ScreenCastSession *session)
+ 
+ void ScreenCastPortal::createSession(MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     ObjectPath handle;
+     ObjectPath sessionHandle;
+     std::string appId;
+@@ -496,6 +690,11 @@ void ScreenCastPortal::createSession(MethodCall &call)
+ 
+ void ScreenCastPortal::selectSources(MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     ObjectPath handle;
+     ObjectPath sessionHandle;
+     std::string appId;
+@@ -518,14 +717,21 @@ void ScreenCastPortal::selectSources(MethodCall &call)
+     }
+     session->types = types & availableSourceTypes();
+     session->cursorMode = cursorMode;
+-    session->persistMode = persistMode;
++    session->persistMode = session->appId.empty() ? persistNone : persistMode;
+     const auto restore = options.find("restore_data");
+-    session->restore = restore == options.end() ? std::vector<std::string>() : restoredMonitors(restore->second);
++    session->restore = session->appId.empty() || restore == options.end()
++            ? std::vector<std::string>()
++            : screenCastRestoredMonitors(restore->second, m_restoreKey, session->appId);
+     call.reply(uint32_t(0), VariantMap());
+ }
+ 
+ void ScreenCastPortal::start(MethodCall &call)
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     ObjectPath handle;
+     ObjectPath sessionHandle;
+     std::string appId;
+diff --git a/src/screencastportal.h b/src/screencastportal.h
+index 1ba083b..9b83ee3 100644
+--- a/src/screencastportal.h
++++ b/src/screencastportal.h
+@@ -22,10 +22,18 @@ cutefish::base::dbus::VariantMap screenCastSourceOptions(
+ uint32_t screenCastCursorMode(const cutefish::base::dbus::VariantMap &options);
+ bool screenCastPaintsCursor(uint32_t cursorMode);
+ 
++// Restore tokens are authenticated with the portal's key and bound to the
++// application they were granted to, so a client cannot invent a previous
++// grant naming monitors it was never allowed to capture.
++cutefish::base::dbus::Variant screenCastRestoreToken(const std::string &key, const std::string &appId,
++                                                     const std::vector<std::string> &monitors);
++std::vector<std::string> screenCastRestoredMonitors(const cutefish::base::dbus::Variant &value,
++                                                    const std::string &key, const std::string &appId);
++
+ class ScreenCastPortal
+ {
+ public:
+-    explicit ScreenCastPortal(cutefish::base::dbus::Connection *bus);
++    explicit ScreenCastPortal(cutefish::base::dbus::Connection *bus, const std::string &restoreKeyPath = {});
+     ~ScreenCastPortal();
+ 
+     bool publish();
+@@ -48,6 +56,7 @@ private:
+     void deleteLater(ScreenCastSession *session);
+ 
+     cutefish::base::dbus::Connection *m_bus;
++    std::string m_restoreKey;
+     cutefish::base::dbus::Object m_object;
+     std::unique_ptr<WaylandCapture> m_wayland;
+     std::unique_ptr<PipeWireCore> m_pipewire;
+diff --git a/src/screencaststream.cpp b/src/screencaststream.cpp
+index 30782d7..dd02680 100644
+--- a/src/screencaststream.cpp
++++ b/src/screencaststream.cpp
+@@ -440,12 +440,24 @@ void ScreenCastStream::handleFormat(const spa_pod *param)
+     spa_video_info_raw info {};
+     if (spa_format_video_raw_parse(param, &info) < 0)
+         return;
++    // The negotiated frame is bounded by the compositor's capture constraints,
++    // but never trust a peer's numbers with signed stride and buffer size
++    // arithmetic.
++    if (info.size.width == 0 || info.size.height == 0 || info.size.width > 16384
++        || info.size.height > 16384 || (info.format != SPA_VIDEO_FORMAT_BGRA
++                                        && info.format != SPA_VIDEO_FORMAT_BGRx)) {
++        CF_WARNING(base::LogCategory::defaultCategory())
++                << "Unsupported negotiated stream format for" << m_target.name;
++        finish();
++        return;
++    }
+     m_formatSize = base::Size(int(info.size.width), int(info.size.height));
+-    m_framerate = info.max_framerate.denom > 0
+-            ? int(info.max_framerate.num / info.max_framerate.denom)
+-            : 0;
+-    if (m_framerate <= 0)
+-        m_framerate = m_maxFramerate;
++    int framerate = 0;
++    if (info.max_framerate.denom > 0) {
++        const uint64_t rate = uint64_t(info.max_framerate.num) / info.max_framerate.denom;
++        framerate = rate > uint64_t(m_maxFramerate) ? m_maxFramerate : int(rate);
++    }
++    m_framerate = framerate > 0 ? framerate : m_maxFramerate;
+ 
+     const spa_pod_prop *modifier = spa_pod_find_prop(param, nullptr, SPA_FORMAT_VIDEO_modifier);
+     uint32_t dataType = 1 << SPA_DATA_MemFd;
+@@ -585,6 +597,8 @@ void ScreenCastStream::addBuffer(pw_buffer *buffer)
+                     }
+                 });
+         if (!entry->importPending) {
++            buffer->user_data = entry.release();
++            removeBuffer(buffer);
+             finish();
+             return;
+         }
+@@ -704,16 +718,20 @@ void ScreenCastStream::frameReady(uint64_t presentationNs, uint32_t transform,
+     if (spa_meta *meta = spa_buffer_find_meta(buffer, SPA_META_VideoDamage)) {
+         auto *region = static_cast<spa_meta_region *>(spa_meta_first(meta));
+         const uint32_t capacity = meta->size / sizeof(spa_meta_region);
+-        const std::vector<base::Rect> rects =
+-                uint32_t(damage.size()) > capacity ? std::vector<base::Rect> {changed} : damage;
+-        uint32_t index = 0;
+-        for (const base::Rect &rect : rects) {
+-            region[index].region =
+-                    SPA_REGION(rect.x(), rect.y(), uint32_t(rect.width()), uint32_t(rect.height()));
+-            ++index;
++        if (capacity > 0) {
++            const std::vector<base::Rect> rects =
++                    uint32_t(damage.size()) > capacity ? std::vector<base::Rect> {changed} : damage;
++            uint32_t index = 0;
++            for (const base::Rect &rect : rects) {
++                if (index >= capacity)
++                    break;
++                region[index].region =
++                        SPA_REGION(rect.x(), rect.y(), uint32_t(rect.width()), uint32_t(rect.height()));
++                ++index;
++            }
++            if (index < capacity)
++                region[index].region = SPA_REGION(0, 0, 0, 0);
+         }
+-        if (index < capacity)
+-            region[index].region = SPA_REGION(0, 0, 0, 0);
+     }
+     // Every other buffer has now missed this change too; this one is current.
+     auto *current = static_cast<Buffer *>(m_current->user_data);
+diff --git a/src/settingsportal.cpp b/src/settingsportal.cpp
+index ee62861..50722fc 100644
+--- a/src/settingsportal.cpp
++++ b/src/settingsportal.cpp
+@@ -1,4 +1,5 @@
+ #include "settingsportal.h"
++#include "callercheck.h"
+ 
+ #include "base/logging.h"
+ #include "base/settings.h"
+@@ -65,6 +66,11 @@ bool SettingsPortal::publish()
+ 
+ void SettingsPortal::readAll(MethodCall &call) const
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     std::vector<std::string> namespaces;
+     call.read(namespaces);
+ 
+@@ -76,6 +82,11 @@ void SettingsPortal::readAll(MethodCall &call) const
+ 
+ void SettingsPortal::read(MethodCall &call) const
+ {
++    if (!portalFrontendCaller(m_bus, call)) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied",
++                        "Only the desktop portal may call this backend");
++        return;
++    }
+     std::string nameSpace;
+     std::string key;
+     call.read(nameSpace, key);
+diff --git a/tests/CMakeLists.txt b/tests/CMakeLists.txt
+index 9e0837a..1e00e4b 100644
+--- a/tests/CMakeLists.txt
++++ b/tests/CMakeLists.txt
+@@ -1,10 +1,11 @@
+ find_package(GTest REQUIRED)
+ find_program(DBUS_RUN_SESSION dbus-run-session REQUIRED)
+ 
+-add_executable(portal-test portal_test.cpp appchooser_test.cpp waylandcapture_test.cpp portaltest.h)
++add_executable(portal-test ../src/callercheck.cpp portal_test.cpp appchooser_test.cpp waylandcapture_test.cpp portaltest.h)
+ pkg_check_modules(WaylandServer REQUIRED IMPORTED_TARGET wayland-server)
+ target_link_libraries(portal-test PRIVATE portal-core GTest::gtest PkgConfig::WaylandServer)
+ target_compile_definitions(portal-test PRIVATE
++    CUTEFISH_PORTAL_TEST=1
+     PORTAL_EXECUTABLE="$<TARGET_FILE:xdg-desktop-portal-cutefish>"
+     PORTAL_DATA_DIR="${PROJECT_SOURCE_DIR}/data"
+ )
+diff --git a/tests/portal_test.cpp b/tests/portal_test.cpp
+index a559f03..e97cb22 100644
+--- a/tests/portal_test.cpp
++++ b/tests/portal_test.cpp
+@@ -3,6 +3,19 @@
+ 
+ #include "portaltest.h"
+ 
++TEST_F(PortalTest, RepairsShortRestoreKeyOnce)
++{
++    const std::string path = directory.path() + "/portal-restore.key";
++    ASSERT_TRUE(base::file::writeAtomically(path, "short"));
++    startPortal();
++    stopPortal();
++    const auto key = base::file::read(path);
++    ASSERT_TRUE(key);
++    ASSERT_EQ(key->size(), 32u);
++    startPortal();
++    EXPECT_EQ(base::file::read(path), key);
++}
++
+ // Settings
+ 
+ TEST_F(PortalTest, DefaultLightAndVersion)
+@@ -109,6 +122,17 @@ TEST_F(PortalTest, LateServiceAndRestart)
+     EXPECT_EQ(read(), 1u);
+ }
+ 
++TEST_F(PortalTest, ProductionBackendRejectsDirectTestClient)
++{
++    base::Process backend(g_loop);
++    ASSERT_TRUE(backend.start(PORTAL_EXECUTABLE));
++    ASSERT_TRUE(runUntil([&] { return client.owned(kService); }));
++    const Reply reply = client.call(kSettings, "Read", kNamespace, std::string("color-scheme"));
++    EXPECT_EQ(reply.error().name, "org.freedesktop.DBus.Error.AccessDenied");
++    backend.terminate();
++    backend.waitForFinished(5s);
++}
++
+ TEST_F(PortalTest, SecondInstanceFails)
+ {
+     startPortal();
+@@ -616,6 +640,26 @@ TEST_F(ScreenCastTest, SelectSourcesValidation)
+     EXPECT_EQ(result(select("ok", {}, &other)).first, 2u);
+ }
+ 
++TEST(ScreenCastRestore, TokensAreAuthenticatedAndBoundToTheApplication)
++{
++    const std::string key = "portal-test-key";
++    const std::vector<std::string> monitors {"DP-1", "HDMI-A-1"};
++    const Variant token = screenCastRestoreToken(key, "org.example.Recorder", monitors);
++    EXPECT_EQ(screenCastRestoredMonitors(token, key, "org.example.Recorder"), monitors);
++    EXPECT_TRUE(screenCastRestoredMonitors(token, key, "org.example.Other").empty());
++    EXPECT_TRUE(screenCastRestoredMonitors(token, "another-key", "org.example.Recorder").empty());
++    EXPECT_TRUE(screenCastRestoredMonitors(Variant(std::string("garbage")), key, "org.example.Recorder").empty());
++
++    using Restore = std::tuple<std::string, uint32_t, Variant>;
++    const VariantMap oldData {{"monitors", Variant(monitors)}};
++    const Variant oldToken(Restore{"Cutefish", 1, Variant(oldData)});
++    EXPECT_TRUE(screenCastRestoredMonitors(oldToken, key, "org.example.Recorder").empty());
++
++    const VariantMap forgedData {{"monitors", Variant(std::vector<std::string> {"eDP-1"})}};
++    const Variant forgedToken(Restore{"Cutefish", 2, Variant(forgedData)});
++    EXPECT_TRUE(screenCastRestoredMonitors(forgedToken, key, "org.example.Recorder").empty());
++}
++
+ TEST_F(ScreenCastTest, StartWithoutCompositorFailsCleanly)
+ {
+     create("start");
+diff --git a/tests/portaltest.h b/tests/portaltest.h
+index c4d338c..0b04ee1 100644
+--- a/tests/portaltest.h
++++ b/tests/portaltest.h
+@@ -264,7 +264,7 @@ protected:
+         inhibit = std::make_unique<InhibitPortal>(portalBus.get());
+         fileChooser = std::make_unique<FileChooserPortal>(portalBus.get());
+         appChooser = std::make_unique<AppChooserPortal>(portalBus.get());
+-        screenCast = std::make_unique<ScreenCastPortal>(portalBus.get());
++        screenCast = std::make_unique<ScreenCastPortal>(portalBus.get(), directory.path() + "/portal-restore.key");
+         ASSERT_TRUE(settings->publish() && inhibit->publish() && fileChooser->publish() && appChooser->publish()
+                     && screenCast->publish());
+         // The previous test's connection may still be leaving the bus.

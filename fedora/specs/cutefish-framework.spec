@@ -6,7 +6,7 @@
 
 Name:           cutefish-framework
 Version:        1.0
-Release:        1.git.9c61873%{?dist}
+Release:        2.git.9c61873%{?dist}
 Summary:        CutefishOS shared desktop framework
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/cutefish-framework
@@ -21,7 +21,7 @@ CutefishOS shared desktop framework (commit 9c61873).
 for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
-
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

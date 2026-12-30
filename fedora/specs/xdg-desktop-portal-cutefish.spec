@@ -6,7 +6,7 @@
 
 Name:           xdg-desktop-portal-cutefish
 Version:        1.0
-Release:        1.git.00b5828%{?dist}
+Release:        2.git.00b5828%{?dist}
 Summary:        XDG Desktop Portal backend for CutefishOS
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/xdg-desktop-portal-cutefish
@@ -21,7 +21,7 @@ XDG Desktop Portal backend for CutefishOS (commit 00b5828).
 for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
 done
-
+patch --batch --forward -p1 < %{lapis_sourcedir}/0001-security-and-stability-fixes.patch
 
 %build
 cmake -B build -G Ninja \

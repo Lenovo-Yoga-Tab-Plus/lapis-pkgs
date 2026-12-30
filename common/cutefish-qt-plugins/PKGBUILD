@@ -1,6 +1,6 @@
 pkgname=cutefish-qt-plugins
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Qt6 platform theme plugin for CutefishOS'
 arch=('aarch64')
 url='https://github.com/cutefishos/qt-plugins'
@@ -10,15 +10,16 @@ makedepends=('git' 'cmake' 'ninja' 'qt6-tools')
 _commit=cd204c6691456d5badbf57ffe03d4f03e7f368cd
 source=(
   "git+https://github.com/cutefishos/qt-plugins.git#commit=${_commit}"
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/qt-plugins"
   for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
-
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
 }
 
 build() {

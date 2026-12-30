@@ -23,8 +23,10 @@ from pathlib import Path
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -224,6 +226,7 @@ class CutefishGtkSync:
 
     def __init__(self, session_bus: Gio.DBusConnection) -> None:
         self.bus = session_bus
+        self._sync_timer_id: int | None = None
         for sig in (
             "darkModeChanged",
             "iconThemeChanged",
@@ -239,7 +242,15 @@ class CutefishGtkSync:
         self.sync()
 
     def _on_changed(self, *_args) -> None:
+        # Coalesce bursts of appearance signals so we don't spawn redundant gsettings runs.
+        if self._sync_timer_id is not None:
+            return
+        self._sync_timer_id = GLib.timeout_add(120, self._run_scheduled_sync)
+
+    def _run_scheduled_sync(self) -> bool:
+        self._sync_timer_id = None
         self.sync()
+        return False
 
     def _props(self) -> dict:
         try:
@@ -254,35 +265,63 @@ class CutefishGtkSync:
             log(f"appearance GetAll: {exc.message}")
             return {}
 
+    @staticmethod
+    def _write_settings(path: Path, values: dict[str, str]) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_symlink():
+            log(f"Skipping linked GTK configuration {path}")
+            return
+        ini = GLib.KeyFile()
+        if path.exists():
+            if not path.is_file():
+                return
+            flags = GLib.KeyFileFlags.KEEP_COMMENTS | GLib.KeyFileFlags.KEEP_TRANSLATIONS
+            ini.load_from_file(str(path), flags)
+        for key, value in values.items():
+            ini.set_string("Settings", key, value)
+        data, _ = ini.to_data()
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as tmp:
+            try:
+                tmp.write(data)
+                tmp.flush()
+                os.replace(tmp.name, path)
+            except BaseException:
+                Path(tmp.name).unlink(missing_ok=True)
+                raise
+
     def sync(self) -> None:
         props = self._props()
         if not props:
             return
+        def _clean_ini(val: str) -> str:
+            return val.replace("\r", "").replace("\n", "")
+
         dark = bool(props.get("isDarkMode", True))
-        font = str(props.get("systemFont", "Inter"))
+        font = _clean_ini(str(props.get("systemFont", "Inter")))
         font_size = float(props.get("systemFontPointSize", 11.0))
         font_name = f"{font} {int(font_size) if font_size.is_integer() else font_size:g}"
-        icon_theme = str(props.get("iconTheme", "Cutefish"))
-        cursor_theme = str(props.get("cursorTheme", "default"))
-        cursor_size = int(props.get("cursorSize", 24))
+        icon_theme = _clean_ini(str(props.get("iconTheme", "Cutefish")))
+        cursor_theme = _clean_ini(str(props.get("cursorTheme", "default")))
+        cursor_size = max(16, min(96, int(props.get("cursorSize", 24))))
         gtk_theme = "Adwaita-dark" if dark else "Adwaita"
         scheme = "prefer-dark" if dark else "default"
 
-        gtk_ini_body = (
-            "[Settings]\n"
-            f"gtk-application-prefer-dark-theme={'true' if dark else 'false'}\n"
-            f"gtk-theme-name={gtk_theme}\n"
-            f"gtk-icon-theme-name={icon_theme}\n"
-            f"gtk-font-name={font_name}\n"
-            f"gtk-cursor-theme-name={cursor_theme}\n"
-            f"gtk-cursor-theme-size={cursor_size}\n"
-            "gtk-decoration-layout=close,minimize,maximize:\n"
-            "gtk-enable-animations=true\n"
-        )
+        settings = {
+            "gtk-application-prefer-dark-theme": "true" if dark else "false",
+            "gtk-theme-name": gtk_theme,
+            "gtk-icon-theme-name": icon_theme,
+            "gtk-font-name": font_name,
+            "gtk-cursor-theme-name": cursor_theme,
+            "gtk-cursor-theme-size": str(cursor_size),
+            "gtk-decoration-layout": "close,minimize,maximize:",
+            "gtk-enable-animations": "true",
+        }
         for ver in ("gtk-3.0", "gtk-4.0"):
-            ini_path = Path.home() / ".config" / ver / "settings.ini"
-            ini_path.parent.mkdir(parents=True, exist_ok=True)
-            ini_path.write_text(gtk_ini_body)
+            ini_path = Path(GLib.get_user_config_dir()) / ver / "settings.ini"
+            try:
+                self._write_settings(ini_path, settings)
+            except (OSError, GLib.Error) as exc:
+                log(f"write {ini_path}: {exc}")
 
         # Also mirror into default dconf backend (for GTK apps launched without GSETTINGS_BACKEND=keyfile).
         dconf_env = os.environ.copy()
@@ -392,8 +431,11 @@ class CutefishAutoBright:
             return True
         except GLib.Error:
             flag = Path.home() / ".config" / "lapis" / "autobright-cutefish"
-            if flag.exists():
-                return flag.read_text().strip() != "0"
+            try:
+                if flag.exists():
+                    return flag.read_text().strip() != "0"
+            except OSError:
+                pass
             return True
 
     def _sync_enabled(self) -> None:
@@ -500,12 +542,17 @@ def start_dt2w_monitor(session_bus: Gio.DBusConnection) -> None:
         log("gesture_stats absent; double-tap wake monitor skipped")
         return
 
-    def read_count(fd: int) -> int:
+    def read_count(fd: int) -> int | None:
         payload = os.pread(fd, 4096, 0)
         if not payload:
             raise OSError("touchscreen removed")
-        fields = dict(pair.split(b"=", 1) for pair in payload.split())
-        return int(fields[b"double_taps"])
+        for token in payload.split():
+            if b"=" not in token:
+                continue
+            key, val = token.split(b"=", 1)
+            if key == b"double_taps":
+                return int(val)
+        return None
 
     def worker() -> None:
         try:
@@ -514,9 +561,17 @@ def start_dt2w_monitor(session_bus: Gio.DBusConnection) -> None:
                 poller = select.poll()
                 poller.register(fd, select.POLLPRI)
                 last = read_count(fd)
+                if last is None:
+                    last = 0
                 log(f"double-tap wake monitor active (count={last})")
                 while poller.poll():
-                    count = read_count(fd)
+                    try:
+                        count = read_count(fd)
+                    except ValueError as exc:
+                        log(f"dt2w parse error: {exc}")
+                        continue
+                    if count is None:
+                        continue
                     if count > last:
                         try:
                             session_bus.call_sync(
@@ -587,7 +642,22 @@ class CutefishPenPeer:
         if shutil.which("cutefish-text-editor"):
             spawn_detached(["cutefish-text-editor"])
 
+    def _is_locked(self) -> bool:
+        try:
+            res = self.bus.call_sync(
+                TABLET_BUS, TABLET_PATH, "org.freedesktop.DBus.Properties", "Get",
+                GLib.Variant("(ss)", (TABLET_IFACE, "locked")),
+                GLib.VariantType.new("(v)"), Gio.DBusCallFlags.NO_AUTO_START, 1000, None,
+            )
+            return bool(res.unpack()[0])
+        except GLib.Error:
+            # The compositor may be restarting. Wait for an explicit unlock.
+            return True
+
     def _run_action(self, name: str) -> None:
+        if self._is_locked():
+            log(f"ignoring pen action while locked: {name}")
+            return
         log(f"pen action: {name}")
         if name == "screenshot":
             self._take_screenshot()
@@ -608,11 +678,13 @@ class CutefishPenPeer:
         if method == "RunAction":
             self._run_action(params.unpack()[0])
         elif method == "ShowToolbox":
-            self._call_float("ShowToolbox")
+            if not self._is_locked():
+                self._call_float("ShowToolbox")
         elif method == "Dismiss":
             self._call_float("Dismiss")
         elif method == "SetActive":
-            self._call_float("SetActive", params)
+            if not params.unpack()[0] or not self._is_locked():
+                self._call_float("SetActive", params)
         invocation.return_value(None)
 
     def _call_float(self, method: str, params=None) -> None:
@@ -631,7 +703,17 @@ class CutefishPenPeer:
 def acquire_instance_lock():
     runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     lock_path = runtime_dir / "lapis-cutefish-daemons.lock"
-    lock_file = lock_path.open("w")
+    # Open without O_TRUNC so a second instance never wipes the active PID before flock fails.
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    except OSError as exc:
+        log(f"cannot open instance lock: {exc}")
+        return None
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+        os.close(fd)
+        return None
+    lock_file = os.fdopen(fd, "r+")
     try:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -651,7 +733,7 @@ def main() -> int:
 
     lock_file = acquire_instance_lock()
     if lock_file is None:
-        log("another instance is already running; exiting")
+        log("instance lock unavailable, exiting")
         return 0
 
     start_shared_lapis_services()
@@ -730,8 +812,12 @@ def main() -> int:
         on_compositor_vanished,
     )
 
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
+    def on_unix_signal() -> bool:
+        stop()
+        return False
+
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, on_unix_signal)
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, on_unix_signal)
     log("ready")
     loop.run()
     lock_file.close()

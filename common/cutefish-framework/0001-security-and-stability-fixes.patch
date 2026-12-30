@@ -1,0 +1,244 @@
+diff --git a/clients/networkmanager/handler.cpp b/clients/networkmanager/handler.cpp
+index 0afdf95..32af573 100644
+--- a/clients/networkmanager/handler.cpp
++++ b/clients/networkmanager/handler.cpp
+@@ -14,6 +14,7 @@
+ #include <filesystem>
+ #include <regex>
+ #include <sys/stat.h>
++#include <unistd.h>
+ 
+ #include "base/file.h"
+ #include "base/process.h"
+@@ -925,6 +926,18 @@ void Handler::saveVpn(const std::string& connection, const VpnValues& form)
+                    Client::authorizedTimeout);
+ }
+ 
++// Keep the destination private from the first write, including when replacing
++// an existing public file. Publish only the complete export.
++static bool writePrivateExport(const std::string& file, std::string_view contents)
++{
++    if (file.empty() || file.find('\0') != std::string::npos || contents.empty())
++        return false;
++    const auto parent = std::filesystem::path(file).parent_path();
++    base::file::TemporaryFile temp(parent.empty() ? "." : parent.string(), ".cutefish-vpn-");
++    return temp.isValid() && ::fchmod(temp.fd(), 0600) == 0 && temp.write(contents)
++        && ::fsync(temp.fd()) == 0 && ::rename(temp.path().c_str(), file.c_str()) == 0;
++}
++
+ void Handler::exportVpn(const std::string& connection, const std::string& file)
+ {
+     if (vpn::kind(*m_client, connection) == "wireguard") {
+@@ -941,11 +954,10 @@ void Handler::exportVpn(const std::string& connection, const std::string& file)
+                 settings["wireguard"]["peers"] = value(wireguard->second, "peers");
+ 
+             // The file holds the private key.
+-            if (!base::file::writeAtomically(file, vpn::wireGuardConfig(settings))) {
++            if (!writePrivateExport(file, vpn::wireGuardConfig(settings))) {
+                 vpnExportFailed.emit(tr("The file can't be written."));
+                 return;
+             }
+-            chmod(file.c_str(), S_IRUSR | S_IWUSR);
+             vpnExported.emit(file);
+         });
+         return;
+@@ -953,15 +965,17 @@ void Handler::exportVpn(const std::string& connection, const std::string& file)
+ 
+     // The plugin's writer runs in nmcli, like its reader.
+     const std::string uuid = toString(m_client->setting(connection, "connection", "uuid"));
+-    runNmcli({"connection", "export", "uuid", uuid, file},
+-             [this, file](bool started, bool succeeded, const std::string&, const std::string& errorOutput) {
++    runNmcli({"connection", "export", "uuid", uuid},
++             [this, file](bool started, bool succeeded, const std::string& output, const std::string& errorOutput) {
+                  if (!started) {
+                      vpnExportFailed.emit(tr("nmcli, which writes VPN files, is not installed."));
+                      return;
+                  }
+                  const std::string message = text::trimmed(errorOutput);
+-                 if (succeeded)
++                 if (succeeded && writePrivateExport(file, output))
+                      vpnExported.emit(file);
++                 else if (succeeded)
++                     vpnExportFailed.emit(tr("The VPN file could not be made private."));
+                  else
+                      vpnExportFailed.emit(message.empty() ? std::string(tr("The VPN couldn't be written to a file."))
+                                                           : message);
+diff --git a/files/mime_sniffer.cpp b/files/mime_sniffer.cpp
+index a680035..1d5d31e 100644
+--- a/files/mime_sniffer.cpp
++++ b/files/mime_sniffer.cpp
+@@ -489,18 +489,18 @@ static bool globsExcluded(std::span<const TypeOverrides> earlier, const std::str
+ 
+ namespace {
+ 
+-// A mime.cache file, read trusting the offsets it holds.
++// Check each table before computing signed entry offsets within it.
+ class CacheFile
+ {
+ public:
+     explicit CacheFile(const std::string& path)
+     {
+-        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
++        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+         if (fd < 0)
+             return;
+ 
+         struct stat st;
+-        if (::fstat(fd, &st) == 0 && st.st_size >= 4) {
++        if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 32 && st.st_size <= INT32_MAX) {
+             void* data = ::mmap(nullptr, size_t(st.st_size), PROT_READ, MAP_PRIVATE, fd, 0);
+             if (data != MAP_FAILED) {
+                 m_data = static_cast<const uint8_t*>(data);
+@@ -542,8 +542,8 @@ public:
+ 
+         if (!matched) {
+             const int treeOffset = int(uint32(16));
+-            const int numRoots = int(uint32(treeOffset));
+-            const int firstRootOffset = int(uint32(treeOffset + 4));
++            const int numRoots = boundedCount(int(uint32(treeOffset)));
++            const int firstRootOffset = contains(treeOffset, 8) ? int(uint32(treeOffset + 4)) : -1;
+ 
+             matched = matchSuffixTree(result, earlier, numRoots, firstRootOffset, lowerFileName,
+                                       ptrdiff_t(lowerFileName.size()) - 1, false)
+@@ -560,13 +560,18 @@ public:
+     void findByMagic(std::string_view data, int* accuracy, const char** type) const
+     {
+         const int magicListOffset = int(uint32(24));
+-        const int numMatches = int(uint32(magicListOffset));
++        if (!contains(magicListOffset, 12))
++            return;
++        const int numMatches = boundedCount(int(uint32(magicListOffset)));
+         const int firstMatchOffset = int(uint32(magicListOffset + 8));
+ 
+-        for (int i = 0; i < numMatches; ++i) {
++        if (!contains(firstMatchOffset, size_t(numMatches) * 16))
++            return;
++        size_t budget = 100000;
++        for (int i = 0; i < numMatches && budget; ++i) {
+             const int offset = firstMatchOffset + i * 16;
+ 
+-            if (matchRule(int(uint32(offset + 8)), int(uint32(offset + 12)), data)) {
++            if (matchRule(int(uint32(offset + 8)), int(uint32(offset + 12)), data, budget)) {
+                 const int matchAccuracy = int(uint32(offset));
+ 
+                 if (matchAccuracy > *accuracy) {
+@@ -579,27 +584,53 @@ public:
+     }
+ 
+ private:
++    static int boundedCount(int count)
++    {
++        return count < 0 || count > 100000 ? 0 : count;
++    }
++
++    bool contains(int offset, size_t length) const
++    {
++        return offset >= 0 && size_t(offset) <= m_size && length <= m_size - size_t(offset);
++    }
++
+     uint16_t uint16(int offset) const
+     {
++        if (!contains(offset, 2))
++            return 0;
+         return uint16_t(m_data[offset] << 8 | m_data[offset + 1]);
+     }
+ 
+     uint32_t uint32(int offset) const
+     {
++        if (!contains(offset, 4))
++            return 0;
+         return uint32_t(m_data[offset]) << 24 | uint32_t(m_data[offset + 1]) << 16 | uint32_t(m_data[offset + 2]) << 8
+             | uint32_t(m_data[offset + 3]);
+     }
+ 
+-    const char* string(int offset) const { return reinterpret_cast<const char*>(m_data + offset); }
++    const char* string(int offset) const
++    {
++        if (!contains(offset, 1))
++            return "";
++        const char* text = reinterpret_cast<const char*>(m_data + offset);
++        if (!std::memchr(text, 0, m_size - size_t(offset)))
++            return "";
++        return text;
++    }
+ 
+     std::vector<Glob> globList(int offset) const
+     {
+         std::vector<Glob> globs;
+-        const int count = int(uint32(offset));
++        if (!contains(offset, 4))
++            return globs;
++        const uint32_t count = uint32(offset);
++        if (count > 100000 || !contains(offset + 4, size_t(count) * 12))
++            return globs;
+         globs.reserve(size_t(count));
+ 
+-        for (int i = 0; i < count; ++i) {
+-            const int entry = offset + 4 + 12 * i;
++        for (uint32_t i = 0; i < count; ++i) {
++            const int entry = offset + 4 + 12 * int(i);
+             const int flagsAndWeight = int(uint32(entry + 8));
+             globs.emplace_back(string(int(uint32(entry))), string(int(uint32(entry + 4))), flagsAndWeight & 0xff,
+                                flagsAndWeight & 0x100);
+@@ -632,7 +663,8 @@ private:
+                          int firstOffset, const std::u16string& fileName, ptrdiff_t charPos,
+                          bool caseSensitiveCheck) const
+     {
+-        if (charPos < 0)
++        if (charPos < 0 || numEntries <= 0 || numEntries > 100000
++            || !contains(firstOffset, size_t(numEntries) * 12))
+             return false;
+ 
+         const char16_t fileChar = fileName[size_t(charPos)];
+@@ -650,8 +682,10 @@ private:
+                 max = mid - 1;
+             } else {
+                 --charPos;
+-                const int numChildren = int(uint32(offset + 4));
++                const int numChildren = boundedCount(int(uint32(offset + 4)));
+                 const int childrenOffset = int(uint32(offset + 8));
++                if (!contains(childrenOffset, size_t(numChildren) * 12))
++                    return false;
+                 bool success = false;
+ 
+                 if (charPos > 0)
+@@ -686,21 +720,35 @@ private:
+         return false;
+     }
+ 
+-    bool matchRule(int numMatchlets, int firstOffset, std::string_view data) const
++    bool matchRule(int numMatchlets, int firstOffset, std::string_view data, size_t& budget, int depth = 0) const
+     {
+-        for (int matchlet = 0; matchlet < numMatchlets; ++matchlet) {
++        if (depth > 32)
++            return false;
++        numMatchlets = boundedCount(numMatchlets);
++        if (!contains(firstOffset, size_t(numMatchlets) * 32))
++            return false;
++        for (int matchlet = 0; matchlet < numMatchlets && budget; ++matchlet) {
++            --budget;
+             const int offset = firstOffset + matchlet * 32;
+             const int rangeStart = int(uint32(offset));
+             const int rangeLength = int(uint32(offset + 4));
+             const int valueLength = int(uint32(offset + 12));
+             const int maskOffset = int(uint32(offset + 20));
+ 
++            // Magic values and masks are counted binary data, not C strings.
++            const int valueOffset = int(uint32(offset + 16));
++            if (rangeStart < 0 || rangeLength <= 0 || valueLength <= 0
++                || size_t(rangeStart) > data.size() || size_t(valueLength) > data.size() - size_t(rangeStart)
++                || !contains(valueOffset, size_t(valueLength))
++                || (maskOffset && !contains(maskOffset, size_t(valueLength))))
++                continue;
+             if (!matchSubstring(data.data(), ptrdiff_t(data.size()), rangeStart, rangeLength, valueLength,
+-                                string(int(uint32(offset + 16))), maskOffset ? string(maskOffset) : nullptr))
++                                reinterpret_cast<const char*>(m_data + valueOffset),
++                                maskOffset ? reinterpret_cast<const char*>(m_data + maskOffset) : nullptr))
+                 continue;
+ 
+             const int numChildren = int(uint32(offset + 24));
+-            if (numChildren == 0 || matchRule(numChildren, int(uint32(offset + 28)), data))
++            if (numChildren == 0 || matchRule(numChildren, int(uint32(offset + 28)), data, budget, depth + 1))
+                 return true;
+         }
+ 

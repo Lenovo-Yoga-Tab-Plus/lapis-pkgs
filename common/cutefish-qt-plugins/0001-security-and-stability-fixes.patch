@@ -1,0 +1,23 @@
+diff --git a/imageformat/heif/heifhandler.cpp b/imageformat/heif/heifhandler.cpp
+index 842bd7d..a6ed5ee 100644
+--- a/imageformat/heif/heifhandler.cpp
++++ b/imageformat/heif/heifhandler.cpp
+@@ -94,7 +94,8 @@ bool HeifHandler::read(QImage *image)
+ 
+     // Asked for less, averaged straight from the decoder's plane: no copy at full size.
+     QImage result;
+-    if (m_scaledSize.isValid() && m_scaledSize.width() < width && m_scaledSize.height() < height) {
++    if (m_scaledSize.width() > 0 && m_scaledSize.height() > 0
++        && m_scaledSize.width() < width && m_scaledSize.height() < height) {
+         result = shrink(pixels, width, height, stride, alpha, m_scaledSize);
+     } else {
+         // Converting to the same format only wraps the decoder's plane, which is released below.
+@@ -133,6 +134,8 @@ void HeifHandler::setOption(ImageOption option, const QVariant &value)
+ QImage HeifHandler::shrink(const uint8_t *pixels, int width, int height, int stride, bool alpha,
+                            const QSize &target)
+ {
++    if (target.width() <= 0 || target.height() <= 0)
++        return {};
+     const int factor = qMax(1, qMin(width / target.width(), height / target.height()));
+     const int w = width / factor;
+     const int h = height / factor;

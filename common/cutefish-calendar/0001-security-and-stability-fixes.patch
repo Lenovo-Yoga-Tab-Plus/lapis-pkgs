@@ -1,0 +1,69 @@
+diff --git a/src/calendarmodel.cpp b/src/calendarmodel.cpp
+index b5f736e..d1fe543 100644
+--- a/src/calendarmodel.cpp
++++ b/src/calendarmodel.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include <base/file.h>
+ #include <base/i18n.h>
++#include <base/url.h>
+ #include <base/paths.h>
+ 
+ #include <algorithm>
+@@ -109,17 +110,10 @@ static EventData seriesData(const EventFile& file, const std::string& recurrence
+ // A file URL as a path; anything else as it is.
+ static std::string localPath(const std::string& file)
+ {
+-    if (!file.starts_with("file://"))
+-        return file;
+-    std::string path;
+-    const std::string_view encoded = std::string_view(file).substr(7);
+-    for (size_t i = 0; i < encoded.size(); ++i) {
+-        if (encoded[i] == '%' && i + 2 < encoded.size()) {
+-            path.push_back(char(std::stoi(std::string(encoded.substr(i + 1, 2)), nullptr, 16)));
+-            i += 2;
+-        } else {
+-            path.push_back(encoded[i]);
+-        }
++    const auto path = file.starts_with("file:") ? cutefish::base::url::toLocalFile(file).value_or("") : file;
++    for (unsigned char c : path) {
++        if (c < 0x20 || c == 0x7f)
++            return {};
+     }
+     return path;
+ }
+diff --git a/src/ui/dialogs.cpp b/src/ui/dialogs.cpp
+index c4031bc..a21bc6b 100644
+--- a/src/ui/dialogs.cpp
++++ b/src/ui/dialogs.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include <base/event_loop.h>
+ #include <base/i18n.h>
++#include <base/url.h>
+ #include <ui/application.h>
+ #include <ui/cell_layout.h>
+ #include <ui/color_provider.h>
+@@ -651,17 +652,12 @@ void SubscriptionDialog::accept()
+ 
+ static std::string fileNameOf(const std::string& file)
+ {
+-    std::string name = file.substr(file.find_last_of('/') + 1);
+-    std::string decoded;
+-    for (size_t i = 0; i < name.size(); ++i) {
+-        if (name[i] == '%' && i + 2 < name.size()) {
+-            decoded.push_back(char(std::stoi(name.substr(i + 1, 2), nullptr, 16)));
+-            i += 2;
+-        } else {
+-            decoded.push_back(name[i]);
+-        }
++    const auto path = file.starts_with("file:") ? cutefish::base::url::toLocalFile(file).value_or("") : file;
++    for (unsigned char c : path) {
++        if (c < 0x20 || c == 0x7f)
++            return {};
+     }
+-    return decoded;
++    return path.substr(path.find_last_of('/') + 1);
+ }
+ 
+ ImportDialog::ImportDialog(Window* parent, CalendarModel* model, std::vector<std::string> files)

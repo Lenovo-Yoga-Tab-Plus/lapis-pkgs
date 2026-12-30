@@ -1,0 +1,953 @@
+diff --git a/applicationsfolder/applicationsfolderservice.cpp b/applicationsfolder/applicationsfolderservice.cpp
+index 7f42bc9..29d2bf4 100644
+--- a/applicationsfolder/applicationsfolderservice.cpp
++++ b/applicationsfolder/applicationsfolderservice.cpp
+@@ -28,6 +28,7 @@ static const cutefish::base::LogCategory kLog("cutefish.applicationsfolder");
+ 
+ static constexpr char kAction[] = "org.cutefish.applications-folder.change";
+ static constexpr char kStagingPrefix[] = ".cutefish-staging-";
++static constexpr char kReleasedPrefix[] = ".cutefish-released-";
+ static constexpr char kPublishingPrefix[] = ".cutefish-publishing-";
+ static constexpr char kFailed[] = "org.cutefish.ApplicationsFolder.Error.Failed";
+ 
+@@ -62,7 +63,8 @@ static std::string uniqueName(const char *prefix)
+ static bool isPlainName(const std::string &name)
+ {
+     return !name.empty() && name != "." && name != ".." && name.find('/') == std::string::npos
+-            && !name.starts_with(kStagingPrefix) && !name.starts_with(kPublishingPrefix);
++            && !name.starts_with(kStagingPrefix) && !name.starts_with(kReleasedPrefix)
++            && !name.starts_with(kPublishingPrefix);
+ }
+ 
+ static bool groupId(const std::string &name, gid_t *gid)
+@@ -70,10 +72,16 @@ static bool groupId(const std::string &name, gid_t *gid)
+     struct group entry;
+     struct group *found = nullptr;
+     std::vector<char> buffer(16384);
+-    if (getgrnam_r(name.c_str(), &entry, buffer.data(), buffer.size(), &found) != 0 || !found)
+-        return false;
+-    *gid = found->gr_gid;
+-    return true;
++    if (getgrnam_r(name.c_str(), &entry, buffer.data(), buffer.size(), &found) == 0 && found) {
++        *gid = found->gr_gid;
++        return true;
++    }
++    if (name == "sudo"
++        && getgrnam_r("wheel", &entry, buffer.data(), buffer.size(), &found) == 0 && found) {
++        *gid = found->gr_gid;
++        return true;
++    }
++    return false;
+ }
+ 
+ static std::vector<std::string> childrenOf(int directory)
+@@ -112,6 +120,80 @@ static bool eraseAt(int parent, const std::string &name)
+     return ::unlinkat(parent, name.c_str(), 0) == 0;
+ }
+ 
++// Copies a staged tree into fresh root-owned inodes so the caller cannot
++// keep writable file descriptors or directory handles into /Applications.
++static bool copyTree(int srcParent, int dstParent, const std::string &name, uid_t owner, gid_t group)
++{
++    struct stat st;
++    if (::fstatat(srcParent, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
++        return false;
++    if (S_ISLNK(st.st_mode)) {
++        std::vector<char> target(size_t(st.st_size > 0 ? st.st_size : 4096) + 1, '\0');
++        const ssize_t len = ::readlinkat(srcParent, name.c_str(), target.data(), target.size() - 1);
++        if (len < 0 || size_t(len) >= target.size())
++            return false;
++        target[size_t(len)] = '\0';
++        if (::symlinkat(target.data(), dstParent, name.c_str()) != 0)
++            return false;
++        return ::fchownat(dstParent, name.c_str(), owner, group, AT_SYMLINK_NOFOLLOW) == 0;
++    }
++    if (S_ISREG(st.st_mode)) {
++        if (st.st_nlink > 1) {
++            errno = EMLINK;
++            return false;
++        }
++        Fd src(::openat(srcParent, name.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC));
++        struct stat opened;
++        if (src.value < 0 || ::fstat(src.value, &opened) != 0 || !S_ISREG(opened.st_mode)
++            || opened.st_ino != st.st_ino || opened.st_dev != st.st_dev || opened.st_nlink > 1)
++            return false;
++        const mode_t mode = (opened.st_mode & 0111) ? 0775 : 0664;
++        Fd dst(::openat(dstParent, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600));
++        if (dst.value < 0)
++            return false;
++        char buf[65536];
++        for (;;) {
++            const ssize_t n = ::read(src.value, buf, sizeof(buf));
++            if (n < 0) {
++                if (errno == EINTR)
++                    continue;
++                return false;
++            }
++            if (n == 0)
++                break;
++            ssize_t off = 0;
++            while (off < n) {
++                const ssize_t w = ::write(dst.value, buf + off, size_t(n - off));
++                if (w < 0) {
++                    if (errno == EINTR)
++                        continue;
++                    return false;
++                }
++                off += w;
++            }
++        }
++        return ::fchown(dst.value, owner, group) == 0 && ::fchmod(dst.value, mode) == 0;
++    }
++    if (!S_ISDIR(st.st_mode))
++        return false;
++
++    Fd src(::openat(srcParent, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
++    struct stat opened;
++    if (src.value < 0 || ::fstat(src.value, &opened) != 0 || !S_ISDIR(opened.st_mode)
++        || opened.st_ino != st.st_ino || opened.st_dev != st.st_dev)
++        return false;
++    if (::mkdirat(dstParent, name.c_str(), 0700) != 0)
++        return false;
++    Fd dst(::openat(dstParent, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
++    if (dst.value < 0)
++        return false;
++    for (const std::string &child : childrenOf(src.value)) {
++        if (!copyTree(src.value, dst.value, child, owner, group))
++            return false;
++    }
++    return ::fchown(dst.value, owner, group) == 0 && ::fchmod(dst.value, 02775) == 0;
++}
++
+ // Gives the tree to the owner and the group. Shared, it is the group's to
+ // change: folders 2775, programs 775, other files 664. Links keep their own
+ // target and only change hands; other kinds of file are refused.
+@@ -193,7 +275,7 @@ bool ApplicationsFolderService::exportTo(dbus::Connection *bus)
+     m_object->addMethod(
+             "publish", "ssb", "s",
+             [this](dbus::MethodCall &call) {
+-                withCaller(call, false, [this](dbus::MethodCall &request, uint32_t user) {
++                withCaller(call, true, [this](dbus::MethodCall &request, uint32_t user) {
+                     std::string staging;
+                     std::string name;
+                     bool replace = false;
+@@ -287,13 +369,15 @@ void ApplicationsFolderService::withCaller(dbus::MethodCall &call, bool ask,
+             std::chrono::minutes(10));
+ }
+ 
+-std::string ApplicationsFolderService::stagingName(uint32_t user, const std::string &path) const
++std::string ApplicationsFolderService::stagingName(uint32_t user, const std::string &path, bool allowReleased) const
+ {
+     const std::string prefix = m_paths.folder + '/';
+     if (!path.starts_with(prefix))
+         return {};
+     const std::string name = path.substr(prefix.size());
+-    if (!name.starts_with(kStagingPrefix) || name.find('/') != std::string::npos)
++    const bool validPrefix = name.starts_with(kStagingPrefix)
++            || (allowReleased && name.starts_with(kReleasedPrefix));
++    if (!validPrefix || name.find('/') != std::string::npos)
+         return {};
+     struct stat st;
+     if (::lstat(path.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != user)
+@@ -340,12 +424,15 @@ std::string ApplicationsFolderService::publish(uint32_t user, const std::string
+     Fd source(folder.value >= 0
+                       ? ::openat(folder.value, stagingFolder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                       : -1);
+-    if (source.value < 0) {
++    struct stat sourceStat {};
++    if (source.value < 0 || ::fstat(source.value, &sourceStat) != 0
++        || !S_ISDIR(sourceStat.st_mode) || sourceStat.st_uid != user) {
+         *error = failure("Cannot open", staging);
+         return {};
+     }
+ 
+-    // Out of the user's reach before it changes hands.
++    // Copy into fresh root-owned inodes inside a 0700 holding directory so the
++    // caller cannot retain open writable descriptors to published files.
+     const std::string publishing = uniqueName(kPublishingPrefix);
+     if (::mkdirat(folder.value, publishing.c_str(), 0700) != 0) {
+         *error = failure("Cannot make", publishing);
+@@ -357,12 +444,8 @@ std::string ApplicationsFolderService::publish(uint32_t user, const std::string
+         eraseAt(folder.value, stagingFolder);
+         return result;
+     };
+-    if (held.value < 0 || ::renameat(source.value, name.c_str(), held.value, name.c_str()) != 0) {
+-        *error = failure("Cannot take", name);
+-        return finish({});
+-    }
+-    if (!ownTree(held.value, name, m_paths.owner, group, true)) {
+-        *error = failure("Cannot share", name);
++    if (held.value < 0 || !copyTree(source.value, held.value, name, m_paths.owner, group)) {
++        *error = failure("Cannot copy", name);
+         return finish({});
+     }
+ 
+@@ -386,35 +469,52 @@ std::string ApplicationsFolderService::release(uint32_t user, const std::string
+         *error = "Not in the Applications folder: " + name;
+         return {};
+     }
+-    const std::string staging = prepare(user, error);
+-    if (staging.empty())
++    gid_t group = 0;
++    if (!groupId(m_paths.group, &group)) {
++        *error = "No group " + m_paths.group;
+         return {};
+-    const std::string stagingFolder = staging.substr(m_paths.folder.size() + 1);
++    }
+     Fd folder(::open(m_paths.folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+-    Fd target(folder.value >= 0
+-                      ? ::openat(folder.value, stagingFolder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+-                      : -1);
+-    if (target.value < 0 || ::renameat(folder.value, name.c_str(), target.value, name.c_str()) != 0) {
++    if (folder.value < 0) {
++        *error = failure("Cannot open", m_paths.folder);
++        return {};
++    }
++    const std::string releasedFolder = uniqueName(kReleasedPrefix);
++    if (::mkdirat(folder.value, releasedFolder.c_str(), 0700) != 0) {
++        *error = failure("Cannot make", releasedFolder);
++        return {};
++    }
++    Fd target(::openat(folder.value, releasedFolder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
++    if (target.value < 0 || ::fchown(target.value, user, group) != 0 || ::fchmod(target.value, 02775) != 0
++        || ::renameat(folder.value, name.c_str(), target.value, name.c_str()) != 0) {
+         *error = failure("Cannot take out", name);
+-        eraseAt(folder.value, stagingFolder);
++        eraseAt(folder.value, releasedFolder);
+         return {};
+     }
+     // The user's now, to move or delete as they like.
+     const struct passwd *account = ::getpwuid(user);
+     if (!ownTree(target.value, name, user, account ? account->pw_gid : gid_t(-1), false))
+         CF_WARNING(kLog) << "cutefish-applications-folder: not all of" << name << "changed hands";
+-    return staging;
++    return m_paths.folder + '/' + releasedFolder;
+ }
+ 
+ bool ApplicationsFolderService::discard(uint32_t user, const std::string &staging, std::string *error) const
+ {
+-    const std::string stagingFolder = stagingName(user, staging);
++    const std::string stagingFolder = stagingName(user, staging, true);
+     if (stagingFolder.empty()) {
+         *error = "Not a staging folder: " + staging;
+         return false;
+     }
+     Fd folder(::open(m_paths.folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+-    if (folder.value < 0 || !eraseAt(folder.value, stagingFolder)) {
++    Fd target(folder.value >= 0
++                      ? ::openat(folder.value, stagingFolder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
++                      : -1);
++    struct stat st {};
++    if (target.value < 0 || ::fstat(target.value, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != user) {
++        *error = failure("Cannot discard", staging);
++        return false;
++    }
++    if (!eraseAt(folder.value, stagingFolder)) {
+         *error = failure("Cannot discard", staging);
+         return false;
+     }
+diff --git a/applicationsfolder/applicationsfolderservice.h b/applicationsfolder/applicationsfolderservice.h
+index f362ef1..e105dff 100644
+--- a/applicationsfolder/applicationsfolderservice.h
++++ b/applicationsfolder/applicationsfolderservice.h
+@@ -53,7 +53,7 @@ private:
+     void withCaller(cutefish::base::dbus::MethodCall &call, bool ask,
+                     std::function<void(cutefish::base::dbus::MethodCall &, uint32_t)> then);
+     // The staging folder's name when `path` is one the user owns.
+-    std::string stagingName(uint32_t user, const std::string &path) const;
++    std::string stagingName(uint32_t user, const std::string &path, bool allowReleased = false) const;
+ 
+     Paths m_paths;
+     cutefish::base::Timer m_idleTimer;
+diff --git a/common/detached_process.cpp b/common/detached_process.cpp
+index da00679..01ac5b9 100644
+--- a/common/detached_process.cpp
++++ b/common/detached_process.cpp
+@@ -110,6 +110,8 @@ pid_t startDetached(const std::vector<std::string>& command, const std::string&
+             loop->unwatch(*watch);
+             ::close(pidfd);
+         });
++        if (*watch == 0)
++            ::close(pidfd);
+     } else if (pidfd >= 0) {
+         ::close(pidfd);
+     }
+diff --git a/cutefish-services/crash/crashmanager.cpp b/cutefish-services/crash/crashmanager.cpp
+index 52bff0d..99808ce 100644
+--- a/cutefish-services/crash/crashmanager.cpp
++++ b/cutefish-services/crash/crashmanager.cpp
+@@ -41,6 +41,9 @@ static std::optional<DesktopEntry> lookupEntry(const std::string &id)
+     if (!bundle::bundlePath(id).empty())
+         return bundle::read(id, {});
+ 
++    if (id.empty() || id.find('/') != std::string::npos || id.find('\0') != std::string::npos
++        || id == "." || id == "..")
++        return std::nullopt;
+     for (const std::string &directory : ApplicationRegistry::desktopPaths()) {
+         const std::string path = directory + '/' + id + ".desktop";
+         if (const auto contents = file::read(path))
+diff --git a/cutefish-services/permissions/permissionprompt.cpp b/cutefish-services/permissions/permissionprompt.cpp
+index 88a61ea..39e5b8c 100644
+--- a/cutefish-services/permissions/permissionprompt.cpp
++++ b/cutefish-services/permissions/permissionprompt.cpp
+@@ -534,6 +534,9 @@ PermissionPrompt::Application PermissionPrompt::describeApplication(const std::s
+         }
+         return result;
+     }
++    if (appId.find('/') != std::string::npos || appId.find('\0') != std::string::npos
++        || appId == "." || appId == "..")
++        return result;
+     for (const std::string &directory : base::ApplicationRegistry::desktopPaths()) {
+         const std::string path = directory + '/' + appId + ".desktop";
+         const auto contents = base::file::read(path);
+diff --git a/cutefish-services/vdagent/vdagentprotocol.cpp b/cutefish-services/vdagent/vdagentprotocol.cpp
+index 6ebdb57..f8c8f8c 100644
+--- a/cutefish-services/vdagent/vdagentprotocol.cpp
++++ b/cutefish-services/vdagent/vdagentprotocol.cpp
+@@ -94,8 +94,12 @@ void ChunkReader::extract(std::vector<Message> &messages)
+         }
+         if (size > m_maxMessageData) {
+             const size_t available = m_message.size() - kMessageHeaderSize;
+-            m_message.clear();
+-            m_skip = size - available;
++            if (available >= size) {
++                m_message.erase(0, kMessageHeaderSize + size);
++            } else {
++                m_message.clear();
++                m_skip = size - available;
++            }
+             continue;
+         }
+         if (m_message.size() < kMessageHeaderSize + size)
+diff --git a/cutefish-services/vdagent/waylandguestclipboard.cpp b/cutefish-services/vdagent/waylandguestclipboard.cpp
+index 6ed02be..8432000 100644
+--- a/cutefish-services/vdagent/waylandguestclipboard.cpp
++++ b/cutefish-services/vdagent/waylandguestclipboard.cpp
+@@ -62,6 +62,7 @@ public:
+         Private *owner = nullptr;
+         Fetch fetch;
+         std::vector<std::unique_ptr<PipeTransfer>> writes;
++        size_t pendingFetches = 0;
+         std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+ 
+         ~Source()
+@@ -319,16 +320,24 @@ public:
+             return;
+         }
+         std::erase_if(from->writes, [](const auto &write) { return write->isFinished(); });
+-        if (std::strcmp(mime, kServicesMarker) == 0) {
+-            from->writes.push_back(std::make_unique<PipeTransfer>(fd, true, "1", kMaxPayload, nullptr));
++        if (from->writes.size() + from->pendingFetches >= 16) {
++            close(fd);
+             return;
+         }
+-        if (from->writes.size() >= 16) {
+-            close(fd);
++        if (std::strcmp(mime, kServicesMarker) == 0) {
++            from->writes.push_back(std::make_unique<PipeTransfer>(fd, true, "1", kMaxPayload, nullptr,
++                                                                  kTransferTimeout));
+             return;
+         }
++        ++from->pendingFetches;
+         from->fetch(mime, [this, fd, alive = std::weak_ptr<bool>(from->alive), from](bool ok, std::string data) {
+-            if (!ok || !alive.lock() || from != source.get()) {
++            if (!alive.lock()) {
++                close(fd);
++                return;
++            }
++            if (from->pendingFetches > 0)
++                --from->pendingFetches;
++            if (!ok || from != source.get()) {
+                 close(fd);
+                 return;
+             }
+diff --git a/locales/localesservice.cpp b/locales/localesservice.cpp
+index d86398b..73ba8bb 100644
+--- a/locales/localesservice.cpp
++++ b/locales/localesservice.cpp
+@@ -15,6 +15,7 @@
+ #include <locale.h>
+ #include <map>
+ #include <optional>
++#include <set>
+ #include <tuple>
+ #include <unistd.h>
+ 
+@@ -167,13 +168,19 @@ void LocalesService::generate(dbus::MethodCall &call)
+ 
+     std::vector<std::string> requested;
+     call.read(requested);
++    constexpr size_t kMaxLocalesPerCall = 64;
++    if (requested.size() > kMaxLocalesPerCall) {
++        call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Too many locales requested");
++        return;
++    }
+     std::vector<std::string> names;
++    std::set<std::string> seen;
+     for (const std::string &name : requested) {
+         if (!isSupported(name)) {
+             call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Not a locale that can be generated: " + name);
+             return;
+         }
+-        if (!isGenerated(name))
++        if (seen.insert(name).second && !isGenerated(name))
+             names.push_back(name);
+     }
+     if (names.empty()) {
+@@ -206,6 +213,11 @@ void LocalesService::generate(dbus::MethodCall &call)
+                     request.replyError("org.freedesktop.DBus.Error.AccessDenied", "Not authorized to generate locales");
+                     return;
+                 }
++                constexpr size_t kMaxPendingJobs = 32;
++                if (m_jobs.size() >= kMaxPendingJobs) {
++                    request.replyError("org.cutefish.Locales.Error.Failed", "Too many pending locale jobs");
++                    return;
++                }
+                 m_jobs.push_back({request, names});
+                 if (m_jobs.size() == 1)
+                     runNext();
+@@ -225,6 +237,10 @@ void LocalesService::runNext()
+ 
+     const std::string name = job.names.back();
+     job.names.pop_back();
++    if (isGenerated(name)) {
++        runNext();
++        return;
++    }
+     if (!enableInLocaleGen(name)) {
+         finishJob(false);
+         return;
+diff --git a/polkit-agent/dialog.cpp b/polkit-agent/dialog.cpp
+index 8915270..edef080 100644
+--- a/polkit-agent/dialog.cpp
++++ b/polkit-agent/dialog.cpp
+@@ -4,6 +4,7 @@
+ #include "dialog.h"
+ 
+ #include <cmath>
++#include <string.h>
+ 
+ #include "ui/cell_layout.h"
+ #include "ui/dialog_window.h"
+@@ -66,7 +67,17 @@ Dialog::Dialog(const std::string &message, const std::string &identity)
+ {
+ }
+ 
+-Dialog::~Dialog() = default;
++Dialog::~Dialog()
++{
++    clearPassword();
++}
++
++void Dialog::clearPassword()
++{
++    if (!m_password.empty())
++        explicit_bzero(m_password.data(), m_password.size());
++    m_password.clear();
++}
+ 
+ void Dialog::show()
+ {
+@@ -174,6 +185,7 @@ void Dialog::ready()
+ 
+ void Dialog::authenticationFailure()
+ {
++    clearPassword();
+     if (!m_passwordInput)
+         return;
+     // Enter would otherwise send the rejected password again.
+diff --git a/polkit-agent/dialog.h b/polkit-agent/dialog.h
+index d1bc9df..10153cb 100644
+--- a/polkit-agent/dialog.h
++++ b/polkit-agent/dialog.h
+@@ -30,6 +30,7 @@ public:
+ 
+     // PAM rejected the answer: the field empties for another try.
+     void authenticationFailure();
++    void clearPassword();
+ 
+     // PAM asks; an empty prompt shows the dialog's own placeholder.
+     void setRequest(const std::string &prompt, bool echo);
+diff --git a/polkit-agent/polkitagentlistener.cpp b/polkit-agent/polkitagentlistener.cpp
+index 42c5d04..bace85b 100644
+--- a/polkit-agent/polkitagentlistener.cpp
++++ b/polkit-agent/polkitagentlistener.cpp
+@@ -6,6 +6,7 @@
+ #include "dialog.h"
+ 
+ #include <pwd.h>
++#include <string.h>
+ #include <unistd.h>
+ 
+ #include "base/event_loop.h"
+@@ -43,6 +44,13 @@ static std::string loginSessionId(dbus::Connection *bus)
+     return properties.property<std::string>("Id").value_or(std::string());
+ }
+ 
++static void wipeString(std::string &s)
++{
++    if (!s.empty())
++        explicit_bzero(s.data(), s.size());
++    s.clear();
++}
++
+ static std::string userName(uint32_t uid)
+ {
+     const struct passwd *entry = getpwuid(uid);
+@@ -79,10 +87,17 @@ PolKitAgentListener::PolKitAgentListener(dbus::Connection *bus)
+ 
+ PolKitAgentListener::~PolKitAgentListener()
+ {
++    clearResponse();
+     releaseSession();
+     releaseDialog();
+ }
+ 
++void PolKitAgentListener::clearResponse()
++{
++    m_hasResponse = false;
++    wipeString(m_response);
++}
++
+ bool PolKitAgentListener::registerAgent(const std::string &objectPath)
+ {
+     if (!m_bus)
+@@ -94,9 +109,11 @@ bool PolKitAgentListener::registerAgent(const std::string &objectPath)
+                             beginAuthentication(call);
+                         },
+                         {{"actionId", "message", "iconName", "details", "cookie", "identities"}, {}});
+-    m_object->addMethod("CancelAuthentication", [this](const std::string &cookie) {
+-        cancelAuthentication(cookie);
+-    }, {{"cookie"}, {}});
++    m_object->addMethod("CancelAuthentication", "s", "",
++                        [this](dbus::MethodCall &call) {
++                            cancelAuthentication(call);
++                        },
++                        {{"cookie"}, {}});
+     if (!m_object->publish()) {
+         CF_WARNING(log()) << "Cannot export the authentication agent on the system bus";
+         return false;
+@@ -119,6 +136,11 @@ bool PolKitAgentListener::registerAgent(const std::string &objectPath)
+             onPolkitOwnerChanged(oldOwner, newOwner);
+     });
+ 
++    const dbus::Proxy dbusDaemon(m_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus");
++    m_polkitOwner = dbusDaemon.call("GetNameOwner", std::string(polkitService))
++                            .value<std::string>()
++                            .value_or(std::string());
++
+     return sendRegistration();
+ }
+ 
+@@ -146,6 +168,8 @@ bool PolKitAgentListener::sendRegistration()
+ 
+ void PolKitAgentListener::onPolkitOwnerChanged(const std::string &oldOwner, const std::string &newOwner)
+ {
++    m_polkitOwner = newOwner;
++
+     // The requests belong to the polkitd that is gone; their cookies mean
+     // nothing to the next one.
+     if (!oldOwner.empty())
+@@ -160,8 +184,7 @@ void PolKitAgentListener::dropRequests()
+     releaseSession();
+     releaseDialog();
+ 
+-    m_hasResponse = false;
+-    m_response.clear();
++    clearResponse();
+     m_requestPending = false;
+ 
+     while (!m_queue.empty()) {
+@@ -173,6 +196,11 @@ void PolKitAgentListener::dropRequests()
+ 
+ void PolKitAgentListener::beginAuthentication(dbus::MethodCall &call)
+ {
++    if (m_polkitOwner.empty() || call.message().sender() != m_polkitOwner) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only polkitd may request authentication");
++        return;
++    }
++
+     std::string actionId;
+     std::string message;
+     std::string iconName;
+@@ -194,12 +222,16 @@ void PolKitAgentListener::beginAuthentication(dbus::MethodCall &call)
+             continue;
+ 
+         const auto uidValue = identityDetails.find("uid");
+-        const uint32_t uid = uidValue == identityDetails.end() ? 0 : uidValue->second.value<uint32_t>();
++        if (uidValue == identityDetails.end())
++            continue;
++        const auto uid = uidValue->second.get<uint32_t>();
++        if (!uid)
++            continue;
+ 
+-        if (user.empty() || uid == sessionUid)
+-            user = userName(uid);
++        if (user.empty() || *uid == sessionUid)
++            user = userName(*uid);
+ 
+-        if (uid == sessionUid)
++        if (*uid == sessionUid)
+             break;
+     }
+ 
+@@ -213,8 +245,19 @@ void PolKitAgentListener::beginAuthentication(dbus::MethodCall &call)
+     startNext();
+ }
+ 
+-void PolKitAgentListener::cancelAuthentication(const std::string &cookie)
++void PolKitAgentListener::cancelAuthentication(dbus::MethodCall &call)
+ {
++    if (m_polkitOwner.empty() || call.message().sender() != m_polkitOwner) {
++        call.replyError("org.freedesktop.DBus.Error.AccessDenied", "Only polkitd may cancel authentication");
++        return;
++    }
++
++    std::string cookie;
++    if (!call.read(cookie)) {
++        call.replyError("org.freedesktop.DBus.Error.InvalidArgs", "Unexpected arguments");
++        return;
++    }
++
+     for (size_t i = 0; i < m_queue.size(); ++i) {
+         if (m_queue[i].cookie != cookie)
+             continue;
+@@ -227,8 +270,11 @@ void PolKitAgentListener::cancelAuthentication(const std::string &cookie)
+             reply(request, Withdrawn);
+         }
+ 
++        call.reply();
+         return;
+     }
++
++    call.reply();
+ }
+ 
+ void PolKitAgentListener::startNext()
+@@ -258,8 +304,7 @@ void PolKitAgentListener::startSession()
+ {
+     const Request &request = m_queue.front();
+ 
+-    m_hasResponse = false;
+-    m_response.clear();
++    clearResponse();
+     m_requestPending = false;
+ 
+     m_session = std::make_unique<AuthSession>();
+@@ -308,8 +353,7 @@ void PolKitAgentListener::finishCurrent(Outcome outcome)
+     releaseSession();
+     releaseDialog();
+ 
+-    m_hasResponse = false;
+-    m_response.clear();
++    clearResponse();
+     m_requestPending = false;
+ 
+     Request request = std::move(m_queue.front());
+@@ -338,8 +382,7 @@ void PolKitAgentListener::onRequest(const std::string &prompt, bool echo)
+ {
+     if (m_hasResponse) {
+         m_session->respond(m_response);
+-        m_hasResponse = false;
+-        m_response.clear();
++        clearResponse();
+         return;
+     }
+ 
+@@ -372,16 +415,19 @@ void PolKitAgentListener::onCompleted(bool gainedAuthorization)
+ 
+ void PolKitAgentListener::onDialogAccepted()
+ {
+-    const std::string response = m_dialog->password();
++    std::string response = m_dialog->password();
++    m_dialog->clearPassword();
+ 
+     m_dialog->setNotice({}, false);
+ 
+     if (m_requestPending && m_session) {
+         m_requestPending = false;
+         m_session->respond(response);
++        wipeString(response);
+         return;
+     }
+ 
+-    m_response = response;
++    clearResponse();
++    m_response = std::move(response);
+     m_hasResponse = true;
+ }
+diff --git a/polkit-agent/polkitagentlistener.h b/polkit-agent/polkitagentlistener.h
+index e9ebc79..c6c424b 100644
+--- a/polkit-agent/polkitagentlistener.h
++++ b/polkit-agent/polkitagentlistener.h
+@@ -50,7 +50,8 @@ private:
+     };
+ 
+     void beginAuthentication(cutefish::base::dbus::MethodCall &call);
+-    void cancelAuthentication(const std::string &cookie);
++    void cancelAuthentication(cutefish::base::dbus::MethodCall &call);
++    void clearResponse();
+ 
+     bool sendRegistration();
+     void onPolkitOwnerChanged(const std::string &oldOwner, const std::string &newOwner);
+@@ -70,6 +71,7 @@ private:
+ 
+     cutefish::base::dbus::Connection *m_bus;
+     std::string m_objectPath;
++    std::string m_polkitOwner;
+     std::unique_ptr<cutefish::base::dbus::Object> m_object;
+     cutefish::base::dbus::Match m_ownerChanged;
+ 
+diff --git a/privacy/captureswitches.cpp b/privacy/captureswitches.cpp
+index cc3a7c2..d526a6c 100644
+--- a/privacy/captureswitches.cpp
++++ b/privacy/captureswitches.cpp
+@@ -101,8 +101,17 @@ void CaptureSwitches::setLocked(bool locked)
+             m_watch = cutefish::base::EventLoop::current()->watch(m_inotify, EPOLLIN, [this](uint32_t) {
+                 readEvents();
+             });
++            if (!m_watch) {
++                CF_WARNING(kLog) << "cutefish-privacy: cannot watch" << m_deviceDirectory;
++                ::close(m_inotify);
++                m_inotify = -1;
++            }
+         } else {
+             CF_WARNING(kLog) << "cutefish-privacy: cannot watch" << m_deviceDirectory << ::strerror(errno);
++            if (m_inotify >= 0) {
++                ::close(m_inotify);
++                m_inotify = -1;
++            }
+         }
+     }
+ 
+diff --git a/screenrecorder/audiocapture.cpp b/screenrecorder/audiocapture.cpp
+index 1ea32a4..b897b26 100644
+--- a/screenrecorder/audiocapture.cpp
++++ b/screenrecorder/audiocapture.cpp
+@@ -2,6 +2,7 @@
+ #include "encoder.h"
+ #include "monotonic.h"
+ 
++#include <algorithm>
+ #include <spa/param/audio/format-utils.h>
+ 
+ const pw_stream_events AudioCapture::s_events = [] {
+@@ -44,6 +45,7 @@ bool AudioCapture::start(const std::string &target, std::string *error)
+                                     properties, &s_events, this);
+     if (!m_stream) {
+         pw_thread_loop_unlock(m_loop);
++        stop();
+         *error = "cannot create a PipeWire stream";
+         return false;
+     }
+@@ -63,6 +65,7 @@ bool AudioCapture::start(const std::string &target, std::string *error)
+             params, 1);
+     if (result < 0 || pw_thread_loop_start(m_loop) < 0) {
+         pw_thread_loop_unlock(m_loop);
++        stop();
+         *error = "cannot connect to the microphone";
+         return false;
+     }
+@@ -90,14 +93,21 @@ void AudioCapture::process()
+     pw_buffer *buffer = pw_stream_dequeue_buffer(m_stream);
+     if (!buffer)
+         return;
+-    const spa_data &data = buffer->buffer->datas[0];
+-    if (data.data && data.chunk && data.chunk->size > 0 && onSamples) {
+-        const auto *samples = reinterpret_cast<const float *>(static_cast<const char *>(data.data)
+-                                                              + data.chunk->offset);
+-        const int64_t frames = data.chunk->size / int64_t(sizeof(float) * Encoder::kChannels);
+-        // The buffer is complete now; its first sample is that much older.
+-        const int64_t capturedNs = monotonicNs() - frames * 1000000000 / Encoder::kSampleRate;
+-        onSamples(std::vector<float>(samples, samples + frames * Encoder::kChannels), capturedNs);
++    if (buffer->buffer && buffer->buffer->n_datas > 0) {
++        const spa_data &data = buffer->buffer->datas[0];
++        if (data.data && data.chunk && data.maxsize > 0 && onSamples) {
++            const uint32_t offset = std::min(data.chunk->offset, data.maxsize);
++            const uint32_t size = std::min(data.chunk->size, data.maxsize - offset);
++            const size_t frameBytes = sizeof(float) * Encoder::kChannels;
++            if (size >= frameBytes && (offset % alignof(float)) == 0) {
++                const auto *samples = reinterpret_cast<const float *>(
++                        static_cast<const char *>(data.data) + offset);
++                const int64_t frames = int64_t(size / frameBytes);
++                // The buffer is complete now; its first sample is that much older.
++                const int64_t capturedNs = monotonicNs() - frames * 1000000000 / Encoder::kSampleRate;
++                onSamples(std::vector<float>(samples, samples + frames * Encoder::kChannels), capturedNs);
++            }
++        }
+     }
+     pw_stream_queue_buffer(m_stream, buffer);
+ }
+diff --git a/screenrecorder/encoder.cpp b/screenrecorder/encoder.cpp
+index df8bfed..abd2985 100644
+--- a/screenrecorder/encoder.cpp
++++ b/screenrecorder/encoder.cpp
+@@ -408,8 +408,11 @@ unsigned int Encoder::importSurface(const DmaBuf &dmabuf, int buffer)
+     descriptor.width = uint32_t(dmabuf.size.width());
+     descriptor.height = uint32_t(dmabuf.size.height());
+     descriptor.num_objects = 1;
++    const off_t fdSize = lseek(dmabuf.fd, 0, SEEK_END);
++    if (fdSize <= 0)
++        return VA_INVALID_SURFACE;
+     descriptor.objects[0].fd = dmabuf.fd;
+-    descriptor.objects[0].size = uint32_t(lseek(dmabuf.fd, 0, SEEK_END));
++    descriptor.objects[0].size = uint32_t(fdSize);
+     descriptor.objects[0].drm_format_modifier = dmabuf.modifier;
+     descriptor.num_layers = 1;
+     descriptor.layers[0].drm_format = dmabuf.format;
+@@ -473,9 +476,11 @@ bool Encoder::convertDmaBuf(const DmaBuf &dmabuf, int buffer, const Rect &crop)
+         != VA_STATUS_SUCCESS)
+         return false;
+     VAStatus status = vaBeginPicture(m_display, m_vppContext, target);
+-    if (status == VA_STATUS_SUCCESS)
++    VAStatus ended = VA_STATUS_ERROR_OPERATION_FAILED;
++    if (status == VA_STATUS_SUCCESS) {
+         status = vaRenderPicture(m_display, m_vppContext, &parameterBuffer, 1);
+-    const VAStatus ended = vaEndPicture(m_display, m_vppContext);
++        ended = vaEndPicture(m_display, m_vppContext);
++    }
+     vaDestroyBuffer(m_display, parameterBuffer);
+     // The capture buffer goes back to the compositor once the GPU has read it.
+     return status == VA_STATUS_SUCCESS && ended == VA_STATUS_SUCCESS
+diff --git a/screenrecorder/recorder.cpp b/screenrecorder/recorder.cpp
+index fdeeb79..107e783 100644
+--- a/screenrecorder/recorder.cpp
++++ b/screenrecorder/recorder.cpp
+@@ -7,7 +7,10 @@
+ #include "base/event_loop.h"
+ 
+ #include <cstdio>
++#include <cstdlib>
++#include <fcntl.h>
+ #include <filesystem>
++#include <unistd.h>
+ 
+ #include <sys/epoll.h>
+ 
+@@ -102,8 +105,19 @@ bool Recorder::start(std::string *error)
+     m_encoder->onFinished = [this](bool ok, const std::string &error) {
+         toMain([this, ok, error] { onEncoderFinished(ok, error); });
+     };
++    const std::filesystem::path targetPath(m_options.path);
++    const std::filesystem::path directory = targetPath.has_parent_path() ? targetPath.parent_path() : ".";
++    std::string pattern = (directory / ("." + targetPath.filename().string() + ".XXXXXX.part")).string();
++    const int partialFd = ::mkostemps(pattern.data(), 5, O_CLOEXEC);
++    if (partialFd < 0) {
++        *error = "cannot create temporary recording file";
++        return false;
++    }
++    ::close(partialFd);
++    m_partialPath = pattern;
++
+     m_encoderThread.start();
+-    m_encoderThread.post([encoder = m_encoder.get(), path = partialPath(), audio = m_options.microphone] {
++    m_encoderThread.post([encoder = m_encoder.get(), path = m_partialPath, audio = m_options.microphone] {
+         encoder->open(path, audio);
+     });
+ 
+@@ -254,23 +268,25 @@ void Recorder::onEncoderFinished(bool ok, const std::string &error)
+ 
+     std::string message = error;
+     std::error_code ignored;
++    const std::string partial = partialPath();
+     if (ok) {
+-        std::filesystem::remove(m_options.path, ignored);
+         std::error_code renamed;
+-        std::filesystem::rename(partialPath(), m_options.path, renamed);
++        std::filesystem::rename(partial, m_options.path, renamed);
+         if (renamed) {
+             ok = false;
+             message = "cannot name the recording " + m_options.path;
+         }
+     }
+-    if (!ok)
+-        std::filesystem::remove(partialPath(), ignored);
++    if (!ok && !partial.empty())
++        std::filesystem::remove(partial, ignored);
+     if (onFinished)
+         onFinished(ok, message);
+ }
+ 
+ std::string Recorder::partialPath() const
+ {
++    if (!m_partialPath.empty())
++        return m_partialPath;
+     const std::filesystem::path path(m_options.path);
+     const std::filesystem::path directory = path.has_parent_path() ? path.parent_path() : ".";
+     return (directory / ("." + path.filename().string() + ".part")).string();
+diff --git a/screenrecorder/recorder.h b/screenrecorder/recorder.h
+index fe0a2e1..6f7774f 100644
+--- a/screenrecorder/recorder.h
++++ b/screenrecorder/recorder.h
+@@ -81,6 +81,7 @@ private:
+     TaskThread m_encoderThread;
+     std::unique_ptr<Encoder> m_encoder;
+     cutefish::base::Rect m_outputGeometry;
++    std::string m_partialPath;
+     bool m_stopping = false;
+     bool m_done = false;
+ };
+diff --git a/session/processmanager.cpp b/session/processmanager.cpp
+index 2e3d355..9baa6b3 100644
+--- a/session/processmanager.cpp
++++ b/session/processmanager.cpp
+@@ -118,6 +118,10 @@ ProcessManager::~ProcessManager()
+ {
+     stopShellAndDaemons();
+     m_compositorProcess->stop();
++    if (!m_fallbackRuntimeDir.empty()) {
++        std::error_code ignored;
++        std::filesystem::remove_all(m_fallbackRuntimeDir, ignored);
++    }
+ }
+ 
+ void ProcessManager::start()
+@@ -127,8 +131,16 @@ void ProcessManager::start()
+     m_started = true;
+ 
+     m_waylandSocket = environmentValue("WAYLAND_DISPLAY", "cutefish-0");
+-    const std::string runtimeDir = environmentValue("XDG_RUNTIME_DIR", "/tmp");
+-    m_controlSocket = runtimeDir + '/' + m_waylandSocket + "-shell.control";
++    std::string runtimeDir = environmentValue("XDG_RUNTIME_DIR");
++    if (runtimeDir.empty()) {
++        // Never place the privileged control socket directly in world-writable /tmp.
++        std::string pattern = "/tmp/cutefish-session-XXXXXX";
++        if (mkdtemp(pattern.data())) {
++            m_fallbackRuntimeDir = pattern;
++            runtimeDir = pattern;
++        }
++    }
++    m_controlSocket = runtimeDir.empty() ? std::string() : (runtimeDir + '/' + m_waylandSocket + "-shell.control");
+ 
+     unsetenv("DISPLAY");
+     unsetenv("XAUTHORITY");
+diff --git a/session/processmanager.h b/session/processmanager.h
+index cdb5ac5..e404eff 100644
+--- a/session/processmanager.h
++++ b/session/processmanager.h
+@@ -92,6 +92,7 @@ private:
+     bool m_ending = false;
+     std::string m_waylandSocket;
+     std::string m_controlSocket;
++    std::string m_fallbackRuntimeDir;
+     std::map<std::string, std::unique_ptr<cutefish::base::Process>> m_coreProcesses;
+     std::map<std::string, std::unique_ptr<RestartPolicy>> m_restartPolicies;
+ };
+diff --git a/session/shellconnection.cpp b/session/shellconnection.cpp
+index 4b03654..c2b0c56 100644
+--- a/session/shellconnection.cpp
++++ b/session/shellconnection.cpp
+@@ -62,6 +62,13 @@ bool ShellConnection::connectToCompositor(const std::string& path, int timeoutMs
+             return false;
+ 
+         if (::connect(fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0) {
++            ucred peer {};
++            socklen_t len = sizeof(peer);
++            if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) != 0 || peer.uid != getuid()) {
++                CF_WARNING(sessionLog()) << "Rejected compositor control socket owned by unexpected user";
++                close(fd);
++                return false;
++            }
+             m_fd = fd;
+             break;
+         }

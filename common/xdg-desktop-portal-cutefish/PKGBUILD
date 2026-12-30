@@ -1,6 +1,6 @@
 pkgname=xdg-desktop-portal-cutefish
 pkgver=1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='XDG Desktop Portal backend for CutefishOS'
 arch=('aarch64')
 url='https://github.com/cutefishos/xdg-desktop-portal-cutefish'
@@ -10,15 +10,16 @@ makedepends=('git' 'cmake' 'ninja')
 _commit=00b5828a55b5f103cfbe84dc91ee7011c965b1bb
 source=(
   "git+https://github.com/cutefishos/xdg-desktop-portal-cutefish.git#commit=${_commit}"
+  '0001-security-and-stability-fixes.patch'
 )
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP')
 
 prepare() {
   cd "$srcdir/xdg-desktop-portal-cutefish"
   for fscript in scripts/fetch-*.sh; do
     if [ -f "$fscript" ]; then bash "$fscript"; fi
   done
-
+  patch --batch --forward -p1 -i "$srcdir/0001-security-and-stability-fixes.patch"
 }
 
 build() {
