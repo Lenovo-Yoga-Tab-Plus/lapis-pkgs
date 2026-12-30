@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -359,6 +360,7 @@ typedef struct {
     uint32_t              ssc_port;
     uint16_t              qmi_txn;
     guint                 qrtr_watch_id;
+    guint                 startup_timeout;
     guint                 freezer_watch;
     int                   freezer_fd;
     bool                  frozen;
@@ -538,6 +540,10 @@ static gboolean freezer_changed(gint fd, GIOCondition cond, gpointer data) {
         } while (n < 0 && errno == EINTR);
         if (n > 0) {
             buf[n] = '\0';
+            if (d->freezer_watch && strstr(buf, "populated 0")) {
+                g_main_loop_quit(d->loop);
+                goto detach;
+            }
             char *rest = buf, *line;
             while ((line = strsep(&rest, "\n"))) {
                 if (!strcmp(line, "frozen 0") || !strcmp(line, "frozen 1")) {
@@ -548,7 +554,9 @@ static gboolean freezer_changed(gint fd, GIOCondition cond, gpointer data) {
         }
     }
 
-    /* Lost the cgroup or no freezer support. Preserve normal HAL operation. */
+    if (d->freezer_watch && (cond & G_IO_HUP))
+        g_main_loop_quit(d->loop);
+detach:
     close(fd);
     d->freezer_watch = 0;
     set_frozen(d, false);
@@ -1192,6 +1200,11 @@ static void register_hal_service(SensorDaemon *d) {
     if (!gbinder_servicemanager_is_present(d->sm)) return;
     int st = gbinder_servicemanager_add_service_sync(d->sm, ISENSORS_NAME, d->local_obj);
     if (st == GBINDER_STATUS_OK) {
+        if (d->startup_timeout) {
+            g_source_remove(d->startup_timeout);
+            d->startup_timeout = 0;
+        }
+        watch_freezer(d);
         fprintf(stderr, "waydroid-sensord: registered %s/%s (%u SSC sensors)\n",
                 ISENSORS_IFACE, ISENSORS_NAME, d->sensor_list_count);
     } else {
@@ -1199,10 +1212,15 @@ static void register_hal_service(SensorDaemon *d) {
     }
 }
 
+static gboolean on_signal(gpointer user_data);
+
 static void on_sm_presence(GBinderServiceManager *sm, void *user_data) {
     SensorDaemon *d = (SensorDaemon *)user_data;
     if (gbinder_servicemanager_is_present(sm)) {
         register_hal_service(d);
+    } else if (!d->startup_timeout) {
+        /* Allow hwservicemanager to restart within a live container. */
+        d->startup_timeout = g_timeout_add_seconds(30, on_signal, d);
     }
 }
 
@@ -1225,6 +1243,15 @@ static void allow_binder_nice(void) {
 int main(int argc, char **argv) {
     const char *binder_dev = (argc >= 2 && argv[1][0]) ? argv[1] : "/dev/anbox-hwbinder";
 
+    /* The container manager starts a new helper on each launch. Keep
+     * the lock until process exit, including during Binder teardown. */
+    int lock_fd = open("/run/waydroid-sensord.lock",
+                       O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) < 0) {
+        if (lock_fd >= 0 && errno == EWOULDBLOCK) return 0;
+        perror("waydroid-sensord: lock");
+        return 1;
+    }
     allow_binder_nice();
 
     SensorDaemon d;
@@ -1267,6 +1294,8 @@ int main(int argc, char **argv) {
     g_unix_signal_add(SIGINT, on_signal, &d);
     g_unix_signal_add(SIGTERM, on_signal, &d);
 
+    /* Bound retries when container startup fails before Binder is ready. */
+    d.startup_timeout = g_timeout_add_seconds(90, on_signal, &d);
     d.presence_id = gbinder_servicemanager_add_presence_handler(d.sm, on_sm_presence, &d);
     if (gbinder_servicemanager_is_present(d.sm)) {
         register_hal_service(&d);

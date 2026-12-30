@@ -1,4 +1,5 @@
 [Unit]
+ConditionEnvironment=!XDG_CURRENT_DESKTOP=Cutefish
 Description=NT36532 linear gamma ramp
 After=graphical-session.target
 PartOf=graphical-session.target

@@ -6,7 +6,7 @@
 
 Name:           cutefish-settings
 Version:        1.0
-Release:        3.git.2b1163e%{?dist}
+Release:        4.git.2b1163e%{?dist}
 Summary:        CutefishOS Settings with Lapis tablet and software pages
 License:        GPL-3.0-or-later
 URL:            https://github.com/cutefishos/settings

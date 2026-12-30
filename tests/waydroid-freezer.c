@@ -44,5 +44,15 @@ int main(void) {
     g_assert_true(notify_state(&d, fd, "frozen 1\n"));
     g_assert_false(notify_state(&d, fd, "populated 1\n"));
     g_assert_true(st->open);
+    fd = g_file_open_tmp("lapis-stop-XXXXXX", &path, NULL);
+    g_assert_cmpint(fd, >=, 0);
+    unlink(path);
+    g_free(path);
+    d.loop = g_main_loop_new(NULL, TRUE);
+    d.freezer_watch = 1;
+    g_assert_false(notify_state(&d, fd, "frozen 0\npopulated 0\n"));
+    g_assert_false(g_main_loop_is_running(d.loop));
+    g_assert_cmpuint(d.freezer_watch, ==, 0);
+    g_main_loop_unref(d.loop);
     return 0;
 }

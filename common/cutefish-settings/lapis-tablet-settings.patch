@@ -324,7 +324,7 @@ index c62af4a..7acc56e 100644
  #include "window/page.h"
  #include "window/pagelist.h"
  
-@@ -21,44 +28,445 @@ namespace settings {
+@@ -21,44 +28,446 @@ namespace settings {
  
  namespace {
  
@@ -661,6 +661,7 @@ index c62af4a..7acc56e 100644
 +        m_gestureBottom->setCurrentIndex(gestureIndex(m_tablet.stringValue("gestureBottom", "overview")));
 +
 +        m_autoBright->setChecked(m_tablet.boolValue("autoBrightness", true));
++        m_vrr->setVisible(m_tablet.boolValue("vrrCapable", false));
 +        m_vrr->setChecked(m_tablet.boolValue("vrrEnabled", true));
 +        m_dt2w->setChecked(m_tablet.boolValue("doubleTapWake", false));
 +
@@ -791,7 +792,7 @@ index c62af4a..7acc56e 100644
  };
  
  } // namespace
-@@ -67,8 +475,9 @@ static const PageRegistration registration(
+@@ -67,8 +476,9 @@ static const PageRegistration registration(
          "touchscreen",
          [](SettingsWindow& window) -> std::unique_ptr<Page> { return std::make_unique<TouchscreenPage>(window); },
          [](SettingsWindow&, AvailabilityCallback callback) {
